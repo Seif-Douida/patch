@@ -228,7 +228,8 @@ export function AgreementChart({
           Macro-F1 of the champion against the teacher&apos;s labels on a week of new reviews, with
           its 95% interval.
           {reference !== null && ` The dashed line is the champion's own, ${formatValue(reference)}`}
-          {floor !== null && `; an alert opens below ${formatValue(floor)}.`}
+          {floor !== null &&
+            `; an alert opens when the whole interval is below ${formatValue(floor)}, not when the value alone is.`}
         </p>
       </figcaption>
       {rows.length > 0 && (

@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it } from "vitest";
 
 import type { DriftSection } from "@/lib/types";
 
-import { DriftChart, PointDot, RunStrip } from "./MonitoringCharts";
+import { AgreementChart, DriftChart, PointDot, RunStrip } from "./MonitoringCharts";
 
 const LANGUAGE: DriftSection = {
   rule: "drift_language",
@@ -63,5 +63,23 @@ describe("MonitoringCharts", () => {
       "Night 41, 25 Sep 2026: succeeded in 25 min",
       "Night 42, 27 Sep 2026: failed after 15 min",
     ]);
+  });
+
+  it("the_agreement_caption_states_the_alert_rule", () => {
+    // The alert opens only when the whole interval is under the floor (spotcheck: hi < floor), so
+    // a week whose value alone is under it, like this one, opens nothing.
+    render(
+      <AgreementChart
+        weeks={[{ window_end: "2026-11-24", value: 0.5004, lo: 0.4203, hi: 0.5751, n: 280 }]}
+        reference={0.5518}
+        threshold={0.05}
+      />,
+    );
+
+    const caption = screen.getByText(/Macro-F1 of the champion/).textContent ?? "";
+    expect(caption).toContain(
+      "an alert opens when the whole interval is below 0.502, not when the value alone is.",
+    );
+    expect(caption).not.toContain("an alert opens below");
   });
 });
