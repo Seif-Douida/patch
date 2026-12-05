@@ -15,6 +15,7 @@ from patchpulse.ingest.load import record_dq
 from patchpulse.models.champion import ChampionPin
 from patchpulse.monitoring.alerts import load_rules
 from patchpulse.monitoring.store import MetricRow, write_metrics
+from patchpulse.pipeline.online_eval import verifier_outcome
 
 pytestmark = pytest.mark.integration
 
@@ -87,7 +88,7 @@ def test_the_file_has_every_section_when_empty(migrated_engine: Engine) -> None:
     assert all(s["points"] == [] for s in document["drift"])
     assert document["agreement"]["weeks"] == []
     assert document["agreement"]["reference"] is None
-    assert document["online"] == {"nights": []}
+    assert document["online"] == {"nights": [], "recent": None}
     assert document["retrain"] == {"last_request": None, "last_decision": None}
     assert document["champion"] == {
         "version": 3,
@@ -167,10 +168,67 @@ def test_judge_scores_are_marked_uncalibrated(migrated_engine: Engine) -> None:
         "reports": 2,
         "gemini_errors": 1,
         "pass_rate": 0.8,
+        "claims": 10,
         "withheld": {"V3": 3},
         "reworded": 1,
         "judge": {"uncalibrated": True, "scores": {"faithfulness": 0.8}},
     }
+
+
+def report(rid: int, rate: float | None, drafted: int) -> MetricRow:
+    night = date(2026, 11, 30)
+    return MetricRow(
+        "online",
+        "pre_verifier_pass_rate",
+        f"report:r{rid}",
+        night,
+        night,
+        rate,
+        None,
+        None,
+        drafted,
+    )
+
+
+def test_recent_is_what_the_verifier_alert_pools(migrated_engine: Engine) -> None:
+    rows = [
+        report(0, 0.0, 10),
+        *(report(i, 0.5, 2) for i in range(1, 6)),
+        *(report(i, 1.0, 8) for i in range(6, 11)),
+        report(11, None, 5),
+        report(12, 0.9, 0),
+    ]
+    with migrated_engine.begin() as connection:
+        write_metrics(connection, rows, run_id=1)
+
+    document = build(migrated_engine)
+    with migrated_engine.connect() as connection:
+        outcome = verifier_outcome(connection, RULES["verifier_dropped"])
+
+    assert document["online"]["recent"] == {"reports": 10, "claims": 50, "pass_rate": 0.9}
+    assert outcome.breached is False
+    assert "0.900 over the last 10 reports (50 drafted claims)" in outcome.body
+
+
+def test_recent_is_null_under_ten_reports(migrated_engine: Engine) -> None:
+    with migrated_engine.begin() as connection:
+        write_metrics(connection, [report(i, 0.7, 10) for i in range(9)], run_id=1)
+
+    assert build(migrated_engine)["online"]["recent"] is None
+
+
+def test_a_night_without_its_pass_rate_has_no_claims(migrated_engine: Engine) -> None:
+    night = date(2026, 11, 30)
+    with migrated_engine.begin() as connection:
+        write_metrics(
+            connection,
+            [MetricRow("online", "reports", "night", night, night, 1.0, None, None, None)],
+            run_id=1,
+        )
+
+    (entry,) = build(migrated_engine)["online"]["nights"]
+
+    assert entry["claims"] is None
 
 
 def test_agreement_and_retrain_come_from_their_rows(migrated_engine: Engine) -> None:

@@ -18,6 +18,7 @@ from patchpulse.db.tables import eval_metric, teacher_label
 from patchpulse.labeling.taxonomy import ASPECTS
 
 _ID_BATCH = 1_000  # SQL Server allows about 2,100 parameters a statement
+VERIFIER_REPORTS = 10  # the verifier alert, and the Monitoring page, pool the last 10 reports
 
 
 @dataclass(frozen=True)
@@ -41,6 +42,13 @@ class StoredTeacherLabel:
     prompt_hash: str
     source: str  # silver or spotcheck
     aspects: frozenset[str]
+
+
+@dataclass(frozen=True)
+class PooledPassRate:
+    reports: int
+    claims: int  # the drafted claims of those reports
+    pass_rate: float | None  # None with fewer reports than asked for
 
 
 def _now() -> datetime:
@@ -106,6 +114,31 @@ def last_window_end(connection: Connection, *, family: str, scope: str = "week")
     )
     found: date | None = connection.execute(statement).scalar_one()
     return found
+
+
+def last_reports_pass_rate(
+    connection: Connection, *, reports: int = VERIFIER_REPORTS
+) -> PooledPassRate:
+    """The last `reports` reports' pre-verifier pass rate, pooled by drafted claims. One function
+    for the verifier alert and the Monitoring page, so the two can't disagree."""
+    statement = (
+        select(eval_metric.c.value, eval_metric.c.n)
+        .where(
+            eval_metric.c.family == "online",
+            eval_metric.c.metric == "pre_verifier_pass_rate",
+            eval_metric.c.scope.like("report:%"),
+            eval_metric.c.value.is_not(None),
+            eval_metric.c.n > 0,
+        )
+        .order_by(eval_metric.c.id.desc())
+        .limit(reports)
+    )
+    rows = connection.execute(statement).all()
+    claims = sum(int(row.n) for row in rows)
+    if len(rows) < reports:
+        return PooledPassRate(reports=len(rows), claims=claims, pass_rate=None)
+    shipped = sum(float(row.value) * int(row.n) for row in rows)
+    return PooledPassRate(reports=len(rows), claims=claims, pass_rate=shipped / claims)
 
 
 def _key(label: StoredTeacherLabel) -> tuple[int, datetime, str, str]:

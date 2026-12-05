@@ -13,9 +13,11 @@ Built each night by the export stage from `ops.pipeline_run`, `ops.data_quality_
   `points` (`window_end`, `value`, `drill`: true for the acceptance drill's).
 * `agreement`: the weekly teacher-student macro-F1 with its interval and `n`, the champion's
   reference value and the alert's threshold.
-* `online`: per night, the reports judged, Gemini errors (basic reports), the verifier's pass rate,
-  withheld claims per rule, reworded claims, and the judge's mean scores, marked
-  `uncalibrated: true` (Phase 6: the judge isn't calibrated against people yet).
+* `online`: per night (`nights`), the reports judged, Gemini errors (basic reports), the verifier's
+  pass rate and the drafted `claims` it is over, withheld claims per rule, reworded claims, and
+  the judge's mean scores, marked `uncalibrated: true` (Phase 6: the judge isn't calibrated
+  against people yet). `recent`: the last 10 reports' pooled pass rate (`reports`, `claims`,
+  `pass_rate`), as the verifier alert pools it; null with fewer than 10.
 * `retrain`: the last request (`date`, `reason`) and the last decision (`decision`, the recent
   holdout's macro-F1 gain, `n`).
 * `rules` and `champion` (registry version, family, model version).
@@ -34,7 +36,12 @@ from sqlalchemy import Connection, bindparam, text
 
 from patchpulse.monitoring.alerts import AlertRule
 from patchpulse.monitoring.drift import DRIFT_RULES
-from patchpulse.monitoring.store import MetricRow, read_metrics
+from patchpulse.monitoring.store import (
+    MetricRow,
+    PooledPassRate,
+    last_reports_pass_rate,
+    read_metrics,
+)
 
 if TYPE_CHECKING:
     from patchpulse.models.champion import ChampionPin
@@ -171,7 +178,17 @@ def _count(value: float | None) -> int | None:
     return None if value is None else round(value)
 
 
-def _online(rows: Sequence[MetricRow]) -> dict[str, Any]:
+def _recent(pooled: PooledPassRate | None) -> dict[str, Any] | None:
+    if pooled is None or pooled.pass_rate is None:
+        return None
+    return {
+        "reports": pooled.reports,
+        "claims": pooled.claims,
+        "pass_rate": _round(pooled.pass_rate),
+    }
+
+
+def _online(rows: Sequence[MetricRow], recent: PooledPassRate | None) -> dict[str, Any]:
     nights: dict[date, list[MetricRow]] = defaultdict(list)
     for row in rows:
         if row.window_end is not None:
@@ -196,12 +213,15 @@ def _online(rows: Sequence[MetricRow]) -> dict[str, Any]:
             found = nights_own.get(metric)
             return None if found is None else found.value
 
+        pass_rate = own.get("pre_verifier_pass_rate")
+
         shaped.append(
             {
                 "date": night.isoformat(),
                 "reports": _count(value("reports")),
                 "gemini_errors": _count(value("gemini_errors")),
                 "pass_rate": _round(value("pre_verifier_pass_rate")),
+                "claims": None if pass_rate is None else pass_rate.n,
                 "withheld": {rule: round(n) for rule, n in sorted(withheld.items())},
                 "reworded": round(reworded),
                 "judge": {
@@ -213,7 +233,7 @@ def _online(rows: Sequence[MetricRow]) -> dict[str, Any]:
                 },
             }
         )
-    return {"nights": shaped}
+    return {"nights": shaped, "recent": _recent(recent)}
 
 
 def _retrain(rows: Sequence[MetricRow]) -> dict[str, Any]:
@@ -249,6 +269,7 @@ def shape_monitoring(
     champion: ChampionPin | None,
     reference_agreement: float | None,
     generated_at: datetime,
+    recent: PooledPassRate | None = None,
 ) -> bytes:
     age = None
     if last_success is not None:
@@ -265,7 +286,7 @@ def shape_monitoring(
         ],
         "drift": _drift(metrics.get("drift", []), rules),
         "agreement": _agreement(metrics.get("agreement", []), rules, reference_agreement),
-        "online": _online(metrics.get("online", [])),
+        "online": _online(metrics.get("online", []), recent),
         "retrain": _retrain(metrics.get("retrain", [])),
         "rules": [
             {
@@ -322,6 +343,7 @@ def build_monitoring(
         champion=champion,
         reference_agreement=reference_agreement,
         generated_at=generated_at,
+        recent=last_reports_pass_rate(connection),
     )
 
 

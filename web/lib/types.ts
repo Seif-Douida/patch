@@ -225,10 +225,14 @@ export type OnlineNight = {
   reports: number | null;
   gemini_errors: number | null;
   pass_rate: number | null;
+  claims?: number | null; // the drafted claims pass_rate is over; absent before 6 Dec 2026
   withheld: Record<string, number>;
   reworded: number;
   judge: { uncalibrated: true; scores: Record<string, number | null> };
 };
+
+// The last 10 reports' pooled pre-verifier pass rate, as the verifier alert pools it.
+export type RecentPassRate = { reports: number; claims: number; pass_rate: number };
 
 export type AlertRule = {
   id: string;
@@ -246,7 +250,7 @@ export type MonitoringFile = {
   data_quality: { check: string; severity: string; count: number }[];
   drift: DriftSection[];
   agreement: { reference: number | null; threshold: number | null; weeks: AgreementWeek[] };
-  online: { nights: OnlineNight[] };
+  online: { nights: OnlineNight[]; recent?: RecentPassRate | null }; // null: under 10 reports
   retrain: {
     last_request: { date: string | null; reason: string } | null;
     last_decision: {

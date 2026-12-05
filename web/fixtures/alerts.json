@@ -1,14 +1,20 @@
 [
   {
     "number": 101,
-    "title": "language mix drifted (sample data)",
+    "title": "drift: language mix",
     "label": "drift",
     "opened_at": "2026-09-22T03:41:00Z"
   },
   {
     "number": 104,
-    "title": "data stale (sample data)",
+    "title": "data stale",
     "label": "alert",
     "opened_at": "2026-09-28T12:17:00Z"
+  },
+  {
+    "number": 107,
+    "title": "dashboard note (sample data)",
+    "label": "alert",
+    "opened_at": "2026-09-28T09:00:00Z"
   }
 ]

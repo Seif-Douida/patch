@@ -448,7 +448,7 @@ def _monitoring_sample() -> bytes:
     from patchpulse.models.champion import ChampionPin
     from patchpulse.monitoring.alerts import load_rules
     from patchpulse.monitoring.drift import DRIFT_RULES
-    from patchpulse.monitoring.store import MetricRow
+    from patchpulse.monitoring.store import MetricRow, PooledPassRate
 
     rng = random.Random(7)  # noqa: S311 - invents sample numbers; nothing secret
     rules = {
@@ -578,16 +578,22 @@ def _monitoring_sample() -> bytes:
         ),
         reference_agreement=0.72,
         generated_at=GENERATED_AT,
+        # Invented like the rest: the last 10 reports' pooled pass rate, under the 0.80 line.
+        recent=PooledPassRate(reports=10, claims=96, pass_rate=0.7708),
     )
 
 
 def _alerts_sample() -> bytes:
-    """What publish-site.yml writes from the open issues (design D10)."""
+    """What publish-site.yml writes from the open issues (design D10). The alert code titles each
+    issue with its rule's title, so #101 and #104 carry the rules' real titles; #107 stands for an
+    issue opened by hand, which matches no rule."""
     issues = [
-        {"number": 101, "title": "language mix drifted (sample data)", "label": "drift",
+        {"number": 101, "title": "drift: language mix", "label": "drift",
          "opened_at": "2026-09-22T03:41:00Z"},
-        {"number": 104, "title": "data stale (sample data)", "label": "alert",
+        {"number": 104, "title": "data stale", "label": "alert",
          "opened_at": "2026-09-28T12:17:00Z"},
+        {"number": 107, "title": "dashboard note (sample data)", "label": "alert",
+         "opened_at": "2026-09-28T09:00:00Z"},
     ]  # fmt: skip
     return (json.dumps(issues, indent=2) + "\n").encode("utf-8")
 
