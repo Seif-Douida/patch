@@ -1842,18 +1842,13 @@ table {
 /* Monitoring (Phase 7, design D10) */
 
 .monitoring-header {
-  margin-bottom: 2rem;
+  margin: 1.5rem 0 2rem; /* the Ask page's header spacing */
 }
 
-.monitoring-header p,
-.section-note {
+.monitoring-header p {
   max-width: 44rem;
+  margin-top: 0.6rem;
   color: var(--ink-2);
-}
-
-.section-note {
-  font-size: var(--step--1);
-  margin-bottom: 1rem;
 }
 
 .monitoring-section {
@@ -1871,22 +1866,6 @@ table {
 
 .monitoring-empty {
   color: var(--ink-2);
-}
-
-.alert-list {
-  list-style: none;
-  margin: 0 0 1rem;
-  padding: 0;
-}
-
-.alert-list li {
-  padding: 0.5rem 0;
-  border-bottom: 1px solid var(--hairline);
-}
-
-.alert-meta {
-  color: var(--ink-3);
-  font-size: var(--step--1);
 }
 
 /* The last 30 nights: one mark each, a failed one red with a cross and its word. */
@@ -1933,83 +1912,597 @@ table {
   color: var(--ink-2);
 }
 
-.quality-table {
+/* Monitoring (redesign, design M2-M8): four questions, each answered with a word and a shape. */
+
+.chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  padding: 0.15rem 0.7rem 0.15rem 0.55rem;
+  border-radius: 999px;
   font-size: var(--step--1);
-  margin-bottom: 1rem;
+  font-weight: 700;
+  line-height: 1.4;
+  white-space: nowrap;
 }
 
-.quality-table caption {
-  text-align: left;
-  color: var(--ink-2);
-  margin-bottom: 0.5rem;
+.chip-shape {
+  flex: none;
 }
 
-.quality-table th,
-.quality-table td {
-  text-align: left;
-  padding: 0.4rem 1.25rem 0.4rem 0;
-  border-bottom: 1px solid var(--hairline);
-  font-variant-numeric: tabular-nums;
+.chip-yes {
+  background: var(--status-yes-wash);
+  color: var(--status-yes);
 }
 
-.small-multiples {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(min(100%, 20rem), 1fr));
-  gap: 0 1.25rem;
+.chip-yes .chip-shape circle {
+  fill: currentColor;
 }
 
-.chart-small figcaption h4 {
-  font-size: var(--step-0);
-  margin: 0;
+.chip-no {
+  background: var(--critical);
+  color: #ffffff;
 }
 
-.chart-frame-small {
-  height: 180px;
-}
-
-.series-line .recharts-line-curve {
-  stroke: var(--pulse);
+.chip-no .chip-shape path {
+  fill: none;
+  stroke: currentColor;
   stroke-width: 2;
-  stroke-linejoin: round;
   stroke-linecap: round;
 }
 
-.series-none .recharts-line-curve {
-  stroke: none;
+.chip-unknown {
+  background: var(--status-open-wash);
+  color: var(--status-open);
 }
 
-.series-band .recharts-area-area {
+.chip-unknown .chip-shape circle {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.5;
+}
+
+.chip-none {
+  background: var(--chip);
+  color: var(--ink-2);
+}
+
+/* The summary: chip, question and its line, then the way to the section. */
+.check-summary {
+  list-style: none;
+  margin: 0 0 3.5rem;
+  padding: 0;
+  border-top: 1px solid var(--hairline);
+}
+
+.check-summary > li {
+  display: grid;
+  grid-template-columns: 8.5rem minmax(0, 1fr) auto;
+  gap: 0.35rem 1.25rem;
+  align-items: start;
+  padding: 1.1rem 0;
+  border-bottom: 1px solid var(--hairline);
+}
+
+.check-question {
+  display: block;
+  font-size: var(--step-0);
+}
+
+.check-line {
+  color: var(--ink-2);
+  font-size: var(--step--1);
+}
+
+.check-line .issue-list {
+  margin: 0;
+}
+
+.check-go {
+  padding-top: 0.15rem;
+  font-size: var(--step--1);
+  color: var(--ink-3);
+  white-space: nowrap;
+}
+
+@media (max-width: 40rem) {
+  .check-summary > li {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+
+  .check-chip {
+    grid-column: 1 / -1;
+  }
+}
+
+.section-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.5rem 0.9rem;
+  margin-bottom: 0.75rem;
+}
+
+.section-head h2 {
+  margin: 0;
+}
+
+.issue-list {
+  list-style: none;
+  margin: 0 0 1rem;
+  padding: 0;
+}
+
+.issue-list li {
+  padding: 0.15rem 0;
+}
+
+.section-text {
+  max-width: 44rem;
+  margin-bottom: 0.75rem;
+}
+
+/* Each question's section opens on a hairline, as the summary's rows do; the first follows the
+   summary's own closing rule, so it needs none. */
+.check-summary ~ .monitoring-section {
+  padding-top: 2.25rem;
+  border-top: 1px solid var(--hairline);
+}
+
+.check-summary + .monitoring-section {
+  border-top: 0;
+}
+
+/* Folds sit closer inside a section than on the game page: a method note follows them. */
+.monitoring-section .table-view {
+  margin: 0.75rem 0 1rem;
+}
+
+/* The night that published the page: hollow, its result not known yet. */
+.run-publishing .run-mark {
+  background: transparent;
+  border: 2px solid var(--pulse);
+}
+
+.strip-legend {
+  list-style: none;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem 1.25rem;
+  margin: -0.75rem 0 0.75rem;
+  padding: 0;
+  font-size: var(--step--1);
+  color: var(--ink-2);
+}
+
+.legend-swatch {
+  display: inline-block;
+  width: 0.75rem;
+  height: 0.75rem;
+  margin-right: 0.4rem;
+  border-radius: 2px;
+  vertical-align: -0.05em;
+  background: var(--pulse);
+}
+
+.legend-failed {
+  background: var(--critical);
+}
+
+.legend-publishing {
+  background: transparent;
+  border: 2px solid var(--pulse);
+}
+
+.strip-failed {
+  margin: 0 0 1rem;
+  font-size: var(--step--1);
+  color: var(--ink-2);
+}
+
+/* Drift gauges (design M5): one row per check, from "same as the training data" to its alert line.
+   The share's large figure may wear --critical (large text); the small words stay in ink. */
+.gauges {
+  list-style: none;
+  margin: 1.25rem 0 0;
+  padding: 0;
+  border-top: 1px solid var(--hairline);
+}
+
+.gauge-row {
+  display: grid;
+  grid-template-columns: minmax(0, 15rem) minmax(0, 1fr) 10rem;
+  gap: 0.35rem 1.25rem;
+  align-items: center;
+  padding: 0.8rem 0;
+  border-bottom: 1px solid var(--hairline);
+}
+
+.gauge-name strong {
+  display: block;
+}
+
+.gauge-what {
+  display: block;
+  font-size: var(--step--1);
+  color: var(--ink-3);
+}
+
+.gauge-svg {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+
+.gauge-track {
+  fill: var(--chip);
+}
+
+.gauge-bar {
   fill: var(--pulse);
-  fill-opacity: 0.16;
 }
 
-.series-band .recharts-area-curve {
-  stroke: none;
-}
-
-.point-week {
-  fill: var(--pulse);
-  stroke: var(--surface);
+.gauge-tick {
+  stroke: var(--axis);
   stroke-width: 2;
 }
 
-/* The acceptance drill's points: hollow, so they never pass for a real week. */
-.point-drill {
-  fill: var(--surface);
+.gauge-line {
+  stroke: var(--ink);
+  stroke-width: 2;
+  stroke-dasharray: 3 2;
+}
+
+.gauge-chevron {
+  fill: none;
+  stroke: var(--critical);
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.gauge-row[data-over="true"] .gauge-bar {
+  fill: var(--critical);
+}
+
+.gauge-pct {
+  display: block;
+  font-size: var(--step-1);
+  font-weight: 700;
+  line-height: 1.2;
+}
+
+.gauge-row[data-over="true"] .gauge-pct {
+  color: var(--critical);
+}
+
+.gauge-of {
+  display: block;
+  font-size: 0.8125rem;
+  color: var(--ink-3);
+}
+
+.gauge-row[data-over="true"] .gauge-of {
+  color: var(--ink);
+  font-weight: 700;
+}
+
+.gauge-none {
+  grid-column: 2 / -1;
+  font-size: var(--step--1);
+  color: var(--ink-3);
+}
+
+.strip-legend.gauge-legend {
+  margin: 0.75rem 0;
+}
+
+.legend-swatch.legend-bar {
+  width: 1.25rem;
+  height: 0.4rem;
+  border-radius: 3px;
+  vertical-align: 0.15em;
+}
+
+.legend-swatch.legend-tick {
+  width: 2px;
+  height: 0.9rem;
+  border-radius: 0;
+  background: var(--axis);
+}
+
+.legend-swatch.legend-line {
+  width: 0;
+  height: 0.9rem;
+  border-radius: 0;
+  border-left: 2px dashed var(--ink);
+  background: transparent;
+}
+
+@media (max-width: 40rem) {
+  .gauge-row {
+    grid-template-columns: minmax(0, 1fr) 6.5rem;
+  }
+
+  .gauge-name {
+    grid-column: 1 / -1;
+  }
+
+  .gauge-none {
+    grid-column: 1 / -1;
+  }
+}
+
+/* Agreement rows (design M6): a dot and its 95% range on one 0 to 1 scale shared by every row;
+   the agreement when trained (ink) and the alert line (red) are dashed through every row. Axis
+   labels stay in ink: small red text is under 4.5:1 on the page. */
+.agreement-rows {
+  width: 100%;
+  margin: 1rem 0 0.25rem;
+  font-size: var(--step--1);
+  font-variant-numeric: tabular-nums;
+}
+
+.agreement-rows th {
+  padding: 0 1rem 0.4rem 0;
+  text-align: left;
+  font-weight: 400;
+  color: var(--ink-3);
+  border-bottom: 1px solid var(--hairline);
+}
+
+.agreement-rows td {
+  padding: 0 1rem 0 0;
+  vertical-align: middle;
+}
+
+.agreement-rows tbody tr:not(.agreement-axis-row) td {
+  border-bottom: 1px solid var(--hairline);
+}
+
+.agreement-week,
+.agreement-n {
+  white-space: nowrap;
+}
+
+.agreement-mark {
+  width: 45%;
+}
+
+.agreement-svg,
+.agreement-axis {
+  display: block;
+  width: 100%;
+  height: auto;
+  overflow: visible;
+}
+
+.agreement-reference {
+  stroke: var(--ink);
+  stroke-width: 1.5;
+  stroke-dasharray: 4 3;
+}
+
+.agreement-floor {
+  stroke: var(--critical);
+  stroke-width: 1.5;
+  stroke-dasharray: 4 3;
+}
+
+.agreement-range {
   stroke: var(--pulse);
   stroke-width: 2;
+  stroke-linecap: round;
 }
 
-.threshold-line .recharts-reference-line-line,
-.threshold-line line {
-  stroke: var(--marker);
-  stroke-width: 1.5;
-  stroke-dasharray: 5 4;
+.agreement-dot {
+  fill: var(--pulse);
+  stroke: var(--page);
+  stroke-width: 2;
 }
 
-.floor-line .recharts-reference-line-line,
-.floor-line line {
-  stroke: var(--marker-soft);
-  stroke-width: 1.5;
-  stroke-dasharray: 2 3;
+.is-drop .agreement-range {
+  stroke: var(--critical);
+}
+
+.is-drop .agreement-dot {
+  fill: var(--critical);
+}
+
+.agreement-drop {
+  margin-left: 0.6rem;
+  font-weight: 700;
+}
+
+.agreement-axis text {
+  font-size: 10px;
+  fill: var(--ink-3);
+}
+
+.agreement-axis .axis-alert,
+.agreement-axis .axis-trained {
+  fill: var(--ink-2);
+}
+
+.agreement-note {
+  margin: 0.25rem 0 1rem;
+  font-size: var(--step--1);
+  color: var(--ink-3);
+}
+
+@media (max-width: 40rem) {
+  .agreement-rows thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+
+  .agreement-rows tr {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-areas:
+      "week n"
+      "mark mark"
+      "value value";
+    padding: 0.5rem 0;
+    border-bottom: 1px solid var(--hairline);
+  }
+
+  .agreement-rows tbody tr:not(.agreement-axis-row) td {
+    border-bottom: 0;
+  }
+
+  .agreement-week {
+    grid-area: week;
+  }
+
+  .agreement-n {
+    grid-area: n;
+  }
+
+  .agreement-n .cell-unit {
+    display: inline;
+  }
+
+  .agreement-mark {
+    grid-area: mark;
+    width: auto;
+  }
+
+  .agreement-value {
+    grid-area: value;
+  }
+
+  .agreement-axis-row {
+    grid-template-areas: "mark";
+    grid-template-columns: minmax(0, 1fr);
+    border-bottom: 0;
+  }
+
+  .agreement-axis-row td:not(:nth-child(2)) {
+    display: none;
+  }
+
+  .agreement-axis-row td:nth-child(2) {
+    grid-area: mark;
+  }
+}
+
+/* The fact check (design M7): each night's drafted claims, passed as written (pulse) and the rest
+   (axis), with a 2px gap; the counts and reasons in ink beside them. */
+.fact-rows {
+  width: 100%;
+  margin: 1rem 0 0.25rem;
+  font-size: var(--step--1);
+  font-variant-numeric: tabular-nums;
+}
+
+.fact-rows th {
+  padding: 0 1rem 0.4rem 0;
+  text-align: left;
+  font-weight: 400;
+  color: var(--ink-3);
+  border-bottom: 1px solid var(--hairline);
+}
+
+.fact-rows td {
+  padding: 0.55rem 1rem 0.55rem 0;
+  vertical-align: middle;
+  border-bottom: 1px solid var(--hairline);
+}
+
+.fact-night,
+.fact-passed {
+  white-space: nowrap;
+}
+
+.fact-mark {
+  width: 28%;
+}
+
+.claim-bar {
+  display: block;
+  width: 100%;
+  height: 10px;
+}
+
+.claim-passed {
+  fill: var(--pulse);
+}
+
+.claim-rest {
+  fill: var(--axis);
+}
+
+.fact-why {
+  color: var(--ink-2);
+}
+
+/* A count's unit ("1 report", "40 reviews"): the column header names it on wide screens; phones
+   hide the header row, so the unit shows there. In the markup so the singular reads right. */
+.cell-unit {
+  display: none;
+}
+
+.strip-legend.fact-legend {
+  margin: 0.5rem 0 1rem;
+}
+
+.legend-swatch.legend-rest {
+  background: var(--axis);
+}
+
+@media (max-width: 40rem) {
+  .fact-rows thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+
+  .fact-rows tr {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto auto;
+    grid-template-areas:
+      "night reports passed"
+      "mark mark mark"
+      "why why why";
+    gap: 0.25rem 1rem;
+    padding: 0.55rem 0;
+    border-bottom: 1px solid var(--hairline);
+  }
+
+  .fact-rows td {
+    padding: 0;
+    border-bottom: 0;
+  }
+
+  .fact-night {
+    grid-area: night;
+  }
+
+  .fact-reports {
+    grid-area: reports;
+    color: var(--ink-3);
+  }
+
+  .fact-reports .cell-unit {
+    display: inline;
+  }
+
+  .fact-mark {
+    grid-area: mark;
+    width: auto;
+  }
+
+  .fact-passed {
+    grid-area: passed;
+  }
+
+  .fact-why {
+    grid-area: why;
+  }
 }

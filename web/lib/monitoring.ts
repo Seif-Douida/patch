@@ -1,44 +1,61 @@
-// The Monitoring page's words and numbers (Phase 7, design D10): what each statistic is called,
-// how its values are written, and the page's plain-language summaries.
+// The Monitoring page's words and numbers (design M4-M8): what each check is called, how its
+// values are written, and the sentences the sections read.
 
 import { formatDate } from "./series";
-import type { DriftSection, MonitoringFile, PipelineRun } from "./types";
+import type { DriftPoint, DriftSection, MonitoringFile, OnlineNight, PipelineRun } from "./types";
 
 export const ISSUES_URL = "https://github.com/Seif-Douida/patch/issues";
 
-type Statistic = { title: string; note: string; digits: number };
+type Check = { name: string; description: string; digits: number; base: number };
 
-// Each weekly drift statistic, against the champion's training data.
-export const STATISTICS: Record<string, Statistic> = {
+// Each weekly drift check, in the words the page uses (design M5). `base` is the value of a week
+// that matches the training data: 0.5 for a classifier that can't tell the two apart.
+export const CHECKS: Record<string, Check> = {
   language_psi: {
-    title: "Language mix",
-    note: "Population stability index of the reviews' languages: 0 means the same mix.",
+    name: "Languages",
+    description: "Which languages the reviews are in.",
     digits: 3,
+    base: 0,
   },
-  length_psi: {
-    title: "Review length",
-    note: "Population stability index of the reviews' lengths: 0 means the same spread.",
-    digits: 3,
-  },
+  length_psi: { name: "Review length", description: "How long the reviews are.", digits: 3, base: 0 },
   embedding_auc: {
-    title: "What reviews talk about",
-    note: "How well a classifier tells this week's reviews from the training data: 0.5 means it can't.",
+    name: "Topics",
+    description:
+      "How easily a model can tell this week's reviews from the ones it learned from.",
     digits: 3,
+    base: 0.5,
   },
   aspect_max_change: {
-    title: "Largest aspect share change",
-    note: "Percentage points between this week's share of an aspect and the training data's.",
+    name: "Aspects mentioned",
+    description: "The biggest change in how often an aspect, like bugs, comes up.",
     digits: 1,
+    base: 0,
   },
   uncertain_change: {
-    title: "Uncertain predictions",
-    note: "Change, in percentage points, in the share of predictions close to their threshold.",
+    name: "Unsure calls",
+    description: "How often the model is unsure whether a review mentions an aspect.",
     digits: 1,
+    base: 0,
   },
 };
 
-export function statistic(metric: string): Statistic {
-  return STATISTICS[metric] ?? { title: metric, note: "", digits: 3 };
+export function checkOf(metric: string): Check {
+  return CHECKS[metric] ?? { name: metric, description: "", digits: 3, base: 0 };
+}
+
+/** How far a week is from the training data towards its alert line: 0 the same, 1 on the line. */
+export function driftShare(metric: string, value: number, threshold: number): number {
+  const { base } = checkOf(metric);
+  const span = threshold - base;
+  if (span <= 0) return 0;
+  return Math.max(0, (value - base) / span);
+}
+
+/** The real weeks with a value, oldest first: the acceptance drill's weeks are left out. */
+export function normalPoints(section: DriftSection): DriftPoint[] {
+  return section.points
+    .filter((point) => !point.drill && point.value !== null)
+    .sort((a, b) => a.window_end.localeCompare(b.window_end));
 }
 
 export function formatValue(value: number | null, digits = 3): string {
@@ -65,43 +82,203 @@ export function runLabel(run: PipelineRun): string {
   return `Night ${run.run_id}${when}: ${run.status}${took === null ? "" : ` ${verb} ${took}`}`;
 }
 
-export function firstCheckMessage(generatedAt: string): string {
-  return `The first weekly check runs on the first night after ${formatDate(generatedAt.slice(0, 10))}.`;
-}
-
-export function hasDriftPoints(drift: readonly DriftSection[]): boolean {
-  return drift.some((section) => section.points.length > 0);
-}
-
-/** "20261012T223218Z" to "12 October 2026". */
+/** "20261012T223218Z" to "12 Oct 2026". */
 export function trainedOn(modelVersion: string): string | null {
   const match = /^(\d{4})(\d{2})(\d{2})T/.exec(modelVersion);
   return match ? formatDate(`${match[1]}-${match[2]}-${match[3]}`) : null;
-}
-
-export function retrainSummary(retrain: MonitoringFile["retrain"]): string {
-  const decision = retrain.last_decision;
-  if (decision === null) {
-    const request = retrain.last_request;
-    return request === null
-      ? "No retrain yet. One is asked for when a drift issue opens, and on the first night of each month."
-      : `A retrain was asked for on ${formatDate(request.date ?? "")} (${request.reason}); no decision yet.`;
-  }
-  // "promote" opens a pull request; the challenger is the champion only once it's merged.
-  const verdict =
-    decision.decision === "promote"
-      ? "Proposed a challenger for promotion (a pull request)"
-      : "Kept the champion";
-  const gain =
-    decision.recent_gain === null
-      ? ""
-      : `: the challenger's macro-F1 on recent reviews was ${decision.recent_gain >= 0 ? "+" : ""}${decision.recent_gain.toFixed(3)} against it`;
-  const day = decision.date === null ? "" : ` on ${formatDate(decision.date)}`;
-  return `${verdict}${day}${gain}${decision.n === null ? "" : ` (${decision.n} reviews)`}.`;
 }
 
 /** "faithfulness" to "Faithfulness", "answers_question" to "Answers question". */
 export function scoreName(key: string): string {
   const words = key.replaceAll("_", " ");
   return words.charAt(0).toUpperCase() + words.slice(1);
+}
+
+/** How long the last 10 succeeded nights took, in whole minutes; null without one. */
+export function durationSentence(runs: readonly PipelineRun[]): string | null {
+  const minutes = runs
+    .filter((run) => run.status === "succeeded" && run.duration_s !== null)
+    .sort((a, b) => a.run_id - b.run_id)
+    .slice(-10)
+    .map((run) => Math.max(1, Math.round((run.duration_s ?? 0) / 60)));
+  if (minutes.length === 0) return null;
+  const low = Math.min(...minutes);
+  const high = Math.max(...minutes);
+  const unit = high === 1 ? "minute" : "minutes";
+  if (minutes.length === 1) return `The last night took ${high} ${unit}.`;
+  const took = low === high ? `about ${high}` : `${low} to ${high}`;
+  return `The last ${minutes.length} nights took ${took} ${unit}.`;
+}
+
+type DataCheck = { name: string; meaning: string };
+
+// Each data check a night records (ops.data_quality_result), in plain words (design M4).
+export const DATA_CHECKS: Record<string, DataCheck> = {
+  qdrant_mismatch: {
+    name: "Search index out of step",
+    meaning:
+      "A few reviews in the search index differed from the database, under the alert line",
+  },
+  report_basic: {
+    name: "Report written without the LLM",
+    meaning: "Gemini didn't answer, so a report was written from the numbers alone",
+  },
+  reports_skipped: {
+    name: "Reports skipped",
+    meaning: "Writing the night's reports failed, so they waited for the next night",
+  },
+  reports_failed: {
+    name: "Reports failed",
+    meaning: "Some of the night's reports couldn't be written",
+  },
+  report_failed: {
+    name: "A report failed",
+    meaning: "One report couldn't be written, so it waited for the next night",
+  },
+  bundle_skipped: {
+    name: "Report data not rebuilt",
+    meaning: "The data the reports are written from couldn't be rebuilt, so the reports waited",
+  },
+  agent_data_skipped: {
+    name: "Ask's data not updated",
+    meaning: "The data Ask answers from couldn't be updated, so it kept the night before's",
+  },
+  game_failed: {
+    name: "A game wasn't updated",
+    meaning: "Fetching or processing one game failed, so its data waited for the next night",
+  },
+  prices_unavailable: {
+    name: "Prices unavailable",
+    meaning: "Steam's prices couldn't be fetched, so that day has a gap",
+  },
+  price_unavailable: {
+    name: "A price missing",
+    meaning: "Steam's store gave no price for one game that night",
+  },
+  effects_skipped: {
+    name: "Patch estimates not updated",
+    meaning: "Re-estimating the patches failed, so the night before's estimates stayed",
+  },
+  effects_bundle_failed: {
+    name: "A patch not re-estimated",
+    meaning: "Estimating one patch's effect failed; the others went on",
+  },
+  index_skipped: {
+    name: "Search index not updated",
+    meaning: "The search index couldn't be updated that night",
+  },
+  scoring_skipped: {
+    name: "New reviews not read",
+    meaning: "The model couldn't read the night's new reviews, so they waited for the next night",
+  },
+  backfill_stopped: {
+    name: "Older reviews stopped",
+    meaning: "Steam refused more older reviews that night; fetching resumed the next night",
+  },
+  backfill_cut_short: {
+    name: "Older reviews cut short",
+    meaning: "Steam ended a window of older reviews early; fetching resumed the next night",
+  },
+  counts_stopped: {
+    name: "Review counts stopped",
+    meaning: "Steam refused more daily review counts that night; they resumed the next night",
+  },
+  schema_drift: {
+    name: "Steam's format changed",
+    meaning: "Steam's reviews came with fields PatchPulse doesn't know",
+  },
+  invalid_review: {
+    name: "Unusable reviews",
+    meaning: "Some reviews from Steam lacked what PatchPulse needs, so they were left out",
+  },
+  cursor_repeat: {
+    name: "Steam repeated a page",
+    meaning: "Steam sent the same page of reviews twice, so fetching that game stopped",
+  },
+};
+
+export type DataCheckRow = { check: string; name: string; meaning: string; count: number };
+
+/** One row per check, its severities summed, the most frequent first. */
+export function dataCheckRows(rows: MonitoringFile["data_quality"]): DataCheckRow[] {
+  const counts = new Map<string, number>();
+  for (const row of rows) counts.set(row.check, (counts.get(row.check) ?? 0) + row.count);
+  return [...counts]
+    .map(([check, count]) => ({
+      check,
+      count,
+      ...(DATA_CHECKS[check] ?? { name: check.replaceAll("_", " "), meaning: "" }),
+    }))
+    .sort((a, b) => b.count - a.count || a.check.localeCompare(b.check));
+}
+
+const RETRAIN_REASONS: Record<string, string> = {
+  monthly: "monthly",
+  drift: "after a drift alert",
+};
+
+/** The last retrain in words (design M6). Its reason is the same day's request's. */
+export function retrainDecision(retrain: MonitoringFile["retrain"]): string {
+  const { last_request: request, last_decision: decision } = retrain;
+  const reasonOf = (reason: string) => ` (${RETRAIN_REASONS[reason] ?? reason})`;
+  if (request !== null && (decision === null || (request.date ?? "") > (decision.date ?? ""))) {
+    const when = request.date === null ? "" : ` on ${formatDate(request.date)}`;
+    return `A retrain was asked for${when}${reasonOf(request.reason)}; no decision yet.`;
+  }
+  if (decision === null) return "No retrain yet.";
+  const day = decision.date === null ? "The last retrain" : formatDate(decision.date);
+  const reason =
+    request !== null && request.date === decision.date ? reasonOf(request.reason) : "";
+  if (decision.decision === "promote") {
+    return `${day}${reason}: the new model passed every check and was proposed as a pull request.`;
+  }
+  const gain = decision.recent_gain;
+  const scored =
+    gain === null || decision.n === null
+      ? "The new one didn't pass every check."
+      : `The new one scored ${gain >= 0 ? "+" : ""}${gain.toFixed(3)} on ${decision.n} recent reviews and didn't pass every check.`;
+  return `${day}${reason}: kept the current model. ${scored}`;
+}
+
+// Why the verifier withheld a claim, per rule (design M7), in the rules' order.
+export const WITHHELD_WORDS: Record<string, string> = {
+  V1: "Cited data it hadn't fetched",
+  V2: "A number didn't match the data",
+  V3: "A quote didn't match the review",
+  V4: 'Said "caused" without an estimate to back it',
+  V5: "Used causal words in a descriptive claim",
+  V6: "The summary didn't match the checked claims",
+  V7: "Repeated a review's words",
+  reworded: 'Reworded to drop "caused"',
+};
+
+/** "A number didn't match the data (2); Reworded to drop "caused" (1)": V order, then reworded. */
+export function withheldLine(night: OnlineNight): string {
+  const known = Object.keys(WITHHELD_WORDS).filter((rule) => rule !== "reworded");
+  const rules = Object.keys(night.withheld).sort((a, b) => {
+    const at = (rule: string) => (known.includes(rule) ? known.indexOf(rule) : known.length);
+    return at(a) - at(b) || a.localeCompare(b);
+  });
+  const parts = rules
+    .filter((rule) => (night.withheld[rule] ?? 0) > 0)
+    .map((rule) => `${WITHHELD_WORDS[rule] ?? rule} (${night.withheld[rule]})`);
+  if (night.reworded > 0) parts.push(`${WITHHELD_WORDS.reworded} (${night.reworded})`);
+  return parts.join("; ");
+}
+
+/** The claims that passed, reworded ones included: "2 of 4", or a percent for older data. */
+export function passedOf(night: OnlineNight): string {
+  if (night.pass_rate === null) return "–";
+  if (night.claims === undefined || night.claims === null) return formatPercent(night.pass_rate);
+  if (night.claims <= 0) return "–";
+  return `${Math.round(night.pass_rate * night.claims)} of ${night.claims}`;
+}
+
+const JUDGE_NAMES: Record<string, string> = {
+  citation_support: "Cited reviews support the claim (judge)",
+  figure_faithfulness: "Cited figures described correctly (judge)",
+};
+
+export function judgeName(key: string): string {
+  return JUDGE_NAMES[key] ?? `${scoreName(key)} (judge)`;
 }

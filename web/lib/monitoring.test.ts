@@ -1,17 +1,90 @@
 import { describe, expect, it } from "vitest";
 
-import { retrainSummary } from "./monitoring";
+import { dataCheckRows, durationSentence, retrainDecision } from "./monitoring";
+import type { PipelineRun } from "./types";
 
-describe("retrainSummary", () => {
-  it("says_a_passing_challenger_was_proposed_not_promoted", () => {
-    // Final review (18 Nov): "promote" means the challenger passed the rule and a pull request
-    // was opened; it is the champion only once that pull request is merged.
-    const summary = retrainSummary({
-      last_request: { date: "2026-11-23", reason: "drift" },
-      last_decision: { date: "2026-11-23", decision: "promote", recent_gain: 0.021, n: 812 },
-    });
+function night(run_id: number, minutes: number | null, status = "succeeded"): PipelineRun {
+  return {
+    run_id,
+    started_at: null,
+    status,
+    duration_s: minutes === null ? null : minutes * 60,
+    stages_s: {},
+  };
+}
 
-    expect(summary).toMatch(/^Proposed a challenger for promotion \(a pull request\)/);
-    expect(summary).not.toMatch(/Promoted/);
+describe("durationSentence", () => {
+  it("durations_give_the_range_of_the_last_ten_nights", () => {
+    const twelve = [
+      night(1, 30),
+      night(2, 30),
+      ...Array.from({ length: 10 }, (_, i) => night(i + 3, 15 + ((i + 3) % 6))),
+      night(13, 99, "failed"),
+    ];
+    expect(durationSentence(twelve)).toBe("The last 10 nights took 15 to 20 minutes.");
+
+    const equal = Array.from({ length: 10 }, (_, i) => night(i + 1, 17));
+    expect(durationSentence(equal)).toBe("The last 10 nights took about 17 minutes.");
+
+    const three = [night(1, 15), night(2, 16), night(3, 17)];
+    expect(durationSentence(three)).toBe("The last 3 nights took 15 to 17 minutes.");
+
+    expect(durationSentence([night(1, 17)])).toBe("The last night took 17 minutes.");
+    expect(durationSentence([night(1, 17, "failed"), night(2, null)])).toBeNull();
+  });
+});
+
+describe("dataCheckRows", () => {
+  it("data_checks_sum_their_severities_and_read_plainly", () => {
+    const rows = dataCheckRows([
+      { check: "game_failed", severity: "error", count: 1 },
+      { check: "game_failed", severity: "warn", count: 2 },
+      { check: "new_check", severity: "warn", count: 1 },
+      { check: "qdrant_mismatch", severity: "warn", count: 8 },
+    ]);
+
+    expect(rows.map((row) => [row.check, row.count])).toEqual([
+      ["qdrant_mismatch", 8],
+      ["game_failed", 3],
+      ["new_check", 1],
+    ]);
+    expect(rows[0]?.name).toBe("Search index out of step");
+    expect(rows[1]?.name).not.toBe("game_failed");
+    expect(rows[1]?.meaning).not.toBe("");
+    expect(rows[2]).toMatchObject({ name: "new check", meaning: "" });
+  });
+});
+
+describe("retrainDecision", () => {
+  const monthly = { date: "2026-12-01", reason: "monthly" };
+
+  it("retrain_keep_names_the_gain_and_the_reason", () => {
+    const decision = { date: "2026-12-01", decision: "keep", recent_gain: 0.026, n: 61 };
+    expect(retrainDecision({ last_request: monthly, last_decision: decision })).toBe(
+      "1 Dec 2026 (monthly): kept the current model. The new one scored +0.026 on 61 recent reviews and didn't pass every check.",
+    );
+  });
+
+  it("retrain_promote_is_a_pull_request_not_a_promotion", () => {
+    const decision = { date: "2026-12-01", decision: "promote", recent_gain: 0.031, n: 61 };
+    const text = retrainDecision({ last_request: monthly, last_decision: decision });
+    expect(text).toBe(
+      "1 Dec 2026 (monthly): the new model passed every check and was proposed as a pull request.",
+    );
+    expect(text).not.toMatch(/Promoted/);
+  });
+
+  it("a_drift_retrain_reads_after_a_drift_alert", () => {
+    const request = { date: "2026-11-23", reason: "drift" };
+    const decision = { date: "2026-11-23", decision: "keep", recent_gain: -0.004, n: 812 };
+    expect(retrainDecision({ last_request: request, last_decision: decision })).toMatch(
+      /^23 Nov 2026 \(after a drift alert\): kept the current model\./,
+    );
+  });
+
+  it("a_request_without_a_decision", () => {
+    expect(retrainDecision({ last_request: monthly, last_decision: null })).toBe(
+      "A retrain was asked for on 1 Dec 2026 (monthly); no decision yet.",
+    );
   });
 });

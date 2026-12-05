@@ -13,7 +13,9 @@ from patchpulse.db.migrate import SCRIPT_LOCATION
 from patchpulse.labeling.taxonomy import ASPECTS
 from patchpulse.monitoring.store import (
     MetricRow,
+    PooledPassRate,
     StoredTeacherLabel,
+    last_reports_pass_rate,
     last_window_end,
     read_metrics,
     read_teacher_labels,
@@ -151,3 +153,41 @@ def test_the_label_table_holds_no_text(migrated_engine: Engine) -> None:
         *(f"l_{code}" for code in ASPECTS),
     }
     assert columns == expected
+
+
+def report(rid: int, rate: float | None, drafted: int) -> MetricRow:
+    night = date(2026, 11, 30)
+    return MetricRow(
+        "online",
+        "pre_verifier_pass_rate",
+        f"report:r{rid}",
+        night,
+        night,
+        rate,
+        None,
+        None,
+        drafted,
+    )
+
+
+def test_last_reports_pass_rate_pools_by_drafted_claims(migrated_engine: Engine) -> None:
+    rows = [
+        report(0, 0.0, 10),  # the oldest: outside the last 10
+        *(report(i, 0.5, 2) for i in range(1, 6)),
+        *(report(i, 1.0, 8) for i in range(6, 11)),
+        report(11, None, 5),  # no value: skipped
+        report(12, 0.9, 0),  # no drafted claim: skipped
+    ]
+    with migrated_engine.begin() as connection:
+        write_metrics(connection, rows, run_id=1)
+        pooled = last_reports_pass_rate(connection)
+
+    assert pooled == PooledPassRate(reports=10, claims=50, pass_rate=0.9)
+
+
+def test_last_reports_pass_rate_needs_ten_reports(migrated_engine: Engine) -> None:
+    with migrated_engine.begin() as connection:
+        write_metrics(connection, [report(i, 0.7, 10) for i in range(9)], run_id=1)
+        pooled = last_reports_pass_rate(connection)
+
+    assert pooled == PooledPassRate(9, 90, None)

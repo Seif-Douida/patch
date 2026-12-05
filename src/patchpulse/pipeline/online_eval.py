@@ -22,7 +22,7 @@ from datetime import UTC, date, datetime
 from pathlib import Path
 
 import httpx2
-from sqlalchemy import Connection, Engine, text
+from sqlalchemy import Connection, Engine
 
 from patchpulse.agent.llm_cache import ReplayCache
 from patchpulse.agent.report import Report
@@ -35,21 +35,18 @@ from patchpulse.evals.scoring import claim_stats
 from patchpulse.labeling.limits import RequestLimiter
 from patchpulse.labeling.teachers import load_model_config
 from patchpulse.monitoring.alerts import AlertRule, Outcome
-from patchpulse.monitoring.store import MetricRow, write_metrics
+from patchpulse.monitoring.store import (
+    VERIFIER_REPORTS,
+    MetricRow,
+    last_reports_pass_rate,
+    write_metrics,
+)
 from patchpulse.pipeline.reports import ScoredRun
 
 log = logging.getLogger("patchpulse.pipeline.online_eval")
 
 ONLINE_ARM = "online"
-VERIFIER_REPORTS = 10  # the verifier alert pools the last 10 reports
 SCORE_PREFIX = "online."
-
-_LAST_REPORTS = """
-SELECT TOP (:n) value, n FROM ops.eval_metric
-WHERE family = 'online' AND metric = 'pre_verifier_pass_rate' AND scope LIKE 'report:%'
-  AND value IS NOT NULL AND n > 0
-ORDER BY id DESC
-"""
 
 
 @dataclass(frozen=True)
@@ -210,15 +207,13 @@ def run_online_evals(
 
 def verifier_outcome(connection: Connection, rule: AlertRule) -> Outcome:
     """The last 10 reports' pooled pre-verifier pass rate against the rule's floor."""
-    rows = connection.execute(text(_LAST_REPORTS), {"n": VERIFIER_REPORTS}).all()
-    if len(rows) < VERIFIER_REPORTS or rule.threshold is None:
-        return Outcome(rule.id, None, f"verifier: {len(rows)} reports so far")
-    drafted = sum(int(r[1]) for r in rows)
-    shipped = sum(float(r[0]) * int(r[1]) for r in rows)
-    rate = shipped / drafted
+    pooled = last_reports_pass_rate(connection, reports=VERIFIER_REPORTS)
+    if pooled.pass_rate is None or rule.threshold is None:
+        return Outcome(rule.id, None, f"verifier: {pooled.reports} reports so far")
+    rate = pooled.pass_rate
     body = (
-        f"pre_verifier_pass_rate {rate:.3f} over the last {len(rows)} reports "
-        f"({drafted} drafted claims), floor {rule.threshold:.2f}"
+        f"pre_verifier_pass_rate {rate:.3f} over the last {pooled.reports} reports "
+        f"({pooled.claims} drafted claims), floor {rule.threshold:.2f}"
     )
     return Outcome(rule.id, rate < rule.threshold, body)
 
