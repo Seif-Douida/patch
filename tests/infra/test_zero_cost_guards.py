@@ -466,6 +466,15 @@ def test_api_credentials_come_from_container_app_secrets(resources: list[dict[st
     assert len(cors["allowedOrigins"]) == 1
 
 
+def test_the_api_allows_the_sites_own_domain(resources: list[dict[str, Any]]) -> None:
+    # The site's address is its custom domain, set as pp-web's default in the portal so the
+    # generated *.azurestaticapps.net address redirects to it: browsers only ever call from there.
+    deployments = of_type(resources, "microsoft.resources/deployments")
+    (deployment,) = [r for r in deployments if r["name"] == "containerapps"]
+    origin = deployment["properties"]["parameters"]["allowedOrigin"]
+    assert origin == {"value": "https://patchpulse.seifdouida.me"}
+
+
 def test_api_holds_only_the_ask_key_of_the_cluster(resources: list[dict[str, Any]]) -> None:
     # The review's I4: pp-api is public, so its Qdrant key reads the review index and writes Ask's
     # counters only (Seif's restricted key, checked on the cluster 26 Oct); pp-nightly keeps the

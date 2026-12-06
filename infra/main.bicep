@@ -119,7 +119,8 @@ module containerApps 'modules/containerapps.bicep' = {
     logAnalyticsWorkspaceName: monitoring.outputs.logAnalyticsWorkspaceName
     appInsightsName: monitoring.outputs.appInsightsName
     apiImage: apiImage
-    allowedOrigin: 'https://${web.outputs.defaultHostname}'
+    // The site's custom domain, pp-web's default (web.bicep), so browsers only call from there.
+    allowedOrigin: 'https://patchpulse.seifdouida.me'
     geminiApiKey: geminiApiKey
     qdrantUrl: qdrantUrl
     qdrantAskApiKey: qdrantAskApiKey
