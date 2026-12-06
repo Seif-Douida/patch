@@ -4,7 +4,7 @@ An analyst agent for game studios. It explains why a game's Steam reviews turned
 
 It has run on a nightly schedule since October 2026, on 12 games and about 2 million reviews. Monitoring, drift detection and retraining went live in November 2026.
 
-**Live site:** <https://polite-glacier-0778d900f.4.azurestaticapps.net>
+**Live site:** <https://patchpulse.seifdouida.me>
 
 Data from Steam.
 
