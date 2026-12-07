@@ -26,6 +26,7 @@ from patchpulse.labeling.teacher import (
     TeacherLabel,
     label_batch,
     label_reviews,
+    label_reviews_with,
     load_prompt,
     make_batches,
     parse_answer,
@@ -292,3 +293,33 @@ def test_a_parallel_outage_keeps_finished_batches_and_skips_nothing(tmp_path: Pa
     stored = cache.get_many(range(1, 201), model=MODEL, prompt_hash=prompt_hash())
     assert len(stored) == run.labeled >= 60
     assert run.labeled + run.remaining == 200
+
+
+class FixedLabeller:
+    """A labeller with its own prompt hash: every review is `content`."""
+
+    def __init__(self) -> None:
+        self.batches = 0
+
+    def prompt_hash(self) -> str:
+        return "x"
+
+    def label(self, batch: teacher.Batch, *, stop: object = None) -> list[TeacherLabel]:
+        self.batches += 1
+        return [TeacherLabel(i, frozenset({"content"})) for i in batch.review_ids]
+
+
+def test_label_reviews_with_caches_under_the_labellers_hash(tmp_path: Path) -> None:
+    cache = LabelCache(tmp_path / "teacher_labels.sqlite")
+    reviews = [review(i, f"review number {i}") for i in range(1, 4)]
+    labeller = FixedLabeller()
+
+    run = label_reviews_with(labeller, cache, reviews, model="decider", clock=lambda: NOW)
+    again = label_reviews_with(labeller, cache, reviews, model="decider", clock=lambda: NOW)
+
+    assert run == LabelRun(labeled=3, cached=0, remaining=0, stopped_for_quota=False)
+    assert again == LabelRun(labeled=0, cached=3, remaining=0, stopped_for_quota=False)
+    assert labeller.batches == 1
+    stored = cache.get_many([1, 2, 3], model="decider", prompt_hash="x")
+    assert stored == {i: frozenset({"content"}) for i in (1, 2, 3)}
+    assert cache.get_many([1, 2, 3], model="decider", prompt_hash=prompt_hash()) == {}

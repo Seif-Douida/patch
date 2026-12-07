@@ -33,9 +33,10 @@ class ModelConfigError(ValueError):
 class ModelConfig(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
 
-    provider: Literal["gemini", "openai_compat"] = "gemini"
+    provider: Literal["gemini", "openai_compat", "decisions"] = "gemini"
     id: str = Field(min_length=1)  # the name the provider's API expects
-    # Free-tier limits: required for Gemini, absent for a self-hosted server.
+    # Free-tier limits: required for Google's models (Gemini, Decisions), absent for a self-hosted
+    # server.
     rpm: PositiveInt | None = None
     tpm: PositiveInt | None = None
     rpd: PositiveInt | None = None
@@ -46,8 +47,8 @@ class ModelConfig(BaseModel):
     @model_validator(mode="after")
     def _gemini_has_limits(self) -> ModelConfig:
         missing = [name for name in ("rpm", "tpm", "rpd") if getattr(self, name) is None]
-        if self.provider == "gemini" and missing:
-            raise ValueError(f"a Gemini model needs its free-tier limits: {', '.join(missing)}")
+        if self.provider in ("gemini", "decisions") and missing:
+            raise ValueError(f"a Google model needs its free-tier limits: {', '.join(missing)}")
         return self
 
     @property
