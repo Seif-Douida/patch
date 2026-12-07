@@ -351,3 +351,42 @@ def test_a_self_hosted_model_has_no_free_tier_throughput(tmp_path: Path) -> None
         prompt_hash=prompt_hash(),
     )
     assert len(cached) == 20  # stored under the server's own name
+
+
+DECISION_CANDIDATES = (
+    "candidates:\n"
+    "  gemma:\n"
+    "    id: gemma-4-31b-it\n"
+    "    rpm: 30\n"
+    "    tpm: 16000\n"
+    "    rpd: 14400\n"
+    "    json_mode: true\n"
+    "    system_instruction: true\n"
+    "  decision:\n"
+    "    provider: decisions\n"
+    "    id: gemini-decision-1\n"
+    "    rpm: 200\n"
+    "    tpm: 50000\n"
+    "    rpd: 10000\n"
+    "    json_mode: false\n"
+    "    system_instruction: false\n"
+)
+
+
+def test_bakeoff_skips_decision_models(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    requests = no_settings(monkeypatch, tmp_path)
+    monkeypatch.setenv("MLFLOW_TRACKING_URI", f"sqlite:///{(tmp_path / 'mlflow.db').as_posix()}")
+    (tmp_path / "config").mkdir()
+    (tmp_path / "config" / "models.yaml").write_text(DECISION_CANDIDATES, encoding="utf-8")
+
+    # Named explicitly: refused, pointing at the command that tests it.
+    assert main(["teacher", "bakeoff", "--candidates", "decision"]) == 2
+    assert "teacher decision-test" in capsys.readouterr().err
+    # By default it's left out: only gemma is asked for a client, which needs the Gemini key.
+    assert main(["teacher", "bakeoff"]) == 2
+    err = capsys.readouterr().err
+    assert "PP_GEMINI_API_KEY" in err
+    assert "decision" not in err.replace("decision-test", "")
+    assert requests == []

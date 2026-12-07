@@ -61,9 +61,17 @@ class _Problem:
     message: str
     quota_ids: tuple[str, ...]
     retry_delay_s: float | None
+    code: str | None = None  # a named code ("safety"); Gemini's codes are numbers
 
 
-class GeminiClient:
+class GoogleClient:
+    """What Google's generative-language endpoints share: the key (in a header, scrubbed from
+    every message), the model's limiter, and the attempt loop with its 429, 5xx and network
+    handling. Subclasses name their two errors and build their own requests and answers."""
+
+    request_error: type[TeacherRequestError] = TeacherRequestError
+    unavailable_error: type[TeacherUnavailableError] = TeacherUnavailableError
+
     def __init__(
         self,
         api_key: str,
@@ -90,42 +98,30 @@ class GeminiClient:
         self.timeout_s = timeout_s
 
     def __repr__(self) -> str:
-        return f"GeminiClient(model={self.model.id!r})"
+        return f"{type(self).__name__}(model={self.model.id!r})"
 
-    def generate(
-        self,
-        system: str,
-        user: str,
-        *,
-        json_schema: Mapping[str, Any] | None,
-        expected_output_tokens: int = 512,
-        max_output_tokens: int = 4096,
-    ) -> GeminiResponse:
-        """One answer from the model. `json_schema` is sent only to models with JSON mode."""
-        body = self._body(system, user, json_schema, max_output_tokens)
-        estimate = (len(system) + len(user)) // _CHARS_PER_TOKEN + expected_output_tokens
-        url = f"{API_ROOT}/models/{self.model.id}:generateContent"
-        last = GeminiUnavailableError(0, "no attempt made")
+    def _post(self, url: str, body: Mapping[str, Any], estimate: int) -> httpx2.Response:
+        """The 200 response, after the attempts this client allows; the caller reads it and
+        settles the limiter with the tokens Google counted."""
+        last = self.unavailable_error(0, "no attempt made")
         for attempt in range(1, self.max_attempts + 1):
             self.limiter.acquire(estimate)
             backoff = _BACKOFF_S[min(attempt, len(_BACKOFF_S)) - 1]
             try:
                 response = self.http.post(
                     url,
-                    json=body,
+                    json=dict(body),
                     headers={"x-goog-api-key": self._api_key},
                     timeout=self.timeout_s,
                 )
             except httpx2.TransportError as error:  # includes timeouts
-                last = GeminiUnavailableError(0, f"network error: {type(error).__name__}")
+                last = self.unavailable_error(0, f"network error: {type(error).__name__}")
                 if not self.retry_errors:
                     raise last from None
                 self._wait(attempt, backoff, last)
                 continue
             if response.status_code == httpx2.codes.OK:
-                answer = self._answer(response)
-                self.limiter.settle(answer.input_tokens + answer.output_tokens)
-                return answer
+                return response
             problem = self._problem(response)
             if response.status_code == httpx2.codes.TOO_MANY_REQUESTS:
                 if any("PerDay" in quota for quota in problem.quota_ids):
@@ -133,16 +129,16 @@ class GeminiClient:
                         f"{self.model.id}: Google's free daily quota is used up "
                         f"({problem.message}); it resets at midnight Pacific time"
                     )
-                last = GeminiUnavailableError(response.status_code, problem.message)
+                last = self.unavailable_error(response.status_code, problem.message)
                 self._wait(attempt, problem.retry_delay_s or _DEFAULT_RETRY_S, last)
                 continue
             if response.status_code >= httpx2.codes.INTERNAL_SERVER_ERROR:
-                last = GeminiUnavailableError(response.status_code, problem.message)
+                last = self.unavailable_error(response.status_code, problem.message)
                 if not self.retry_errors:
                     raise last
                 self._wait(attempt, backoff, last)
                 continue
-            raise GeminiError(response.status_code, problem.message)
+            raise self.request_error(response.status_code, problem.message, code=problem.code)
         raise last
 
     def _wait(self, attempt: int, seconds: float, problem: Exception) -> None:
@@ -156,6 +152,54 @@ class GeminiClient:
             seconds,
         )
         self.sleep(seconds)
+
+    def _problem(self, response: httpx2.Response) -> _Problem:
+        try:
+            error = response.json().get("error") or {}
+        except (ValueError, AttributeError):
+            error = {}
+        message = str(error.get("message") or response.text[:300] or response.reason_phrase)
+        code = error.get("code")
+        if isinstance(code, str):  # the Decisions API names a block: "safety", "blocklist", ...
+            message = f"{code}: {message}"
+        quota_ids: list[str] = []
+        retry_delay: float | None = None
+        for detail in error.get("details") or []:
+            kind = str(detail.get("@type", ""))
+            if kind.endswith("QuotaFailure"):
+                quota_ids += [str(v.get("quotaId", "")) for v in detail.get("violations") or []]
+            elif kind.endswith("RetryInfo"):
+                try:
+                    retry_delay = float(str(detail.get("retryDelay", "")).removesuffix("s"))
+                except ValueError:
+                    retry_delay = None
+        named = code if isinstance(code, str) else None
+        return _Problem(self._scrub(message), tuple(quota_ids), retry_delay, named)
+
+    def _scrub(self, text: str) -> str:
+        return text.replace(self._api_key, "***")
+
+
+class GeminiClient(GoogleClient):
+    request_error = GeminiError
+    unavailable_error = GeminiUnavailableError
+
+    def generate(
+        self,
+        system: str,
+        user: str,
+        *,
+        json_schema: Mapping[str, Any] | None,
+        expected_output_tokens: int = 512,
+        max_output_tokens: int = 4096,
+    ) -> GeminiResponse:
+        """One answer from the model. `json_schema` is sent only to models with JSON mode."""
+        body = self._body(system, user, json_schema, max_output_tokens)
+        estimate = (len(system) + len(user)) // _CHARS_PER_TOKEN + expected_output_tokens
+        response = self._post(f"{API_ROOT}/models/{self.model.id}:generateContent", body, estimate)
+        answer = self._answer(response)
+        self.limiter.settle(answer.input_tokens + answer.output_tokens)
+        return answer
 
     def _body(
         self,
@@ -195,25 +239,3 @@ class GeminiClient:
             + int(usage.get("thoughtsTokenCount", 0)),
             finish_reason=str(candidate.get("finishReason", "")),
         )
-
-    def _problem(self, response: httpx2.Response) -> _Problem:
-        try:
-            error = response.json().get("error") or {}
-        except ValueError:
-            error = {}
-        message = str(error.get("message") or response.text[:300] or response.reason_phrase)
-        quota_ids: list[str] = []
-        retry_delay: float | None = None
-        for detail in error.get("details") or []:
-            kind = str(detail.get("@type", ""))
-            if kind.endswith("QuotaFailure"):
-                quota_ids += [str(v.get("quotaId", "")) for v in detail.get("violations") or []]
-            elif kind.endswith("RetryInfo"):
-                try:
-                    retry_delay = float(str(detail.get("retryDelay", "")).removesuffix("s"))
-                except ValueError:
-                    retry_delay = None
-        return _Problem(self._scrub(message), tuple(quota_ids), retry_delay)
-
-    def _scrub(self, text: str) -> str:
-        return text.replace(self._api_key, "***")

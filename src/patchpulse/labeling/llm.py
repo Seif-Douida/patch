@@ -24,12 +24,14 @@ class LLMResponse:
 
 
 class TeacherRequestError(RuntimeError):
-    """The provider refused this request (4xx) or blocked it; `status` is the HTTP status."""
+    """The provider refused this request (4xx) or blocked it; `status` is the HTTP status, and
+    `code` the provider's error code when it names one ("safety" from the Decisions API)."""
 
-    def __init__(self, status: int, message: str) -> None:
+    def __init__(self, status: int, message: str, *, code: str | None = None) -> None:
         super().__init__(f"{status}: {message}")
         self.status = status
         self.message = message
+        self.code = code
 
 
 class TeacherUnavailableError(RuntimeError):

@@ -165,3 +165,24 @@ def test_the_models_file_has_a_judge() -> None:
     assert config.judge is not None
     assert config.judge.chain == ["selfhosted-gemma-4-31b", "gemma-4-31b"]
     assert config.candidates["gemma-4-31b"].id == "gemma-4-31b-it"
+
+
+def test_decisions_model_needs_limits(tmp_path: Path) -> None:
+    path = tmp_path / "models.yaml"
+    decisions = VALID.replace("    id: gemma-4-31b-it\n", "    provider: decisions\n    id: d\n")
+    path.write_text(decisions.replace("    rpd: 14400\n", ""), encoding="utf-8")
+
+    with pytest.raises(ModelConfigError, match="rpd"):
+        load_model_config(path)
+
+
+def test_repo_config_has_decision_candidate() -> None:
+    config = load_model_config(REPO / MODELS_FILE)
+
+    decision = config.candidates["gemini-decision-1"]
+    assert (decision.provider, decision.id) == ("decisions", "gemini-decision-1")
+    assert (decision.rpm, decision.tpm, decision.rpd) == (200, 50_000, 10_000)
+    assert decision.use_fraction == 1.0
+    assert config.agent is not None
+    assert config.judge is not None
+    assert "gemini-decision-1" not in config.agent.chain + config.judge.chain

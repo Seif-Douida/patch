@@ -8,6 +8,9 @@
   hosts) and prints how many runs were exposed.
 - `judge --arms main,a2,a4`: judge the stored runs' citations and figures (design D5). Seif
   runs it: Claude never sends review text to the self-hosted server (ADR-020).
+- `decision-judge [--check]`: ADR-025's judge test: Gemini Decision 1 answers the items Seif
+  labelled, scored against Gemma's cached verdicts (reports/evals/decision-judge.md). Seif runs
+  it: it sends claims and review excerpts to Google's free tier. `--check` asks nothing.
 - `label-sample`: draw Seif's blind calibration sample and export it for the labeling app.
 - `kappa`: the judge's agreement with Seif's labels, to reports/evals/judge-agreement.md.
 - `keygen`: a new eval bundle key (Seif runs it; the key goes to .env and a GitHub secret).
@@ -71,6 +74,16 @@ from patchpulse.evals.data import (
     load_pinned_bundle,
     read_data_pin,
 )
+from patchpulse.evals.decision_judge import (
+    GEMMA_JUDGE_CHAIN,
+    decision_judge,
+    decision_key,
+    decision_rubric_version,
+    judge_test,
+    render_judge_test,
+    why_no_verdict,
+)
+from patchpulse.evals.decision_judge import REPORT_PATH as DECISION_JUDGE_REPORT
 from patchpulse.evals.frozen import FROZEN_FILE, freeze, require_frozen
 from patchpulse.evals.gate import changed_tolerances, compare, read_thresholds, render_comment
 from patchpulse.evals.incidents import load_incidents
@@ -105,7 +118,9 @@ from patchpulse.evals.runner import ArmOutcome, Case, make_router, run_arm
 from patchpulse.evals.scoring import SCORING_VERSION
 from patchpulse.evals.smoke import CHAMPION_DIR, LOCAL_QDRANT, SmokeMetrics, run_smoke
 from patchpulse.ingest.http import RateLimiter
-from patchpulse.labeling.limits import USAGE_FILE
+from patchpulse.labeling.decision_bakeoff import DECISION_MODEL
+from patchpulse.labeling.decisions import DecisionClient
+from patchpulse.labeling.limits import USAGE_FILE, RequestLimiter
 from patchpulse.labeling.teachers import load_model_config
 
 log = logging.getLogger("patchpulse.evals")
@@ -267,6 +282,60 @@ def _main_items() -> list[JudgeItem]:
     if not items:
         raise ValueError("no stored claims in the main arm: run `patchpulse-evals run --arm main`")
     return items
+
+
+def _decision_judge(*, check: bool) -> int:
+    """ADR-025's judge test on the main arm's items Seif labelled."""
+    labels = read_labels(LABELS_PATH)
+    if not labels:
+        raise ValueError(f"no labels in {LABELS_PATH}: label the sample in the app first")
+    items = [item for item in _main_items() if item.item_id in labels]
+    replay = ReplayCache(EVALS_DATA / CACHE_FILE, "replay")
+    gemma = judge(items, ModelRouter(list(GEMMA_JUDGE_CHAIN), {}, replay, clock=_now)).verdicts
+    if check:  # reads the stored runs and the eval cache; asks nothing
+        version = decision_rubric_version()
+        asked = [item for item in items if item.evidence]
+        cached = sum(
+            replay.get(DECISION_MODEL, decision_key(i, version)) is not None for i in asked
+        )
+        print(f"rubric-decision version {version}")
+        print(f"labelled items in the main arm: {len(items)} of {len(labels)}")
+        print(f"Gemma's cached verdicts: {len(gemma)} of {len(items)}")
+        todo = len(asked) - cached
+        print(f"{DECISION_MODEL}: {cached} of {len(asked)} cached, {todo} requests to make")
+        return 0
+    settings = get_lab_settings()
+    if settings.gemini_api_key is None:
+        raise ValueError("the Decision judge needs PP_GEMINI_API_KEY")
+    model = load_model_config().candidates[DECISION_MODEL]
+    with httpx2.Client() as http:
+        limiter = RequestLimiter(model, state_path=settings.data_dir / USAGE_FILE, clock=_now)
+        client = DecisionClient(settings.gemini_api_key.get_secret_value(), http, limiter, model)
+        run = decision_judge(items, client, cache=ReplayCache(EVALS_DATA / CACHE_FILE, "fill"))
+    print(judge_line(run))
+    if run.refused:
+        codes = Counter(run.refused.values())
+        print(f"Refused by Google: {', '.join(f'{c} {n}' for c, n in sorted(codes.items()))}.")
+    reason = why_no_verdict(run)
+    if reason is not None:
+        print(
+            f"patchpulse-evals: no verdict: {reason}. The answers so far are cached. Run it again "
+            "later (after midnight Pacific time for the quota); for a refusal, send Claude this "
+            "line first.",
+            file=sys.stderr,
+        )
+        return 1
+    result = judge_test(labels, gemma, run.verdicts)
+    DECISION_JUDGE_REPORT.parent.mkdir(parents=True, exist_ok=True)
+    DECISION_JUDGE_REPORT.write_text(render_judge_test(result), encoding="utf-8", newline="\n")
+    pair = result.paired
+    print(
+        f"decision {result.decision_agreement:.3f}, gemma {result.gemma_agreement:.3f}, "
+        f"difference {pair.difference:+.3f} ({pair.low:+.3f} to {pair.high:+.3f}), n {result.n}, "
+        f"left out {result.left_out}: "
+        f"{'Switch' if result.switch else 'Stay'}"
+    )
+    return 0
 
 
 def _label_sample() -> int:
@@ -527,6 +596,10 @@ def main(argv: Sequence[str] | None = None) -> int:
     gate.add_argument("--thresholds", type=Path, default=THRESHOLDS_PATH,
                       help=f"main's thresholds file (default {THRESHOLDS_PATH})")  # fmt: skip
     gate.add_argument("--comment", type=Path, required=True, help="where to write the comment")
+    decision = commands.add_parser(
+        "decision-judge", help="ADR-025's test: Decision 1 against Gemma as judge (Seif runs it)"
+    )
+    decision.add_argument("--check", action="store_true", help="print what's cached; ask nothing")
     commands.add_parser("label-sample", help="draw and export the judge's calibration sample")
     commands.add_parser("kappa", help=f"the judge's agreement with Seif ({AGREEMENT_PATH})")
     report = commands.add_parser("report", help="write the eval report from the stored runs")
@@ -552,6 +625,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             return _pin(args.thresholds)
         if args.command == "gate":
             return _gate(args.pr, args.base, args.comment, args.thresholds)
+        if args.command == "decision-judge":
+            return _decision_judge(check=args.check)
         if args.command == "label-sample":
             return _label_sample()
         if args.command == "kappa":

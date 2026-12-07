@@ -120,11 +120,11 @@ class _Meter:
         return answer
 
 
-def _matrix(labels: Sequence[frozenset[str]]) -> NDArray[np.bool_]:
+def aspect_matrix(labels: Sequence[frozenset[str]]) -> NDArray[np.bool_]:
     return np.array([[code in row for code in ASPECTS] for row in labels], dtype=bool)
 
 
-def _scorer(truth: NDArray[np.bool_], predicted: NDArray[np.bool_]) -> IndexMetric:
+def macro_f1_scorer(truth: NDArray[np.bool_], predicted: NDArray[np.bool_]) -> IndexMetric:
     """Macro-F1 on the resampled rows a bootstrap draws."""
 
     def score(rows: NDArray[np.intp]) -> float:
@@ -154,7 +154,7 @@ def run_bakeoff(
     samples: int = 2000,
 ) -> BakeoffResult:
     ids = [review.review_id for review in reviews]
-    truth = _matrix([gold[i] for i in ids])
+    truth = aspect_matrix([gold[i] for i in ids])
     digest = prompt_hash()
     results: list[CandidateResult] = []
     predictions: dict[str, NDArray[np.bool_]] = {}
@@ -171,7 +171,7 @@ def run_bakeoff(
             )
         usage = cache.usage(model=config.cache_name, prompt_hash=digest)
         labels = cache.get_many(ids, model=config.cache_name, prompt_hash=digest)
-        predicted = _matrix([labels.get(i, frozenset()) for i in ids])
+        predicted = aspect_matrix([labels.get(i, frozenset()) for i in ids])
         predictions[name] = predicted
         scores = prf(truth, predicted)
         results.append(
@@ -182,7 +182,7 @@ def run_bakeoff(
                 support={c: int(v) for c, v in zip(ASPECTS, scores.support, strict=True)},
                 macro_f1=macro_f1(truth, predicted),
                 macro_f1_ci=bootstrap_ci(
-                    _scorer(truth, predicted), len(ids), samples=samples, seed=seed
+                    macro_f1_scorer(truth, predicted), len(ids), samples=samples, seed=seed
                 ),
                 reviews_per_day=_reviews_per_day(config, usage),
                 calls=usage.calls if usage else 0,
@@ -197,8 +197,8 @@ def run_bakeoff(
     paired = []
     for first, second in combinations(results, 2):
         low, high = paired_bootstrap_ci(
-            _scorer(truth, predictions[first.name]),
-            _scorer(truth, predictions[second.name]),
+            macro_f1_scorer(truth, predictions[first.name]),
+            macro_f1_scorer(truth, predictions[second.name]),
             len(ids),
             samples=samples,
             seed=seed,

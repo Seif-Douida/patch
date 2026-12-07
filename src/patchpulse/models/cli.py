@@ -10,6 +10,9 @@
     silver sample      Draw the ~30k silver reviews and their holdout (data/local/silver/).
     silver export-labels  Write the silver labels, ids and labels only, to data/silver/labels.csv
                        for git: the retrain in Azure trains on them (Phase 7).
+    teacher decision-test  Score Gemini Decision 1 against Gemma's cached labels on gold dev
+                       (ADR-025; reports/aspects/, MLflow). `--check` asks nothing and prints
+                       what's cached; `--smoke` sends one invented review.
     teacher label      Label the silver set (or `--set gold`, for the eval report) with the chosen
                        teacher; resumable after a quota stop.
     train s0           Train S0 (TF-IDF + logistic regression) on silver train, tune its thresholds
@@ -63,6 +66,25 @@ from patchpulse.labeling.bakeoff import (
     run_bakeoff,
 )
 from patchpulse.labeling.cache import TEACHER_CACHE_FILE, LabelCache
+from patchpulse.labeling.decision_bakeoff import (
+    BASELINES,
+    DECISION_CACHE_NAME,
+    DECISION_MODEL,
+    SMOKE_REVIEW,
+    log_decision_test,
+    pick_baseline,
+    render_decision_report,
+    run_decision_test,
+    why_no_verdict,
+)
+from patchpulse.labeling.decision_bakeoff import REPORT_PATH as DECISION_REPORT_PATH
+from patchpulse.labeling.decision_labeller import (
+    DecisionLabeller,
+    aspect_questions,
+    decision_prompt_hash,
+    review_input,
+)
+from patchpulse.labeling.decisions import DecisionClient
 from patchpulse.labeling.gemini import GeminiClient
 from patchpulse.labeling.gold import (
     AUDIT_FILE,
@@ -79,7 +101,8 @@ from patchpulse.labeling.gold import (
     split_dev_test,
     write_gold,
 )
-from patchpulse.labeling.limits import USAGE_FILE, RequestLimiter
+from patchpulse.labeling.limits import USAGE_FILE, QuotaExhaustedError, RequestLimiter
+from patchpulse.labeling.llm import TeacherRequestError, TeacherUnavailableError
 from patchpulse.labeling.openai_compat import OpenAICompatClient
 from patchpulse.labeling.silver import (
     IDS_FILE,
@@ -93,7 +116,14 @@ from patchpulse.labeling.silver import (
     split_holdout,
     write_silver_ids,
 )
-from patchpulse.labeling.teacher import TextModel, label_reviews, prompt_hash, review_inputs
+from patchpulse.labeling.taxonomy import ASPECTS
+from patchpulse.labeling.teacher import (
+    PROMPT_VERSION,
+    TextModel,
+    label_reviews,
+    prompt_hash,
+    review_inputs,
+)
 from patchpulse.labeling.teachers import ModelConfig, load_model_config
 from patchpulse.models import monitor_cli
 from patchpulse.models.artifact import (
@@ -325,7 +355,19 @@ def _teacher_bakeoff(settings: LabSettings, *, names: list[str] | None) -> int:
     if unknown:
         print(f"patchpulse-ml: unknown candidates {unknown}", file=sys.stderr)
         return 2
-    candidates = {name: config.candidates[name] for name in names or config.candidates}
+    decisions = sorted(n for n in names or [] if config.candidates[n].provider == "decisions")
+    if decisions:
+        print(
+            f"patchpulse-ml: {', '.join(decisions)} answers yes/no questions, not the teacher's "
+            "prompt: use `patchpulse-ml teacher decision-test`",
+            file=sys.stderr,
+        )
+        return 2
+    candidates = {
+        name: config.candidates[name]
+        for name in names or config.candidates
+        if config.candidates[name].provider != "decisions"
+    }
     http = httpx2.Client()
     clients = {name: _client_for(settings, model, http) for name, model in candidates.items()}
     sample = pd.read_csv(settings.gold_dir / SAMPLE_FILE)
@@ -408,6 +450,8 @@ def _silver_export_labels(settings: LabSettings) -> int:
 
 def _client_for(settings: LabSettings, model: ModelConfig, http: httpx2.Client) -> TextModel:
     """The teacher client for a model's provider; a missing setting is named before any request."""
+    if model.provider == "decisions":
+        raise ValueError(f"{model.id} answers yes/no questions; it can't label with the prompt")
     if model.provider == "openai_compat":
         if settings.llm_server_url is None or settings.llm_server_key is None:
             raise SettingsError("missing or invalid settings: PP_LLM_SERVER_URL, PP_LLM_SERVER_KEY")
@@ -417,6 +461,100 @@ def _client_for(settings: LabSettings, model: ModelConfig, http: httpx2.Client) 
         raise SettingsError("missing or invalid settings: PP_GEMINI_API_KEY")
     limiter = RequestLimiter(model, state_path=settings.data_dir / USAGE_FILE)
     return GeminiClient(settings.gemini_api_key.get_secret_value(), http, limiter, model)
+
+
+def _decision_client(
+    settings: LabSettings, model: ModelConfig, http: httpx2.Client
+) -> DecisionClient:
+    if settings.gemini_api_key is None:
+        raise SettingsError("missing or invalid settings: PP_GEMINI_API_KEY")
+    limiter = RequestLimiter(model, state_path=settings.data_dir / USAGE_FILE)
+    return DecisionClient(settings.gemini_api_key.get_secret_value(), http, limiter, model)
+
+
+def _decision_test(settings: LabSettings, *, check: bool, smoke: bool) -> int:
+    """ADR-025's labeller test. Seif runs it: it sends gold dev reviews to Google's free tier."""
+    config = load_model_config()
+    if smoke:
+        return _decision_smoke(settings, config.candidates[DECISION_MODEL])
+    sample = pd.read_csv(settings.gold_dir / SAMPLE_FILE)
+    dev = sorted(int(i) for i in sample.loc[sample["split"] == "dev", "review_id"])
+    cache = LabelCache(settings.data_dir / TEACHER_CACHE_FILE)
+    if check:  # reads the gold ids and the cache only: no snapshot, no request
+        n = len(dev)
+        print(f"d1 prompt hash {decision_prompt_hash()}")
+        for name in BASELINES:
+            model = config.candidates.get(name)
+            if model is None:
+                print(f"{name}: not in config/models.yaml")
+                continue
+            missing = cache.missing(dev, model=model.cache_name, prompt_hash=prompt_hash())
+            print(f"{name}: {n - len(missing)} of {n} cached (prompt {PROMPT_VERSION})")
+        print(f"baseline: {pick_baseline(cache, dev, config.candidates) or 'none'}")
+        todo = len(
+            cache.missing(dev, model=DECISION_CACHE_NAME, prompt_hash=decision_prompt_hash())
+        )
+        print(f"{DECISION_MODEL}: {n - todo} of {n} cached, {todo} requests to make")
+        return 0
+    require_tracking()  # before any request, so a missing setting costs nothing
+    baseline = pick_baseline(cache, dev, config.candidates)
+    if baseline is None:
+        print(
+            f"patchpulse-ml: no baseline: neither {' nor '.join(BASELINES)} has a cached prompt "
+            f"{PROMPT_VERSION} label for every gold dev review (see `--check`)",
+            file=sys.stderr,
+        )
+        return 2
+    client = _decision_client(settings, config.candidates[DECISION_MODEL], httpx2.Client())
+    snapshot = load_snapshot(settings.data_dir)
+    language = snapshot.reviews.set_index("review_id")["language"]
+    result = run_decision_test(
+        review_inputs(snapshot, dev),
+        read_labels(settings.gold_dir / CLAUDE_LABELS_FILE),
+        labeller=DecisionLabeller(client),
+        cache=cache,
+        baseline=baseline,
+        baseline_config=config.candidates[baseline],
+        languages={i: str(language[i]) for i in dev},
+    )
+    reason = why_no_verdict(result)
+    if reason is not None:
+        print(
+            f"patchpulse-ml: no verdict: {reason}. The labels so far are cached. Run it again "
+            "later (after midnight Pacific time for the quota); for a refusal, send Claude this "
+            "line first.",
+            file=sys.stderr,
+        )
+        return 1
+    DECISION_REPORT_PATH.parent.mkdir(parents=True, exist_ok=True)
+    DECISION_REPORT_PATH.write_text(render_decision_report(result), encoding="utf-8", newline="\n")
+    run_id = log_decision_test(result, DECISION_REPORT_PATH)
+    pair = result.paired
+    blocks = ", ".join(f"{code} {n}" for code, n in result.refused.items())
+    refused = f" ({blocks})" if blocks else ""
+    print(
+        f"decision {result.decision.macro_f1:.3f}, baseline {baseline} "
+        f"{result.baseline.macro_f1:.3f}, difference {pair.difference:+.3f} "
+        f"({pair.low:+.3f} to {pair.high:+.3f}), missing {result.decision.missing}"
+        f"{refused}: {'Switch' if result.switch else 'Stay'}"
+    )
+    log.info("report: %s; MLflow run %s", DECISION_REPORT_PATH, run_id)
+    return 0
+
+
+def _decision_smoke(settings: LabSettings, model: ModelConfig) -> int:
+    """One request with d1's first invented example: the probabilities and Google's token count."""
+    client = _decision_client(settings, model, httpx2.Client())
+    item = {"game": "An Invented Game", "thumbs": "down", "text": SMOKE_REVIEW}
+    try:
+        answer = client.decide(review_input(item), aspect_questions())
+    except (TeacherRequestError, TeacherUnavailableError, QuotaExhaustedError) as error:
+        print(f"patchpulse-ml: the smoke request failed: {error}", file=sys.stderr)
+        return 1
+    for code in ASPECTS:
+        print(f"{code} {answer.noul[code]:.2f}")
+    print(f"tokens {answer.input_tokens}")
+    return 0
 
 
 def _teacher_label(
@@ -993,6 +1131,16 @@ def main(argv: Sequence[str] | None = None) -> int:
     bakeoff.add_argument(
         "--candidates", help="comma-separated names from config/models.yaml (default: all)"
     )
+    decision_test = teacher.add_parser(
+        "decision-test", help="score Gemini Decision 1 against Gemma's cached labels (ADR-025)"
+    )
+    decision_mode = decision_test.add_mutually_exclusive_group()
+    decision_mode.add_argument(
+        "--check", action="store_true", help="print what's cached and what's left; asks nothing"
+    )
+    decision_mode.add_argument(
+        "--smoke", action="store_true", help="send one invented review and print its answers"
+    )
     label = teacher.add_parser("label", help="label a review set with the chosen teacher")
     label.add_argument("--set", dest="review_set", choices=["silver", "gold"], required=True)
     label.add_argument("--candidate", help="a name from config/models.yaml (default: teacher)")
@@ -1087,6 +1235,8 @@ def main(argv: Sequence[str] | None = None) -> int:
                 keep_going=args.keep_going,
                 workers=args.workers,
             )
+        if args.command == "teacher" and args.teacher_command == "decision-test":
+            return _decision_test(settings, check=args.check, smoke=args.smoke)
         if args.command == "teacher":
             names = args.candidates.split(",") if args.candidates else None
             return _teacher_bakeoff(settings, names=names)

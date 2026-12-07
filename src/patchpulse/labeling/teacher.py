@@ -201,6 +201,11 @@ def make_batches(
     return batches
 
 
+def resolve_off_topic(codes: frozenset[str]) -> frozenset[str]:
+    """`off_topic` is exclusive: next to a named aspect, the named aspects win."""
+    return codes - {_OFF_TOPIC} if _OFF_TOPIC in codes and len(codes) > 1 else codes
+
+
 def parse_answer(text: str, aliases: Sequence[int]) -> dict[int, frozenset[str]]:
     """Validate an answer against its batch. Code fences and text around the object are ignored."""
     start, end = text.find("{"), text.rfind("}")
@@ -232,10 +237,7 @@ def parse_answer(text: str, aliases: Sequence[int]) -> dict[int, frozenset[str]]
         raise AnswerError(f"unknown aspect codes {unknown}; use only {', '.join(ASPECTS)}")
     labels: dict[int, frozenset[str]] = {}
     for item in answer.labels:
-        codes = frozenset(item.aspects)
-        if _OFF_TOPIC in codes and len(codes) > 1:  # exclusive: the named aspects win
-            codes -= {_OFF_TOPIC}
-        labels[item.alias] = codes
+        labels[item.alias] = resolve_off_topic(frozenset(item.aspects))
     return labels
 
 
@@ -266,11 +268,16 @@ def _ask(client: TextModel, batch: Batch) -> dict[int, frozenset[str]]:
         return parse_answer(response.text, aliases)
 
 
+def batch_items(batch: Batch) -> list[dict[str, Any]]:
+    """The batch's reviews as the model sees them (`game`, `thumbs`, `text`), without aliases."""
+    items: list[dict[str, Any]] = json.loads(batch.payload)
+    return [{key: value for key, value in item.items() if key != "alias"} for item in items]
+
+
 def _singles(batch: Batch) -> list[Batch]:
-    items = json.loads(batch.payload)
     singles = []
-    for review_id, item in zip(batch.review_ids, items, strict=True):
-        payload = _payload([{key: value for key, value in item.items() if key != "alias"}])
+    for review_id, item in zip(batch.review_ids, batch_items(batch), strict=True):
+        payload = _payload([item])
         singles.append(Batch((review_id,), payload, _estimate(payload)))
     return singles
 
@@ -301,6 +308,30 @@ def label_batch(
     ]
 
 
+class BatchLabeller(Protocol):
+    """Labels a batch of reviews under a prompt its hash names: the teacher's text prompt
+    (`TextLabeller`) or Gemini Decision 1's questions (`decision_labeller.DecisionLabeller`)."""
+
+    def prompt_hash(self) -> str: ...
+
+    def label(
+        self, batch: Batch, *, stop: Callable[[], bool] | None = None
+    ) -> list[TeacherLabel]: ...
+
+
+@dataclass(frozen=True)
+class TextLabeller:
+    """A text model with prompt v1: `label_batch`'s batching, validation and repairs."""
+
+    client: TextModel
+
+    def prompt_hash(self) -> str:
+        return prompt_hash()
+
+    def label(self, batch: Batch, *, stop: Callable[[], bool] | None = None) -> list[TeacherLabel]:
+        return label_batch(self.client, batch, stop=stop)
+
+
 def _utc_now() -> datetime:
     return datetime.now(UTC)
 
@@ -314,13 +345,29 @@ def label_reviews(
     clock: Callable[[], datetime] = _utc_now,
     workers: int = 1,
 ) -> LabelRun:
-    """Label the reviews not yet cached for `model`, saving each batch as soon as it's done.
+    """`label_reviews_with` a text model and prompt v1."""
+    return label_reviews_with(
+        TextLabeller(client), cache, reviews, model=model, clock=clock, workers=workers
+    )
+
+
+def label_reviews_with(
+    labeller: BatchLabeller,
+    cache: LabelCache,
+    reviews: Iterable[ReviewIn],
+    *,
+    model: str,
+    clock: Callable[[], datetime] = _utc_now,
+    workers: int = 1,
+) -> LabelRun:
+    """Label the reviews not yet cached for `model` and the labeller's prompt, saving each batch
+    as soon as it's done.
 
     With `workers` above 1, that many batches are in flight at once: for a server without rate
     limits (Gemini's limiter paces one request at a time). A quota or outage stop keeps every batch
     that finished; the rest stay "remaining" for the next run.
     """
-    digest = prompt_hash()
+    digest = labeller.prompt_hash()
     reviews = list(reviews)
     missing = set(cache.missing([r.review_id for r in reviews], model=model, prompt_hash=digest))
     todo = [r for r in reviews if r.review_id in missing]
@@ -356,14 +403,14 @@ def label_reviews(
     if workers <= 1:
         for batch in batches:
             try:
-                labels = label_batch(client, batch)
+                labels = labeller.label(batch)
             except (QuotaExhaustedError, TeacherUnavailableError) as error:
                 stop = stopped(error)
                 break
             save(labels)
     else:
         with ThreadPoolExecutor(max_workers=workers) as pool:
-            futures = [pool.submit(label_batch, client, batch) for batch in batches]
+            futures = [pool.submit(labeller.label, batch) for batch in batches]
             for future in as_completed(futures):
                 if future.cancelled():
                     continue
