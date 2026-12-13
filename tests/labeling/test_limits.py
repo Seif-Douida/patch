@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -114,3 +115,46 @@ def test_models_share_the_usage_file_without_overwriting_each_other(tmp_path: Pa
 
     state = json.loads((tmp_path / "gemini_usage.json").read_text(encoding="utf-8"))
     assert state["requests"] == {"gemma-4-31b-it": 2, "gemini-3.5-flash-lite": 1}
+
+
+def locked_replace(monkeypatch: pytest.MonkeyPatch, times: int) -> list[int]:
+    """os.replace refused `times` times, as when Windows briefly holds the usage file."""
+    real = os.replace
+    calls: list[int] = []
+
+    def replace(source: Path, target: Path) -> None:
+        calls.append(1)
+        if len(calls) <= times:
+            raise PermissionError(13, "Access is denied")
+        real(source, target)
+
+    monkeypatch.setattr("patchpulse.labeling.limits.os.replace", replace)
+    return calls
+
+
+def test_a_briefly_locked_usage_file_is_retried(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    clock = FakeClock(START)
+    pacer = limiter(tmp_path, clock)
+    calls = locked_replace(monkeypatch, times=2)
+
+    pacer.acquire(10)
+
+    assert len(calls) == 3
+    assert clock.slept == [0.1, 0.1]
+    state = json.loads((tmp_path / "gemini_usage.json").read_text(encoding="utf-8"))
+    assert state["requests"] == {"gemma-4-31b-it": 1}
+
+
+def test_a_usage_file_that_stays_locked_still_fails(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    clock = FakeClock(START)
+    pacer = limiter(tmp_path, clock)
+    calls = locked_replace(monkeypatch, times=100)
+
+    with pytest.raises(PermissionError):
+        pacer.acquire(10)
+
+    assert len(calls) == 10

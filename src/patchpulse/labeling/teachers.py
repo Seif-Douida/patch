@@ -71,6 +71,14 @@ class AgentModels(BaseModel):
     chain: list[str] = Field(min_length=1)
 
 
+class SpotcheckModels(BaseModel):
+    """The nightly spot-check's labeller (ADR-025); without it, Gemma (server, then Google)."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    labeller: str
+
+
 class TeacherModels(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
 
@@ -78,13 +86,23 @@ class TeacherModels(BaseModel):
     # The bake-off winner (plan Task 9); None until then.
     teacher: str | None = None
     agent: AgentModels | None = None
-    # Phase 6's judge (design D5): never one of the agent's models (spec §10.7).
+    # Phase 6's judge (design D5): never one of the agent's models (spec §10.7). The CI eval gate
+    # replays its recorded verdicts by this chain.
     judge: AgentModels | None = None
+    # The nightly online judge's own chain (ADR-025); without it, the judge's.
+    online_judge: AgentModels | None = None
+    spotcheck: SpotcheckModels | None = None
 
     @model_validator(mode="after")
     def _teacher_is_a_candidate(self) -> TeacherModels:
         if self.teacher is not None and self.teacher not in self.candidates:
             raise ValueError(f"teacher {self.teacher!r} is not one of the candidates")
+        return self
+
+    @model_validator(mode="after")
+    def _spotcheck_labeller_is_a_candidate(self) -> TeacherModels:
+        if self.spotcheck is not None and self.spotcheck.labeller not in self.candidates:
+            raise ValueError(f"spot-check labeller {self.spotcheck.labeller!r} is not a candidate")
         return self
 
     @model_validator(mode="after")
@@ -98,11 +116,13 @@ class TeacherModels(BaseModel):
 
     @model_validator(mode="after")
     def _judge_differs_from_the_agent(self) -> TeacherModels:
-        """The judge is another model: no judge model may have the id of one of the agent's,
-        whatever its name or provider (spec §10.7)."""
+        """The judge is another model: no judge model (Phase 6's or the nightly's) may have the id
+        of one of the agent's, whatever its name or provider (spec §10.7)."""
         chain = self.agent.chain if self.agent else []
         agent_ids = {self.candidates[name].id for name in chain if name in self.candidates}
-        for name in self.judge.chain if self.judge else []:
+        judges = [*(self.judge.chain if self.judge else [])]
+        judges += self.online_judge.chain if self.online_judge else []
+        for name in judges:
             if name not in self.candidates:
                 raise ValueError(f"judge model {name!r} is not a candidate")
             if self.candidates[name].id in agent_ids:

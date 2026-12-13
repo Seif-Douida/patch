@@ -170,6 +170,19 @@ def decision_judge(
 
 
 @dataclass(frozen=True)
+class DecisionJudge:
+    """The nightly online judge on Decision 1 (ADR-025): live, nothing cached across nights."""
+
+    decider: Decider
+    model_id: str = DECISION_MODEL
+
+    def __call__(
+        self, items: Sequence[JudgeItem], *, stop: Callable[[], bool] | None = None
+    ) -> DecisionJudgeRun:
+        return decision_judge(items, self.decider, stop=stop)
+
+
+@dataclass(frozen=True)
 class JudgeTestResult:
     n: int  # sure items both judges answered
     unsure: int  # labels Seif marked unsure: left out

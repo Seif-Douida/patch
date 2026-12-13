@@ -121,3 +121,54 @@ describe("ModelSection", () => {
     expect(screen.getByText("The current model is version 3, trained on 12 Oct 2026.")).toBeTruthy();
   });
 });
+
+describe("ModelSection after a change of labeller", () => {
+  const SWITCHED: AgreementWeek[] = [
+    { ...week("2026-11-24", 0.42, 0.35, 0.49, 280), labeller: "gemma-4-31b" },
+    { ...week("2026-11-30", 0.81, 0.76, 0.86, 120), labeller: "gemini-decision-1" },
+  ];
+
+  function switched(reference_labeller?: string) {
+    return render(
+      <ModelSection
+        chip={<StatusChip answer="yes" />}
+        agreement={{ reference: 0.8, reference_labeller, threshold: 0.05, weeks: SWITCHED }}
+        retrain={RETRAIN}
+        champion={CHAMPION}
+        issues={[]}
+      />,
+    );
+  }
+
+  it("other_labeller_week_is_faded_and_never_a_drop", () => {
+    switched("gemini-decision-1");
+
+    const [newest, older] = rows();
+    expect(older?.classList.contains("is-other-labeller")).toBe(true);
+    expect(newest?.classList.contains("is-other-labeller")).toBe(false);
+    expect(screen.queryByText("Clear drop")).toBeNull(); // 0.49 is under the 0.75 line
+    expect(
+      within(older as HTMLElement).getByText(/labelled by Gemma 4 31B, not compared with the line/),
+    ).toBeTruthy();
+    expect(
+      screen.getByText(
+        "Labelled by Gemma 4 31B until the week ending 24 Nov 2026; by Gemini Decision 1 since.",
+      ),
+    ).toBeTruthy();
+  });
+
+  it("method_note_names_the_reference_labeller", () => {
+    switched("gemini-decision-1");
+    expect(
+      screen.getByText(
+        /against the labels of Gemini Decision 1 \(the model was distilled from Gemma 4 31B's labels\)/,
+      ),
+    ).toBeTruthy();
+    cleanup();
+
+    section(); // a file from before Dec 2026: no reference_labeller, Gemma's labels
+    expect(
+      screen.getByText(/against the labels of Gemma 4 31B \(the teacher the model was distilled from\)/),
+    ).toBeTruthy();
+  });
+});

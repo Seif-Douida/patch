@@ -1045,7 +1045,8 @@
     237341160,
     237462950
   ],
-  "teacher_agreement_macro_f1": 0.5518088597258604,
+  "teacher_agreement_macro_f1": 0.5733229231315752,
+  "teacher_model": "gemini-decision-1",
   "thresholds": {
     "content": 0.4640350733878791,
     "gameplay_balance": 0.5635731100973116,

@@ -1,7 +1,15 @@
 import type { ReactNode } from "react";
 
 import { agreementFloor, QUESTIONS } from "@/lib/answers";
-import { formatValue, retrainDecision, trainedOn } from "@/lib/monitoring";
+import {
+  formatValue,
+  isGemma,
+  isOtherLabeller,
+  labellerLine,
+  modelName,
+  retrainDecision,
+  trainedOn,
+} from "@/lib/monitoring";
 import { formatDate } from "@/lib/series";
 import type { AgreementWeek, MonitoringFile, OpenAlert } from "@/lib/types";
 
@@ -31,12 +39,13 @@ function WeekMark({
   week,
   reference,
   floor,
+  drop,
 }: {
   week: AgreementWeek;
   reference: number | null;
   floor: number | null;
+  drop: boolean;
 }) {
-  const drop = isDrop(week, floor);
   return (
     <svg
       className={drop ? "agreement-svg is-drop" : "agreement-svg"}
@@ -111,8 +120,10 @@ export function AgreementRows({ agreement }: { agreement: MonitoringFile["agreem
   const floor = agreementFloor(agreement);
   const newest = [...weeks].sort((a, b) => b.window_end.localeCompare(a.window_end));
   if (newest.length === 0) return <p className="section-text">No week has been checked yet.</p>;
+  const labellers = labellerLine(agreement);
   return (
     <>
+      {labellers !== null && <p className="section-text">{labellers}</p>}
       <table className="agreement-rows">
         <caption className="visually-hidden">Agreement by week</caption>
         <thead>
@@ -127,16 +138,24 @@ export function AgreementRows({ agreement }: { agreement: MonitoringFile["agreem
         </thead>
         <tbody>
           {newest.slice(0, ROWS).map((week) => {
-            const drop = isDrop(week, floor);
+            // ADR-025: another labeller's week is faded and never compared with the line.
+            const other = isOtherLabeller(week, agreement);
+            const drop = !other && isDrop(week, floor);
+            const className = other ? "is-other-labeller" : drop ? "is-drop" : undefined;
             return (
-              <tr key={week.window_end} className={drop ? "is-drop" : undefined}>
+              <tr key={week.window_end} className={className}>
                 <td className="agreement-week">{formatDate(week.window_end)}</td>
                 <td className="agreement-mark">
-                  <WeekMark week={week} reference={reference} floor={floor} />
+                  <WeekMark week={week} reference={reference} floor={floor} drop={drop} />
                 </td>
                 <td className="agreement-value">
                   {valueText(week)}
                   {drop && <span className="agreement-drop">Clear drop</span>}
+                  {other && (
+                    <span className="visually-hidden">
+                      , labelled by {modelName(week.labeller)}, not compared with the line
+                    </span>
+                  )}
                 </td>
                 <td className="agreement-n">
                   {week.n ?? "–"}
@@ -216,6 +235,10 @@ export function ModelSection({
   issues: OpenAlert[];
 }) {
   const trained = champion === null ? null : trainedOn(champion.model_version);
+  const labeller = agreement.reference_labeller;
+  const distilled = isGemma(labeller)
+    ? "the teacher the model was distilled from"
+    : "the model was distilled from Gemma 4 31B's labels";
   return (
     <QuestionSection id="model" question={QUESTIONS.model} chip={chip}>
       <p className="section-text">{paragraph(agreement)}</p>
@@ -236,9 +259,9 @@ export function ModelSection({
         </p>
       )}
       <p className="method-note">
-        How it&apos;s measured: macro-F1 over the ten aspects, against the labels of Gemma 4 31B
-        (the teacher the model was distilled from), with a 95% bootstrap interval. The model is
-        TF-IDF with logistic regression (&quot;S0&quot;).{" "}
+        How it&apos;s measured: macro-F1 over the ten aspects, against the labels of{" "}
+        {modelName(labeller)} ({distilled}), with a 95% bootstrap interval. The model is TF-IDF
+        with logistic regression (&quot;S0&quot;).{" "}
         <a href={EVAL_REPORT_URL}>How the model was evaluated</a>
       </p>
     </QuestionSection>

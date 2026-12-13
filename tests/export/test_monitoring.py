@@ -171,7 +171,7 @@ def test_judge_scores_are_marked_uncalibrated(migrated_engine: Engine) -> None:
         "claims": 10,
         "withheld": {"V3": 3},
         "reworded": 1,
-        "judge": {"uncalibrated": True, "scores": {"faithfulness": 0.8}},
+        "judge": {"uncalibrated": True, "scores": {"faithfulness": 0.8}, "model": "gemma-4-31b"},
     }
 
 
@@ -288,8 +288,18 @@ def test_agreement_and_retrain_come_from_their_rows(migrated_engine: Engine) -> 
 
     assert document["agreement"] == {
         "reference": 0.74,
+        "reference_labeller": "gemma-4-31b",
         "threshold": RULES["agreement_dropped"].threshold,
-        "weeks": [{"window_end": "2026-11-29", "value": 0.71, "lo": 0.66, "hi": 0.75, "n": 700}],
+        "weeks": [
+            {
+                "window_end": "2026-11-29",
+                "value": 0.71,
+                "lo": 0.66,
+                "hi": 0.75,
+                "n": 700,
+                "labeller": "gemma-4-31b",
+            }
+        ],
     }
     assert document["retrain"] == {
         "last_request": {"date": "2026-11-30", "reason": "drift"},
@@ -316,3 +326,76 @@ def test_monitoring_file_holds_no_text(migrated_engine: Engine) -> None:
     document = json.loads(raw)
     assert document["data_quality"] == [{"check": "reports_failed", "severity": "warn", "count": 1}]
     assert document["pipeline"][0]["stages_s"] == {"reports": 3.0}
+
+
+def week_rows(start: date, labeller: str | None) -> list[MetricRow]:
+    end = start + timedelta(days=6)
+    rows = [MetricRow("agreement", "macro_f1", "week", start, end, 0.7, 0.65, 0.75, 600)]
+    if labeller is not None:
+        rows.append(
+            MetricRow(
+                "agreement", f"labeller.{labeller}", "week", start, end, None, None, None, 600
+            )
+        )
+    return rows
+
+
+def test_week_labeller_from_row_else_legacy(migrated_engine: Engine) -> None:
+    """ADR-025: a week names its labeller; weeks before the switch wrote no row and were Gemma's."""
+    with migrated_engine.begin() as connection:
+        write_metrics(
+            connection,
+            [
+                *week_rows(date(2026, 11, 23), None),
+                *week_rows(date(2026, 11, 30), "gemma-4-31b"),
+                *week_rows(date(2026, 12, 7), "gemini-decision-1"),
+            ],
+            run_id=9,
+        )
+
+    weeks = build(migrated_engine)["agreement"]["weeks"]
+
+    assert [(w["window_end"], w["labeller"]) for w in weeks] == [
+        ("2026-11-29", "gemma-4-31b"),
+        ("2026-12-06", "gemma-4-31b"),
+        ("2026-12-13", "gemini-decision-1"),
+    ]
+
+
+def test_reference_labeller_from_reference_else_legacy(migrated_engine: Engine) -> None:
+    decision = build(
+        migrated_engine, reference_agreement=0.81, reference_labeller="gemini-decision-1"
+    )
+    legacy = build(migrated_engine, reference_agreement=0.74)
+
+    assert decision["agreement"]["reference_labeller"] == "gemini-decision-1"
+    assert legacy["agreement"]["reference_labeller"] == "gemma-4-31b"
+
+
+def test_night_judge_model_from_row_else_legacy_only_when_scored(migrated_engine: Engine) -> None:
+    """ADR-025: a night names its judge; a judged night with no row was Gemma's, and a night
+    nobody judged names no one."""
+    decided, legacy, unjudged = date(2026, 12, 6), date(2026, 12, 5), date(2026, 12, 4)
+
+    def row(metric: str, scope: str, day: date, value: float | None, n: int) -> MetricRow:
+        return MetricRow("online", metric, scope, day, day, value, None, None, n)
+
+    with migrated_engine.begin() as connection:
+        write_metrics(
+            connection,
+            [
+                row("reports", "night", unjudged, 1.0, 1),
+                row("reports", "night", legacy, 1.0, 1),
+                row("judge.faithfulness", "report:7001", legacy, 0.9, 4),
+                row("reports", "night", decided, 1.0, 1),
+                row("judge.faithfulness", "report:7002", decided, 0.8, 4),
+                row("judge_model.gemini-decision-1", "night", decided, None, 4),
+            ],
+            run_id=10,
+        )
+
+    nights = {n["date"]: n["judge"] for n in build(migrated_engine)["online"]["nights"]}
+
+    assert nights["2026-12-06"]["model"] == "gemini-decision-1"
+    assert nights["2026-12-05"]["model"] == "gemma-4-31b"
+    assert nights["2026-12-04"] == {"uncalibrated": True, "scores": {}, "model": None}

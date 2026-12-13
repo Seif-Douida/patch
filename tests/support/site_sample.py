@@ -512,8 +512,15 @@ def _monitoring_sample() -> bytes:
         )
     )
     agreement = []
-    for end in weeks:
+    for w, end in enumerate(weeks):
         value = round(rng.uniform(0.66, 0.74), 4)
+        # ADR-025: Gemma's weeks (the old ones wrote no labeller row), then Decision 1's two.
+        labeller = "gemini-decision-1" if w >= 6 else "gemma-4-31b" if w == 5 else None
+        if labeller is not None:
+            agreement.append(
+                MetricRow("agreement", f"labeller.{labeller}", "week", end - timedelta(days=6),
+                          end, None, None, None, 700)
+            )  # fmt: skip
         agreement.append(
             MetricRow(
                 "agreement",
@@ -534,10 +541,12 @@ def _monitoring_sample() -> bytes:
         basic = 1 if k == 9 else 0
 
         def row(
-            metric: str, scope: str, value: float, n: int | None = None, day: date = night
+            metric: str, scope: str, value: float | None, n: int | None = None, day: date = night
         ) -> MetricRow:
             return MetricRow("online", metric, scope, day, day, value, None, None, n)
 
+        if k >= 11:  # ADR-025: Decision 1 judges the last nights; the older ones wrote no row
+            online.append(row("judge_model.gemini-decision-1", "night", None, 2 * reports))
         online += [
             row("reports", "night", float(reports)),
             row("gemini_errors", "night", float(basic)),
@@ -577,6 +586,7 @@ def _monitoring_sample() -> bytes:
             taxonomy_version="v1",
         ),
         reference_agreement=0.72,
+        reference_labeller="gemini-decision-1",
         generated_at=GENERATED_AT,
         # Invented like the rest: the last 10 reports' pooled pass rate, under the 0.80 line.
         recent=PooledPassRate(reports=10, claims=96, pass_rate=0.7708),

@@ -1,7 +1,13 @@
 import { describe, expect, it } from "vitest";
 
-import { dataCheckRows, durationSentence, retrainDecision } from "./monitoring";
-import type { PipelineRun } from "./types";
+import {
+  dataCheckRows,
+  durationSentence,
+  labellerLine,
+  modelName,
+  retrainDecision,
+} from "./monitoring";
+import type { AgreementWeek, PipelineRun } from "./types";
 
 function night(run_id: number, minutes: number | null, status = "succeeded"): PipelineRun {
   return {
@@ -85,6 +91,39 @@ describe("retrainDecision", () => {
   it("a_request_without_a_decision", () => {
     expect(retrainDecision({ last_request: monthly, last_decision: null })).toBe(
       "A retrain was asked for on 1 Dec 2026 (monthly); no decision yet.",
+    );
+  });
+});
+
+describe("modelName", () => {
+  it("model_names_map_the_known_ids_and_keep_the_rest", () => {
+    expect(modelName("gemma-31b")).toBe("Gemma 4 31B");
+    expect(modelName("gemma-4-31b-it")).toBe("Gemma 4 31B");
+    expect(modelName("gemma-4-31b")).toBe("Gemma 4 31B");
+    expect(modelName("gemini-decision-1")).toBe("Gemini Decision 1");
+    expect(modelName("some-new-model")).toBe("some-new-model");
+    expect(modelName(undefined)).toBe("Gemma 4 31B"); // files from before Dec 2026
+  });
+});
+
+describe("labellerLine", () => {
+  function labelled(window_end: string, labeller?: string): AgreementWeek {
+    return { window_end, value: 0.7, lo: 0.65, hi: 0.75, n: 600, labeller };
+  }
+
+  it("labeller_line_is_null_for_one_labeller", () => {
+    const weeks = [labelled("2026-11-29"), labelled("2026-12-06", "gemma-4-31b")];
+    expect(labellerLine({ reference: 0.7, threshold: 0.05, weeks })).toBeNull();
+  });
+
+  it("labeller_line_names_the_switch_for_two", () => {
+    const weeks = [
+      labelled("2026-12-20", "gemini-decision-1"),
+      labelled("2026-12-06"),
+      labelled("2026-12-13", "gemini-decision-1"),
+    ];
+    expect(labellerLine({ reference: 0.7, threshold: 0.05, weeks })).toBe(
+      "Labelled by Gemma 4 31B until the week ending 6 Dec 2026; by Gemini Decision 1 since.",
     );
   });
 });

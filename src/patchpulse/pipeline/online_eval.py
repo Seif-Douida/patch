@@ -1,11 +1,13 @@
 """Online evals of the night's reports (Phase 7 design D4, spec §14 "Online agent evals").
 
 Every report the night wrote is scored: the verifier's numbers from the report itself (the share
-of drafted claims that shipped, withheld claims by rule, rewordings), and the Phase 6 judge on its
-shipped claims (citation support, figure faithfulness), by Gemma 4 31B: the judge's chain, the
-friend's server first and Google's free copy after it (ADR-020, amended 19 Nov). The judge failed
-its calibration (Phase 6), so its numbers are named `judge.` and never alert. Everything goes to
-`ops.eval_metric` and, as scores, onto the report's Langfuse trace.
+of drafted claims that shipped, withheld claims by rule, rewordings), and the Phase 6 judge's two
+questions on its shipped claims (citation support, figure faithfulness). The judge is Gemini
+Decision 1 (ADR-025: `online_judge` in config/models.yaml), or without that key Gemma 4 31B by the
+judge's chain, the friend's server first and Google's free copy after it (ADR-020, amended 19 Nov).
+The judge's numbers are uncalibrated, so they are named `judge.` and never alert; a night row
+`judge_model.<id>` says who judged. Everything goes to `ops.eval_metric` and, as scores, onto the
+report's Langfuse trace.
 
 A night's rows (scope `night`) pool its reports, and count its basic reports as `gemini_errors`:
 the router doesn't keep a count of failed attempts, and a basic report is what an outage or a
@@ -29,11 +31,18 @@ from patchpulse.agent.report import Report
 from patchpulse.agent.router import ModelClient, ModelRouter
 from patchpulse.agent.tracing import Tracer
 from patchpulse.config import Settings
-from patchpulse.evals.judge import METRIC_KEYS, judge, judge_items, judge_metrics
+from patchpulse.evals.judge import (
+    METRIC_KEYS,
+    ItemJudge,
+    RouterJudge,
+    judge_items,
+    judge_metrics,
+    online_judge_chain,
+)
 from patchpulse.evals.records import StoredCase
 from patchpulse.evals.scoring import claim_stats
 from patchpulse.labeling.limits import RequestLimiter
-from patchpulse.labeling.teachers import load_model_config
+from patchpulse.labeling.teachers import TeacherModels, load_model_config
 from patchpulse.monitoring.alerts import AlertRule, Outcome
 from patchpulse.monitoring.store import (
     VERIFIER_REPORTS,
@@ -104,6 +113,45 @@ def online_judge_router(
     return ModelRouter(chain, clients, ReplayCache(cache_path, "live"), clock=clock)
 
 
+def online_judge(
+    settings: Settings,
+    http: httpx2.Client,
+    *,
+    state_path: Path,
+    cache_path: Path,
+    clock: Callable[[], datetime],
+    sleep: Callable[[float], None] = time.sleep,
+    models: TeacherModels | None = None,
+) -> ItemJudge:
+    """The nightly judge: Decision 1 when the online chain starts with a `decisions` model, with
+    its limiter on the whole free quota and a second attempt only to wait out a per-minute limit;
+    otherwise Gemma's router (`online_judge_router`)."""
+    from patchpulse.evals.decision_judge import DecisionJudge
+    from patchpulse.labeling.decisions import DecisionClient
+
+    models = models or load_model_config()
+    first = models.candidates[online_judge_chain(models)[0]]
+    if first.provider != "decisions":
+        router = online_judge_router(
+            settings, http, state_path=state_path, cache_path=cache_path, clock=clock, sleep=sleep
+        )
+        return RouterJudge(router)
+    if settings.gemini_api_key is None:
+        raise ValueError("the online judge needs PP_GEMINI_API_KEY")
+    config = first.model_copy(update={"use_fraction": 1.0})
+    limiter = RequestLimiter(config, state_path=state_path, clock=clock, sleep=sleep)
+    client = DecisionClient(
+        settings.gemini_api_key.get_secret_value(),
+        http,
+        limiter,
+        config,
+        sleep=sleep,
+        max_attempts=2,
+        retry_errors=False,
+    )
+    return DecisionJudge(client, config.id)
+
+
 def _stored(run: ScoredRun) -> StoredCase:
     result = run.record.result
     version = result.data_version if isinstance(result, Report) else 0
@@ -146,7 +194,7 @@ def run_online_evals(
     engine: Engine,
     runs: Sequence[ScoredRun],
     *,
-    router: ModelRouter | None,
+    judge: ItemJudge | None,
     tracer: Tracer,
     run_id: int,
     today: date,
@@ -154,15 +202,15 @@ def run_online_evals(
     clock: Callable[[], float],
 ) -> OnlineOutcome:
     judged_items = 0
-    judge_failed = router is None
+    judge_failed = judge is None
     every: list[MetricRow] = []
     drafted = shipped = basic = 0
     for run in runs:
         verdicts: dict[str, bool] = {}
-        if router is not None and clock() < deadline:
+        if judge is not None and clock() < deadline:
             try:
                 verdicts = judge(
-                    judge_items(_stored(run)), router, stop=lambda: clock() >= deadline
+                    judge_items(_stored(run)), stop=lambda: clock() >= deadline
                 ).verdicts
             except Exception as error:  # the verifier's numbers still count
                 judge_failed = True
@@ -194,6 +242,11 @@ def run_online_evals(
             drafted,
         ),
     ]
+    if judge is not None and judged_items:  # who judged tonight (ADR-025)
+        key = f"judge_model.{judge.model_id}"
+        night.append(
+            MetricRow("online", key, "night", today, today, None, None, None, judged_items)
+        )
     with engine.begin() as connection:
         write_metrics(connection, [*every, *night], run_id=run_id)
     log.info(
@@ -235,7 +288,7 @@ def run_live_online_evals(
     clock: Callable[[], float],
     deadline: float,
 ) -> OnlineOutcome:
-    """The nightly stage: the judge router, and the reports stage's tracer and its month count."""
+    """The nightly stage: the online judge, and the reports stage's tracer and its month count."""
     import tempfile
     from contextlib import ExitStack
     from dataclasses import replace
@@ -249,9 +302,9 @@ def run_live_online_evals(
     with ExitStack() as stack:
         http = stack.enter_context(httpx2.Client())
         scratch = Path(stack.enter_context(tempfile.TemporaryDirectory()))
-        router: ModelRouter | None
+        judge: ItemJudge | None
         try:
-            router = online_judge_router(
+            judge = online_judge(
                 settings,
                 http,
                 state_path=scratch / "gemini-requests.json",
@@ -260,10 +313,10 @@ def run_live_online_evals(
             )
         except ValueError as error:  # no judge tonight; the verifier's numbers still count
             log.warning("online judge: %s", error)
-            router = None
+            judge = None
         tracer = _tracer(stack, settings, _search(stack, settings))
         outcome = run_online_evals(
-            engine, runs, router=router, tracer=tracer, run_id=run_id, today=today,
+            engine, runs, judge=judge, tracer=tracer, run_id=run_id, today=today,
             deadline=deadline, clock=clock,
         )  # fmt: skip
         units = tracer.units.used() if isinstance(tracer, LangfuseTracer) else None

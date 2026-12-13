@@ -330,6 +330,21 @@ describe("modelAnswer", () => {
     });
   });
 
+  it("another_labellers_latest_week_cant_tell", () => {
+    // ADR-025: a week labelled by another model than the reference's is never compared with it.
+    const weeks = [{ ...week("2026-11-30", 0.42, 0.35, 0.49, 40), labeller: "gemma-4-31b" }];
+    const agreement = {
+      reference: 0.5518,
+      reference_labeller: "gemini-decision-1",
+      threshold: 0.05,
+      weeks,
+    };
+    expect(modelAnswer(file({ agreement, retrain: KEPT }), [])).toEqual({
+      answer: "unknown",
+      line: `No week labelled by Gemini Decision 1 has been checked yet. ${KEPT_LINE}`,
+    });
+  });
+
   it("no_reference_cant_tell", () => {
     expect(modelAnswer(model(WEEKS, null), [])).toEqual({
       answer: "unknown",

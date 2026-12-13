@@ -43,14 +43,15 @@ candidates:
   # The bake-off winner's model, self-hosted on an OpenAI-style server with no rate limits
   # (ADR-020). Its address and key are PP_LLM_SERVER_URL and PP_LLM_SERVER_KEY in .env. On gold dev
   # it tied Google's copy (macro-F1 0.890 vs 0.886; 137 of 150 label sets identical, 2026-10-12).
+  # The gold dev labels cached for it now score 0.875 (131 of 150 identical): ADR-025's baseline.
   selfhosted-gemma-4-31b:
     provider: openai_compat
     id: gemma-31b
     json_mode: true
     system_instruction: true
   # Gemini Decision 1 (Decisions API, 11 Nov 2026): yes/no answers with calibrated probabilities,
-  # no text. Limits from the AI Studio dashboard (Seif, 6 Dec 2026). It joins no chain until
-  # ADR-025's test on the gold sets decides (docs/adr/025-decision-replaces-gemma.md).
+  # no text. Limits from the AI Studio dashboard (Seif, 6 Dec 2026). It passed both of ADR-025's
+  # gold-set tests (7 Dec 2026; docs/adr/025-decision-replaces-gemma.md).
   gemini-decision-1:
     provider: decisions
     id: gemini-decision-1
@@ -71,6 +72,18 @@ agent:
   chain: [gemini-3.5-flash-lite, gemini-3.1-flash-lite]
 
 # The Phase 6 judge (design D5, spec §10.7): Gemma 4 31B, a different model from the agent's.
-# The self-hosted copy first (no rate limit), then Google's free one.
+# The self-hosted copy first (no rate limit), then Google's free one. The CI eval gate replays its
+# recorded verdicts by this chain, so it stays as it is.
 judge:
   chain: [selfhosted-gemma-4-31b, gemma-4-31b]
+
+# The nightly online judge (ADR-025, 7 Dec 2026): Gemini Decision 1 passed its test against Gemma's
+# verdicts on Seif's calibration labels. Without this key the nightly uses the judge's chain.
+online_judge:
+  chain: [gemini-decision-1]
+
+# The nightly spot-check's labeller (ADR-025, 7 Dec 2026): Gemini Decision 1 alone, with no
+# backup, so a week's agreement never mixes two labellers. Without this key the spot-check asks
+# Gemma (the friend's server, then Google's copy).
+spotcheck:
+  labeller: gemini-decision-1
