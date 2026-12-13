@@ -20,7 +20,6 @@ from patchpulse.labeling.cache import LabelCache
 from patchpulse.labeling.decision_bakeoff import (
     BASELINES,
     DECISION_CACHE_NAME,
-    DECISION_MODEL,
     RULE,
     SMOKE_REVIEW,
     DecisionTestResult,
@@ -32,6 +31,7 @@ from patchpulse.labeling.decision_bakeoff import (
     why_no_verdict,
 )
 from patchpulse.labeling.decision_labeller import (
+    DECISION_MODEL,
     DecisionLabeller,
     decision_prompt_hash,
     load_decision_prompt,

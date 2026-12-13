@@ -69,7 +69,6 @@ from patchpulse.labeling.cache import TEACHER_CACHE_FILE, LabelCache
 from patchpulse.labeling.decision_bakeoff import (
     BASELINES,
     DECISION_CACHE_NAME,
-    DECISION_MODEL,
     SMOKE_REVIEW,
     log_decision_test,
     pick_baseline,
@@ -79,6 +78,7 @@ from patchpulse.labeling.decision_bakeoff import (
 )
 from patchpulse.labeling.decision_bakeoff import REPORT_PATH as DECISION_REPORT_PATH
 from patchpulse.labeling.decision_labeller import (
+    DECISION_MODEL,
     DecisionLabeller,
     aspect_questions,
     decision_prompt_hash,
