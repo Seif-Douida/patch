@@ -30,6 +30,7 @@ from patchpulse.labeling.bakeoff import (
 )
 from patchpulse.labeling.cache import LabelCache
 from patchpulse.labeling.decision_labeller import (
+    DECISION_MODEL,
     DECISION_PROMPT_VERSION,
     YES_CUTOFF,
     DecisionLabeller,
@@ -43,7 +44,6 @@ from patchpulse.models.metrics import bootstrap_ci, macro_f1, paired_bootstrap_c
 from patchpulse.models.text import CLEANING_VERSION
 from patchpulse.models.tracking import log_ids_hash, log_report, tracking_run
 
-DECISION_MODEL = "gemini-decision-1"
 DECISION_CACHE_NAME = f"decisions/{DECISION_MODEL}"  # its ModelConfig.cache_name
 BASELINES = ("selfhosted-gemma-4-31b", "gemma-4-31b")  # in preference order
 REPORT_PATH = Path("reports/aspects/decision-bakeoff.md")

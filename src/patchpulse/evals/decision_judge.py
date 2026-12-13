@@ -25,6 +25,7 @@ import logging
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import numpy as np
 from numpy.typing import NDArray
@@ -43,13 +44,14 @@ from patchpulse.evals.judge import (
     rubric_version,
 )
 from patchpulse.evals.metrics import EVAL_SEED, SAMPLES
-from patchpulse.labeling.bakeoff import PairedDifference
-from patchpulse.labeling.decision_bakeoff import DECISION_MODEL, RULE, switches
-from patchpulse.labeling.decision_labeller import YES_CUTOFF
+from patchpulse.labeling.decision_labeller import DECISION_MODEL, YES_CUTOFF
 from patchpulse.labeling.decisions import CONTENT_BLOCKS, Decider, refusal_code
 from patchpulse.labeling.limits import QuotaExhaustedError
 from patchpulse.labeling.llm import TeacherRequestError, TeacherUnavailableError
 from patchpulse.models.metrics import paired_bootstrap_ci
+
+if TYPE_CHECKING:  # pandas: the jobs image builds the nightly judge from this module without it
+    from patchpulse.labeling.bakeoff import PairedDifference
 
 log = logging.getLogger("patchpulse.evals")
 
@@ -208,6 +210,10 @@ def judge_test(
 ) -> JudgeTestResult:
     """Raw agreement with Seif's sure labels, on the items both judges answered, and the paired
     bootstrap interval of the difference (Decision 1 minus Gemma)."""
+    # The gold-set test runs on Seif's machine; these modules import pandas.
+    from patchpulse.labeling.bakeoff import PairedDifference
+    from patchpulse.labeling.decision_bakeoff import switches
+
     sure = {i: lab for i, lab in sorted(labels.items()) if not lab.unsure}
     both = [i for i in sure if i in gemma and i in decision]
     if not both:
@@ -256,6 +262,8 @@ def _share(value: float) -> str:
 
 def render_judge_test(result: JudgeTestResult) -> str:
     """reports/evals/decision-judge.md: numbers only, with the rule."""
+    from patchpulse.labeling.decision_bakeoff import RULE  # imports pandas, as judge_test says
+
     pair = result.paired
     verdict = (
         "**Switch**: the interval doesn't lie entirely below 0."

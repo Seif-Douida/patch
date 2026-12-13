@@ -220,6 +220,28 @@ def test_the_monitoring_stages_import_with_only_the_jobs_image_groups() -> None:
     assert result.stdout.strip() == "imported"
 
 
+def test_the_nightly_judge_builds_with_only_the_jobs_image_groups(tmp_path: Path) -> None:
+    # 13 Dec: online_judge() imports evals/decision_judge.py inside the function, and that module
+    # pulled pandas in through labeling/bakeoff.py. Importing online_eval never runs that import,
+    # so only the image build's check caught it (the deploy of 551e7b5 failed). Build the judge.
+    result = run_with_only(
+        jobs_image_groups(),
+        "from datetime import UTC, datetime\n"
+        "from pathlib import Path\n"
+        "from pydantic import SecretStr\n"
+        "from patchpulse.config import Settings\n"
+        "from patchpulse.pipeline.online_eval import online_judge\n"
+        "settings = Settings.model_construct(gemini_api_key=SecretStr('k-test'))\n"
+        f"here = Path({str(tmp_path)!r})\n"
+        "judge = online_judge(settings, None, state_path=here / 's.json', "
+        "cache_path=here / 'c.sqlite', clock=lambda: datetime.now(UTC))\n"
+        "print(type(judge).__name__, judge.model_id)\n",
+    )
+
+    assert result.returncode == 0, result.stderr[-1500:]
+    assert result.stdout.strip() == "DecisionJudge gemini-decision-1"
+
+
 def test_jobs_image_has_the_monitoring_files_and_checks_their_imports() -> None:
     runtime = (ROOT / "Dockerfile.jobs").read_text(encoding="utf-8").split("\nFROM ", 2)[2]
     assert "COPY evals/judge/rubric.md ./evals/judge/rubric.md" in runtime  # the online judge

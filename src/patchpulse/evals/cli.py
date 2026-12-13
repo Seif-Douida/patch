@@ -118,7 +118,7 @@ from patchpulse.evals.runner import ArmOutcome, Case, make_router, run_arm
 from patchpulse.evals.scoring import SCORING_VERSION
 from patchpulse.evals.smoke import CHAMPION_DIR, LOCAL_QDRANT, SmokeMetrics, run_smoke
 from patchpulse.ingest.http import RateLimiter
-from patchpulse.labeling.decision_bakeoff import DECISION_MODEL
+from patchpulse.labeling.decision_labeller import DECISION_MODEL
 from patchpulse.labeling.decisions import DecisionClient
 from patchpulse.labeling.limits import USAGE_FILE, RequestLimiter
 from patchpulse.labeling.teachers import load_model_config

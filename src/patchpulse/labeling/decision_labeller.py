@@ -33,6 +33,7 @@ from patchpulse.models.text import CLEANING_VERSION
 
 log = logging.getLogger("patchpulse.labeling.decision_labeller")
 
+DECISION_MODEL = "gemini-decision-1"  # config/models.yaml's id
 DECISION_PROMPT_VERSION = "d1"
 YES_CUTOFF = 0.5
 
