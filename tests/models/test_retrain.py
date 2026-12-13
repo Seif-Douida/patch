@@ -26,7 +26,7 @@ from patchpulse.labeling.taxonomy import ASPECTS, format_aspects
 from patchpulse.models.artifact import MODEL_FILE, sha256_file
 from patchpulse.models.champion import REGISTERED_MODEL
 from patchpulse.models.promotion import RetrainResult, load_rule
-from patchpulse.models.retrain import RETRAIN_EXPERIMENT, run_retrain
+from patchpulse.models.retrain import RETRAIN_EXPERIMENT, labeller_agreement, run_retrain
 from patchpulse.models.retrain_data import write_silver_csv
 from patchpulse.models.s0 import save_s0, train_s0
 from patchpulse.monitoring.reference import Reference
@@ -68,6 +68,7 @@ def world(
     engine = make_engine(settings)
     upgrade_to_head(engine)
     monkeypatch.chdir(tmp_path)
+    shutil.copytree(ROOT / "config", tmp_path / "config")  # as the jobs image's /app/config
     monkeypatch.setenv("MLFLOW_TRACKING_URI", f"sqlite:///{(tmp_path / 'mlflow.db').as_posix()}")
     monkeypatch.setenv("CONTAINER_APP_JOB_EXECUTION_NAME", EXECUTION)
 
@@ -234,3 +235,53 @@ def test_the_command_exits_1_when_the_champion_is_missing(
     shutil.copytree(ROOT / "config", Path("config"), dirs_exist_ok=True)
 
     assert main(["retrain"]) == 1
+
+
+def read_challenger_reference() -> Reference:
+    path = Path("reports/retrain", f"{VERSION}-reference.json")
+    return Reference.model_validate_json(path.read_text(encoding="utf-8"))
+
+
+def test_challenger_reference_uses_current_labeller_rows(world: World) -> None:
+    """ADR-025 (plan decision 6): the challenger's reference agreement is measured on the current
+    labeller's recent-holdout rows only. The world's are all Gemma's (gemma-4-31b-it), the repo's
+    labeller is Decision 1: no row of its own yet, so no reference can be measured and the
+    challenger is never promoted (its 0 would switch the agreement alert off)."""
+    result = retrain(world)
+
+    reference = read_challenger_reference()
+    assert reference.teacher_model == "gemini-decision-1"
+    assert reference.teacher_agreement_macro_f1 == 0.0
+    # The promotion comparison still uses every recent-holdout row, whoever labelled it.
+    assert result.decision.checks[0].champion is not None
+    check = result.decision.checks[-1]
+    assert (check.name, check.passed) == ("reference_agreement", False)
+    assert check.detail == "no recent holdout labels from gemini-decision-1"
+    assert result.decision.promote is False
+
+
+def test_challenger_reference_check_passes_with_the_labellers_rows(world: World) -> None:
+    """Without the `spotcheck` key the labeller is Gemma, whose rows the world's holdout holds."""
+    config = Path("config/models.yaml")
+    text = config.read_text(encoding="utf-8")
+    config.write_text(text[: text.index("\nspotcheck:")] + "\n", encoding="utf-8")
+
+    result = retrain(world)
+
+    reference = read_challenger_reference()
+    check = result.decision.checks[-1]
+    assert reference.teacher_model == "gemma-4-31b"
+    assert (check.name, check.passed) == ("reference_agreement", True)
+    assert check.challenger == pytest.approx(reference.teacher_agreement_macro_f1)
+
+
+def test_labeller_agreement_uses_only_that_labellers_rows() -> None:
+    truth = np.zeros((4, len(ASPECTS)), dtype=bool)
+    truth[:, 0] = True
+    predicted = truth.copy()
+    predicted[2:, 0] = False  # the challenger misses the last two
+    families = ["gemma-4-31b", "gemma-4-31b", "gemini-decision-1", "gemini-decision-1"]
+
+    assert labeller_agreement(truth, predicted, families, "gemma-4-31b") == pytest.approx(1.0)
+    assert labeller_agreement(truth, predicted, families, "gemini-decision-1") == pytest.approx(0.0)
+    assert np.isnan(labeller_agreement(truth, predicted, families, "another"))

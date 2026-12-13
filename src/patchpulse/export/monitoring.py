@@ -11,13 +11,15 @@ Built each night by the export stage from `ops.pipeline_run`, `ops.data_quality_
   the detail text.
 * `drift`: per drift rule, its statistic, its threshold (null until calibrated) and its weekly
   `points` (`window_end`, `value`, `drill`: true for the acceptance drill's).
-* `agreement`: the weekly teacher-student macro-F1 with its interval and `n`, the champion's
-  reference value and the alert's threshold.
+* `agreement`: the weekly teacher-student macro-F1 with its interval, `n` and `labeller` (whose
+  labels: ADR-025), the champion's reference value with `reference_labeller` (whose labels it was
+  measured on) and the alert's threshold.
 * `online`: per night (`nights`), the reports judged, Gemini errors (basic reports), the verifier's
   pass rate and the drafted `claims` it is over, withheld claims per rule, reworded claims, and
   the judge's mean scores, marked `uncalibrated: true` (Phase 6: the judge isn't calibrated
-  against people yet). `recent`: the last 10 reports' pooled pass rate (`reports`, `claims`,
-  `pass_rate`), as the verifier alert pools it; null with fewer than 10.
+  against people yet), with `model`: who judged (null on a night nobody did). `recent`: the last
+  10 reports' pooled pass rate (`reports`, `claims`, `pass_rate`), as the verifier alert pools it;
+  null with fewer than 10.
 * `retrain`: the last request (`date`, `reason`) and the last decision (`decision`, the recent
   holdout's macro-F1 gain, `n`).
 * `rules` and `champion` (registry version, family, model version).
@@ -51,6 +53,9 @@ MONITORING_FILE = "monitoring.json"
 RUNS = 30
 ONLINE_NIGHTS = 60
 _PLACES = 4
+# Before 2026-12 (ADR-025) no `labeller.` or `judge_model.` row was written: every such week and
+# night was labelled and judged by Gemma 4 31B.
+LEGACY_MODEL = "gemma-4-31b"
 
 _RUNS_SQL = """
 SELECT TOP (:runs) run_id, started_at, finished_at, status, stages
@@ -153,9 +158,17 @@ def _drift(rows: Sequence[MetricRow], rules: Mapping[str, AlertRule]) -> list[di
 
 
 def _agreement(
-    rows: Sequence[MetricRow], rules: Mapping[str, AlertRule], reference: float | None
+    rows: Sequence[MetricRow],
+    rules: Mapping[str, AlertRule],
+    reference: float | None,
+    reference_labeller: str | None,
 ) -> dict[str, Any]:
     rule = rules.get("agreement_dropped")
+    labellers = {
+        (r.window_start, r.window_end): r.metric.removeprefix("labeller.")
+        for r in rows
+        if r.metric.startswith("labeller.") and r.scope == "week"
+    }
     weeks = [
         {
             "window_end": _day(r.window_end),
@@ -163,12 +176,14 @@ def _agreement(
             "lo": _round(r.lo),
             "hi": _round(r.hi),
             "n": r.n,
+            "labeller": labellers.get((r.window_start, r.window_end), LEGACY_MODEL),
         }
         for r in rows
         if r.metric == "macro_f1" and r.scope == "week"
     ]
     return {
         "reference": _round(reference),
+        "reference_labeller": reference_labeller or LEGACY_MODEL,
         "threshold": None if rule is None else _round(rule.threshold),
         "weeks": weeks,
     }
@@ -214,6 +229,8 @@ def _online(rows: Sequence[MetricRow], recent: PooledPassRate | None) -> dict[st
             return None if found is None else found.value
 
         pass_rate = own.get("pre_verifier_pass_rate")
+        judges = [m.removeprefix("judge_model.") for m in own if m.startswith("judge_model.")]
+        judge_model = judges[-1] if judges else LEGACY_MODEL if judged else None
 
         shaped.append(
             {
@@ -230,6 +247,7 @@ def _online(rows: Sequence[MetricRow], recent: PooledPassRate | None) -> dict[st
                         key: _round(sum(scores) / len(scores))
                         for key, scores in sorted(judged.items())
                     },
+                    "model": judge_model,
                 },
             }
         )
@@ -270,6 +288,7 @@ def shape_monitoring(
     reference_agreement: float | None,
     generated_at: datetime,
     recent: PooledPassRate | None = None,
+    reference_labeller: str | None = None,
 ) -> bytes:
     age = None
     if last_success is not None:
@@ -285,7 +304,9 @@ def shape_monitoring(
             for check, severity, n in sorted(quality)
         ],
         "drift": _drift(metrics.get("drift", []), rules),
-        "agreement": _agreement(metrics.get("agreement", []), rules, reference_agreement),
+        "agreement": _agreement(
+            metrics.get("agreement", []), rules, reference_agreement, reference_labeller
+        ),
         "online": _online(metrics.get("online", []), recent),
         "retrain": _retrain(metrics.get("retrain", [])),
         "rules": [
@@ -317,6 +338,7 @@ def build_monitoring(
     champion: ChampionPin | None,
     generated_at: datetime,
     reference_agreement: float | None = None,
+    reference_labeller: str | None = None,
 ) -> bytes:
     runs = [
         RunRow(int(r.run_id), r.started_at, r.finished_at, str(r.status), durations(r.stages))
@@ -342,6 +364,7 @@ def build_monitoring(
         rules=rules,
         champion=champion,
         reference_agreement=reference_agreement,
+        reference_labeller=reference_labeller,
         generated_at=generated_at,
         recent=last_reports_pass_rate(connection),
     )
@@ -349,17 +372,18 @@ def build_monitoring(
 
 def live_monitoring(connection: Connection, *, generated_at: datetime) -> bytes:
     """The nightly's file: the rules of config/alerts.yaml, the champion's pin and the reference's
-    agreement (models/, baked into the jobs image), each left out if missing."""
+    agreement and labeller (models/, baked into the jobs image), each left out if missing."""
     from patchpulse.models.champion import PIN_FILE, read_pin
     from patchpulse.monitoring.alerts import load_rules
     from patchpulse.monitoring.reference import REFERENCE_FILE, read_reference
 
     champion = read_pin() if PIN_FILE.exists() else None
-    reference = read_reference().teacher_agreement_macro_f1 if REFERENCE_FILE.exists() else None
+    reference = read_reference() if REFERENCE_FILE.exists() else None
     return build_monitoring(
         connection,
         rules=load_rules(),
         champion=champion,
         generated_at=generated_at,
-        reference_agreement=reference,
+        reference_agreement=None if reference is None else reference.teacher_agreement_macro_f1,
+        reference_labeller=None if reference is None else reference.teacher_model,
     )

@@ -218,6 +218,7 @@ export type AgreementWeek = {
   lo: number | null;
   hi: number | null;
   n: number | null;
+  labeller?: string; // whose labels (ADR-025); absent before Dec 2026, when it was Gemma 4 31B
 };
 
 export type OnlineNight = {
@@ -228,7 +229,8 @@ export type OnlineNight = {
   claims?: number | null; // the drafted claims pass_rate is over; absent before 6 Dec 2026
   withheld: Record<string, number>;
   reworded: number;
-  judge: { uncalibrated: true; scores: Record<string, number | null> };
+  // model: who judged (ADR-025); null on a night nobody judged, absent before Dec 2026.
+  judge: { uncalibrated: true; scores: Record<string, number | null>; model?: string | null };
 };
 
 // The last 10 reports' pooled pre-verifier pass rate, as the verifier alert pools it.
@@ -249,7 +251,12 @@ export type MonitoringFile = {
   freshness: { last_success: string | null; age_hours: number | null };
   data_quality: { check: string; severity: string; count: number }[];
   drift: DriftSection[];
-  agreement: { reference: number | null; threshold: number | null; weeks: AgreementWeek[] };
+  agreement: {
+    reference: number | null;
+    reference_labeller?: string; // whose labels the reference was measured on (ADR-025)
+    threshold: number | null;
+    weeks: AgreementWeek[];
+  };
   online: { nights: OnlineNight[]; recent?: RecentPassRate | null }; // null: under 10 reports
   retrain: {
     last_request: { date: string | null; reason: string } | null;

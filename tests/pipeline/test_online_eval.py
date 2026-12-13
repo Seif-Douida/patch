@@ -17,11 +17,16 @@ from patchpulse.agent.llm_cache import ReplayCache
 from patchpulse.agent.report import Claim, EvidenceRef, WithheldClaim
 from patchpulse.agent.router import AllModelsDownError, ModelRouter
 from patchpulse.agent.tools import Trace
+from patchpulse.evals.decision_judge import DecisionJudge
+from patchpulse.evals.judge import JudgeItem, JudgeRun, RouterJudge, judge_chain, online_judge_chain
+from patchpulse.labeling.decisions import DecisionAnswer, DecisionUnavailableError
 from patchpulse.labeling.llm import LLMResponse
+from patchpulse.labeling.teachers import TeacherModels, load_model_config
 from patchpulse.monitoring.alerts import load_rules
-from patchpulse.monitoring.store import MetricRow, write_metrics
+from patchpulse.monitoring.store import MetricRow, read_metrics, write_metrics
 from patchpulse.pipeline.online_eval import (
     langfuse_outcome,
+    online_judge,
     report_metrics,
     run_online_evals,
     verifier_outcome,
@@ -117,7 +122,7 @@ def test_verifier_numbers_are_stored_even_when_the_judge_is_down(
     migrated_engine: Engine, tmp_path: Any
 ) -> None:
     outcome = run_online_evals(
-        migrated_engine, [scored_run()], router=router(FakeJudge(down=True), tmp_path),
+        migrated_engine, [scored_run()], judge=RouterJudge(router(FakeJudge(down=True), tmp_path)),
         tracer=Scores(), run_id=5, today=TODAY, deadline=float("inf"), clock=lambda: 0.0,
     )  # fmt: skip
 
@@ -137,7 +142,8 @@ def test_scores_reach_the_reports_trace_and_names_say_judge(
 ) -> None:
     tracer = Scores()
     run_online_evals(
-        migrated_engine, [scored_run(trace_id="t9")], router=router(FakeJudge(), tmp_path),
+        migrated_engine, [scored_run(trace_id="t9")],
+        judge=RouterJudge(router(FakeJudge(), tmp_path)),
         tracer=tracer, run_id=5, today=TODAY, deadline=float("inf"), clock=lambda: 0.0,
     )  # fmt: skip
 
@@ -151,7 +157,7 @@ def test_scores_reach_the_reports_trace_and_names_say_judge(
 def test_online_metrics_hold_no_text(migrated_engine: Engine, tmp_path: Any) -> None:
     tracer = Scores()
     run_online_evals(
-        migrated_engine, [scored_run()], router=router(FakeJudge(), tmp_path),
+        migrated_engine, [scored_run()], judge=RouterJudge(router(FakeJudge(), tmp_path)),
         tracer=tracer, run_id=5, today=TODAY, deadline=float("inf"), clock=lambda: 0.0,
     )  # fmt: skip
 
@@ -224,7 +230,8 @@ def test_a_stalled_judge_stops_at_the_deadline(migrated_engine: Engine, tmp_path
     judge = StallingJudge(seconds=100.0)
 
     outcome = run_online_evals(
-        migrated_engine, [scored_run(), scored_run("p2-7d")], router=router(judge, tmp_path),
+        migrated_engine, [scored_run(), scored_run("p2-7d")],
+        judge=RouterJudge(router(judge, tmp_path)),
         tracer=Scores(), run_id=5, today=TODAY, deadline=50.0, clock=lambda: judge.now,
     )  # fmt: skip
 
@@ -281,3 +288,132 @@ def test_the_online_judge_needs_one_of_its_models(tmp_path: Any) -> None:
             Settings.model_construct(), None, state_path=tmp_path / "s.json",  # type: ignore[arg-type]
             cache_path=tmp_path / "c.sqlite", clock=now,
         )  # fmt: skip
+
+
+class FakeDecider:
+    """Says every item is supported."""
+
+    def __init__(self) -> None:
+        self.calls = 0
+
+    def decide(self, input_text: str, questions: Mapping[str, str]) -> DecisionAnswer:
+        self.calls += 1
+        return DecisionAnswer({key: 0.9 for key in questions}, input_tokens=400)
+
+
+class OutageJudge:
+    model_id = "gemini-decision-1"
+
+    def __call__(self, items: Any, *, stop: Any = None) -> JudgeRun:
+        raise DecisionUnavailableError(503, "overloaded")
+
+
+def decision_settings() -> Any:
+    from pydantic import SecretStr
+
+    from patchpulse.config import Settings
+
+    return Settings.model_construct(
+        gemini_api_key=SecretStr("k-test"),
+        llm_server_url="https://llm.example.net/v1",
+        llm_server_key=SecretStr("s-test"),
+    )
+
+
+def gemma_models() -> TeacherModels:
+    """The repo's models without `online_judge`: the nightly judge is Gemma's chain."""
+    return load_model_config().model_copy(update={"online_judge": None})
+
+
+def test_online_judge_key_leaves_the_phase6_judge_alone() -> None:
+    """The CI eval gate replays Gemma's verdicts through `judge_chain` (evals/smoke.py): the
+    nightly judge's own key must not move it."""
+    models = load_model_config()
+
+    assert judge_chain(models) == ["selfhosted-gemma-4-31b", "gemma-4-31b"]
+    assert online_judge_chain(models) == ["gemini-decision-1"]
+    assert online_judge_chain(gemma_models()) == judge_chain(models)
+
+
+def test_online_judge_builds_decision_judge(tmp_path: Any) -> None:
+    from patchpulse.labeling.decisions import DecisionClient
+
+    judge = online_judge(
+        decision_settings(), None, state_path=tmp_path / "s.json", cache_path=tmp_path / "c.sqlite",  # type: ignore[arg-type]
+        clock=now,
+    )  # fmt: skip
+
+    assert isinstance(judge, DecisionJudge)
+    assert judge.model_id == "gemini-decision-1"
+    assert isinstance(judge.decider, DecisionClient)
+    assert judge.decider.max_attempts == 2
+    assert judge.decider.retry_errors is False
+
+
+def test_online_judge_without_its_key_is_the_gemma_router(tmp_path: Any) -> None:
+    judge = online_judge(
+        decision_settings(), None, state_path=tmp_path / "s.json", cache_path=tmp_path / "c.sqlite",  # type: ignore[arg-type]
+        clock=now, models=gemma_models(),
+    )  # fmt: skip
+
+    assert isinstance(judge, RouterJudge)
+    assert judge.model_id == "gemma-4-31b"
+    assert judge.router.chain == ["selfhosted-gemma-4-31b", "gemma-4-31b"]
+
+
+@pytest.mark.integration
+def test_judge_model_row_written_when_items_judged(migrated_engine: Engine) -> None:
+    decider = FakeDecider()
+
+    outcome = run_online_evals(
+        migrated_engine, [scored_run()], judge=DecisionJudge(decider),
+        tracer=Scores(), run_id=5, today=TODAY, deadline=float("inf"), clock=lambda: 0.0,
+    )  # fmt: skip
+
+    assert outcome.judged_items == decider.calls > 0
+    with migrated_engine.connect() as connection:
+        rows = [
+            r
+            for r in read_metrics(connection, family="online", scope="night")
+            if r.metric.startswith("judge_model.")
+        ]
+    assert [(r.metric, r.value, r.n) for r in rows] == [
+        ("judge_model.gemini-decision-1", None, outcome.judged_items)
+    ]
+
+
+@pytest.mark.integration
+def test_no_judge_model_row_when_nothing_was_judged(migrated_engine: Engine) -> None:
+    outcome = run_online_evals(
+        migrated_engine, [scored_run()], judge=DecisionJudge(FakeDecider()),
+        tracer=Scores(), run_id=5, today=TODAY, deadline=0.0, clock=lambda: 0.0,
+    )  # fmt: skip
+
+    assert outcome.judged_items == 0
+    with migrated_engine.connect() as connection:
+        metrics = {r.metric for r in read_metrics(connection, family="online", scope="night")}
+    assert not any(metric.startswith("judge_model.") for metric in metrics)
+
+
+@pytest.mark.integration
+def test_decision_outage_keeps_verifier_numbers(migrated_engine: Engine) -> None:
+    outcome = run_online_evals(
+        migrated_engine, [scored_run()], judge=OutageJudge(),
+        tracer=Scores(), run_id=5, today=TODAY, deadline=float("inf"), clock=lambda: 0.0,
+    )  # fmt: skip
+
+    assert outcome.judge_failed is True
+    assert outcome.judged_items == 0
+    with migrated_engine.connect() as connection:
+        rows = {r.metric for r in read_metrics(connection, family="online", scope="report:p1-7d")}
+    assert "pre_verifier_pass_rate" in rows
+
+
+def test_router_judge_passes_the_items_to_the_router(tmp_path: Any) -> None:
+    fake = FakeJudge()
+    item = JudgeItem("i1", "citation", "A claim.", "Some evidence.", shipped=True)
+
+    run = RouterJudge(router(fake, tmp_path))([item])
+
+    assert run.verdicts == {"i1": True}
+    assert fake.calls == 1

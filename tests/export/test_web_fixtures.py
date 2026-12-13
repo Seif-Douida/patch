@@ -110,9 +110,15 @@ def test_sample_shows_each_part_of_the_monitoring_page() -> None:
     assert any(p["drill"] for p in language["points"])
     assert monitoring["agreement"]["weeks"]
     assert monitoring["agreement"]["reference"] is not None
+    # ADR-025: Gemma's weeks and nights before the switch, Decision 1's after it.
+    assert monitoring["agreement"]["reference_labeller"] == "gemini-decision-1"
+    labellers = [w["labeller"] for w in monitoring["agreement"]["weeks"]]
+    assert labellers[0] == "gemma-4-31b"
+    assert labellers[-2:] == ["gemini-decision-1", "gemini-decision-1"]
     nights = monitoring["online"]["nights"]
     assert nights
     assert all(n["judge"]["uncalibrated"] for n in nights)
+    assert {n["judge"]["model"] for n in nights} == {"gemma-4-31b", "gemini-decision-1"}
     assert monitoring["retrain"]["last_decision"] is not None
     alerts = json.loads(files["alerts.json"])
     assert {a["label"] for a in alerts} == {"alert", "drift"}

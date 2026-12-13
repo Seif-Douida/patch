@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
 
 import { QUESTIONS } from "@/lib/answers";
-import { judgeName, passedOf, withheldLine } from "@/lib/monitoring";
+import { judgedBy, judgeName, passedOf, withheldLine } from "@/lib/monitoring";
 import { formatDate } from "@/lib/series";
 import type { MonitoringFile, OnlineNight, OpenAlert } from "@/lib/types";
 
@@ -126,6 +126,7 @@ function NightsTable({ nights }: { nights: OnlineNight[] }) {
           <th scope="col">Withheld (by reason)</th>
           <th scope="col">Reworded</th>
           <th scope="col">Written without the LLM</th>
+          <th scope="col">Judged by</th>
           {keys.map((key) => (
             <th scope="col" key={key}>
               {judgeName(key)}
@@ -148,6 +149,7 @@ function NightsTable({ nights }: { nights: OnlineNight[] }) {
               <td>{withheld === "" ? "–" : withheld}</td>
               <td>{night.reworded}</td>
               <td>{night.gemini_errors ?? "–"}</td>
+              <td>{judgedBy(night)}</td>
               {keys.map((key) => {
                 const score = night.judge.scores[key];
                 const shown = score === undefined || score === null ? "–" : score.toFixed(2);

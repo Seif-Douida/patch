@@ -32,6 +32,7 @@ from sqlalchemy import Engine
 from threadpoolctl import threadpool_limits
 
 from patchpulse.labeling.taxonomy import TAXONOMY_VERSION
+from patchpulse.labeling.teachers import load_model_config
 from patchpulse.models.artifact import (
     MODEL_FILE,
     Scorer,
@@ -48,8 +49,10 @@ from patchpulse.models.promotion import (
     PromotionRule,
     RetrainResult,
     decide_promotion,
+    reference_check,
     render_table,
     result_json,
+    with_check,
 )
 from patchpulse.models.retrain_data import RetrainData, load_retrain_data
 from patchpulse.models.s0 import S0Params, save_s0, train_s0
@@ -59,6 +62,7 @@ from patchpulse.models.thresholds import CV_FOLDS, CV_SEED, score_on_dev
 from patchpulse.models.tracking import log_ids_hash, log_report, tracking_run
 from patchpulse.monitoring.reference import build_reference, write_reference
 from patchpulse.monitoring.store import MetricRow, write_metrics
+from patchpulse.pipeline.spotcheck import current_labeller
 
 RETRAIN_EXPERIMENT = "retraining"
 REPORTS_DIR = Path("reports") / "retrain"
@@ -89,6 +93,16 @@ def _labels(scorer: Scorer, split: Split) -> np.ndarray:
 
 def _test_f1(scorer: Scorer, test: Split) -> float:
     return macro_f1(test.labels, _labels(scorer, test)) if test.ids else float("nan")
+
+
+def labeller_agreement(
+    y_true: np.ndarray, predicted: np.ndarray, families: Sequence[str], labeller: str
+) -> float:
+    """Assessable macro-F1 on `labeller`'s rows only (ADR-025); NaN when it has none."""
+    rows = np.asarray([family == labeller for family in families], dtype=bool)
+    if not rows.any():
+        return float("nan")
+    return assessable_macro_f1(y_true[rows], predicted[rows])
 
 
 def _check(data: RetrainData) -> None:
@@ -139,12 +153,22 @@ def run_retrain(
         challenger=_labels(challenger, data.recent),
         languages=data.languages["recent"],
     )
-    decision = decide_promotion(
-        recent,
-        dev_champion=champion_dev,
-        dev_challenger=dev.cv_macro_f1,
-        reviews_per_second=speed,
-        rule=rule,
+    # The reference's agreement is measured on the current labeller's rows only, so the weekly line
+    # it anchors compares one labeller with itself (ADR-025); the promotion uses every row, but a
+    # challenger with none of the labeller's rows has no reference and is not promoted.
+    labeller = current_labeller(load_model_config())
+    agreement = labeller_agreement(
+        recent.y_true, recent.challenger, data.recent_labellers, labeller
+    )
+    decision = with_check(
+        decide_promotion(
+            recent,
+            dev_champion=champion_dev,
+            dev_challenger=dev.cv_macro_f1,
+            reviews_per_second=speed,
+            rule=rule,
+        ),
+        reference_check(agreement, labeller),
     )
     test_champion, test_challenger = _test_f1(champion, data.test), _test_f1(challenger, data.test)
     counts = {
@@ -164,11 +188,6 @@ def run_retrain(
     )
 
     train_probs = challenger.predict_proba(data.train.texts)
-    agreement = (
-        assessable_macro_f1(recent.y_true, recent.challenger)
-        if len(recent.y_true)
-        else float("nan")
-    )
     reference = build_reference(
         model_version=version,
         languages=data.languages["train"],
@@ -178,8 +197,9 @@ def run_retrain(
         thresholds=dev.thresholds,
         ids=data.train.ids,
         # The weekly agreement is the spot-check teacher's on new reviews; the recent holdout is
-        # the same teacher on held-out ones. 0 when there is none: such a challenger never passes.
+        # the same teacher on held-out ones. 0 when there is none: reference_check then fails.
         holdout_agreement=0.0 if np.isnan(agreement) else agreement,
+        teacher_model=labeller,
     )
 
     REPORTS_DIR.mkdir(parents=True, exist_ok=True)

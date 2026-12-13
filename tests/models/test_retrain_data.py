@@ -176,6 +176,39 @@ def test_the_recent_set_is_the_last_eight_weeks_holdout(
 
 
 @pytest.mark.integration
+def test_recent_rows_name_their_labeller(migrated_engine: Engine, tmp_path: Path) -> None:
+    """ADR-025: each recent-holdout row says whose label it is, as a labeller family."""
+    holdout = [i for i in range(2000, 2400) if is_holdout(i)][:4]
+    seed(migrated_engine, holdout)
+    models = ["gemma-31b", "gemma-4-31b-it", "gemini-decision-1", "gemini-decision-1"]
+    with migrated_engine.begin() as connection:
+        write_teacher_labels(
+            connection,
+            [
+                StoredTeacherLabel(i, CREATED, model, "h", "spotcheck", frozenset({"content"}))
+                for i, model in zip(holdout, models, strict=True)
+            ],
+            run_id=7,
+        )
+
+    with migrated_engine.connect() as connection:
+        data = load_retrain_data(
+            connection,
+            today=TODAY,
+            silver_csv=silver_csv(tmp_path / "labels.csv", []),
+            gold_dir=gold_dir(tmp_path / "gold", [], []),
+        )
+
+    assert data.recent.ids == holdout
+    assert data.recent_labellers == [
+        "gemma-4-31b",
+        "gemma-4-31b",
+        "gemini-decision-1",
+        "gemini-decision-1",
+    ]
+
+
+@pytest.mark.integration
 def test_a_review_missing_from_sql_is_counted_not_fatal(
     migrated_engine: Engine, tmp_path: Path
 ) -> None:

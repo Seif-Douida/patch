@@ -130,6 +130,26 @@ describe("ReportsSection", () => {
     expect(within(table).getByText("0.90")).toBeTruthy();
   });
 
+  it("nights_table_has_judged_by", () => {
+    section([
+      night("2026-12-06", { judge: { uncalibrated: true, scores: {}, model: null } }),
+      night("2026-12-05", {
+        judge: { uncalibrated: true, scores: { citation_support: 0.8 }, model: "gemini-decision-1" },
+      }),
+      night("2026-12-04"), // a file from before Dec 2026: judged, with no model named
+    ]);
+
+    const table = screen.getByRole("table", { name: "Reports by night" });
+    const headers = within(table).getAllByRole("columnheader").map((h) => h.textContent);
+    const column = headers.indexOf("Judged by");
+    expect(column).toBeGreaterThan(-1);
+    const judged = within(table)
+      .getAllByRole("row")
+      .slice(1)
+      .map((row) => within(row).getAllByRole("cell")[column]?.textContent);
+    expect(judged).toEqual(["–", "Gemini Decision 1", "Gemma 4 31B"]);
+  });
+
   it("the_paragraph_reads_the_threshold", () => {
     section([night("2026-11-30")]);
 

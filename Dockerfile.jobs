@@ -54,6 +54,9 @@ COPY models/reference.json ./models/reference.json
 # The champion's registry version, for the Monitoring page's data (Phase 7 Task 15).
 COPY models/champion.yaml ./models/champion.yaml
 COPY evals/judge/rubric.md ./evals/judge/rubric.md
+# The nightly judge is Gemini Decision 1 (ADR-025): its rubric, loaded here so a missing one fails.
+COPY evals/judge/rubric-decision.md ./evals/judge/rubric-decision.md
+RUN python -c "from patchpulse.evals.decision_judge import rubric_sections; rubric_sections()"
 RUN python -c "import patchpulse.pipeline.spotcheck, patchpulse.pipeline.monitor, patchpulse.pipeline.online_eval, patchpulse.monitoring.vectors"
 # pp-retrain (Phase 7, design D5): its labels (ids and labels only, the text comes from SQL), the
 # trainer, MLflow and the registry. It writes the model it registers and the reports it logs, so

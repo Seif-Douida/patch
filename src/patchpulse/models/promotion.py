@@ -159,6 +159,22 @@ def decide_promotion(
     return Decision(promote=all(check.passed for check in checks), checks=checks)
 
 
+def reference_check(agreement: float, labeller: str) -> Check:
+    """ADR-025: a promoted challenger's reference anchors the weekly agreement line, measured on
+    the current labeller's recent-holdout rows. With none of them there is no anchor (its 0 would
+    switch the agreement alert off), so the challenger is not promoted."""
+    if np.isnan(agreement):
+        detail = f"no recent holdout labels from {labeller}"
+        return Check("reference_agreement", None, None, None, False, detail)
+    detail = f"on {labeller}'s recent holdout labels"
+    return Check("reference_agreement", None, agreement, None, True, detail)
+
+
+def with_check(decision: Decision, check: Check) -> Decision:
+    """The decision with one more check, which must pass too."""
+    return Decision(promote=decision.promote and check.passed, checks=[*decision.checks, check])
+
+
 def _cell(value: float | None, digits: int = 3) -> str:
     return "-" if value is None else f"{value:.{digits}f}"
 

@@ -15,7 +15,7 @@ from __future__ import annotations
 
 import csv
 from collections.abc import Iterable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import date, datetime, time, timedelta
 from pathlib import Path
 
@@ -25,7 +25,7 @@ from sqlalchemy import Connection, bindparam, text
 from patchpulse.labeling.taxonomy import ASPECTS, parse_aspects
 from patchpulse.models.split import Split
 from patchpulse.monitoring.store import read_teacher_labels
-from patchpulse.pipeline.spotcheck import is_holdout
+from patchpulse.pipeline.spotcheck import is_holdout, labeller_family
 
 SILVER_LABELS = Path("data") / "silver" / "labels.csv"
 GOLD_DIR = Path("data") / "gold"
@@ -53,6 +53,8 @@ class RetrainData:
     languages: dict[str, list[str]]  # split name -> each review's language, in the split's order
     missing: int  # labeled reviews no longer in SQL, dropped
     teachers: dict[str, int]  # training labels per teacher model
+    # Each recent-holdout row's labeller family, in `recent`'s order (ADR-025)
+    recent_labellers: list[str] = field(default_factory=list)
 
 
 def write_silver_csv(rows: Iterable[Mapping[str, object]], path: Path = SILVER_LABELS) -> int:
@@ -124,6 +126,7 @@ def load_retrain_data(
     recent_holdout = sorted(
         (s.recommendation_id, s.aspects) for s in recent if is_holdout(s.recommendation_id)
     )
+    recent_family = {s.recommendation_id: labeller_family(s.model) for s in recent}
 
     sample = _read_csv(gold_dir / "sample.csv")
     gold = {
@@ -150,4 +153,5 @@ def load_retrain_data(
         languages={name: langs for name, (_, langs) in splits.items()},
         missing=len(set(wanted) - set(texts)),
         teachers=dict(sorted(teachers.items())),
+        recent_labellers=[recent_family[rid] for rid in splits["recent"][0].ids],
     )

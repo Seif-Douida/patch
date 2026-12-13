@@ -24,6 +24,7 @@ from sqlalchemy import Connection, Engine, text
 
 from patchpulse.config import Settings
 from patchpulse.labeling.taxonomy import ASPECTS
+from patchpulse.labeling.teachers import load_model_config
 from patchpulse.monitoring.alerts import AlertPublisher, AlertRule, apply_outcomes
 from patchpulse.monitoring.drift import (
     DRIFT_SEED,
@@ -36,7 +37,7 @@ from patchpulse.monitoring.drift import (
 from patchpulse.monitoring.reference import REFERENCE_FILE, read_reference
 from patchpulse.monitoring.store import MetricRow, last_window_end, read_metrics, write_metrics
 from patchpulse.pipeline.scoring import scores_version
-from patchpulse.pipeline.spotcheck import teacher_outcomes, weekly_agreement
+from patchpulse.pipeline.spotcheck import current_labeller, teacher_outcomes, weekly_agreement
 
 log = logging.getLogger("patchpulse.pipeline.monitor")
 
@@ -233,14 +234,16 @@ def run_monitor(
     before = _breached(previous, rules)
     new_drift = any(o.breached and o.rule_id not in before for o in outcomes)
     if not drill:  # the teacher-student agreement (Task 6), on the same week
+        labeller = current_labeller(load_model_config())  # one labeller's labels (ADR-025)
         with engine.begin() as connection:
-            agreement = weekly_agreement(connection, window, scored_as=scored_as)
+            agreement = weekly_agreement(connection, window, scored_as=scored_as, labeller=labeller)
             write_metrics(connection, agreement, run_id=run_id)
         outcomes += [
             o
             for o in teacher_outcomes(
                 agreement,
                 reference,
+                labeller=labeller,
                 last_label_at=None,
                 first_label_at=None,
                 now=datetime.combine(today, time()),

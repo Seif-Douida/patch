@@ -186,3 +186,37 @@ def test_repo_config_has_decision_candidate() -> None:
     assert config.agent is not None
     assert config.judge is not None
     assert "gemini-decision-1" not in config.agent.chain + config.judge.chain
+
+
+def test_a_spotcheck_labeller_must_be_a_candidate(tmp_path: Path) -> None:
+    path = tmp_path / "models.yaml"
+    path.write_text(VALID + "spotcheck:\n  labeller: gemma-9\n", encoding="utf-8")
+
+    with pytest.raises(ModelConfigError, match=r"spot-check labeller 'gemma-9' is not a candidate"):
+        load_model_config(path)
+
+
+def test_repo_config_spotcheck_labeller_is_decision_1() -> None:
+    """ADR-025: Decision 1 passed its gold-set test and labels the spot-check alone."""
+    config = load_model_config(REPO / MODELS_FILE)
+
+    assert config.spotcheck is not None
+    assert config.spotcheck.labeller == "gemini-decision-1"
+
+
+@pytest.mark.parametrize("judge", ["flash", "server-flash"])
+def test_the_online_judge_differs_from_the_agent(tmp_path: Path, judge: str) -> None:
+    """ADR-025: the nightly judge has its own chain, and spec §10.7 holds for it too."""
+    path = tmp_path / "models.yaml"
+    path.write_text(JUDGED + f"online_judge:\n  chain: [gemma, {judge}]\n", "utf-8")
+
+    with pytest.raises(ModelConfigError, match=r"judge model .* the agent's models"):
+        load_model_config(path)
+
+
+def test_an_online_judge_chain_names_candidates_only(tmp_path: Path) -> None:
+    path = tmp_path / "models.yaml"
+    path.write_text(JUDGED + "online_judge:\n  chain: [gemma-9]\n", "utf-8")
+
+    with pytest.raises(ModelConfigError, match=r"judge model 'gemma-9' is not a candidate"):
+        load_model_config(path)

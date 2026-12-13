@@ -31,7 +31,7 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
-from typing import Any, Literal
+from typing import Any, Literal, Protocol
 
 import httpx2
 import numpy as np
@@ -278,9 +278,43 @@ def judge_metrics(
 
 
 def judge_chain(models: TeacherModels) -> list[str]:
+    """Phase 6's judge chain: the CI eval gate replays its recorded verdicts by it."""
     if models.judge is None:
         raise ValueError("config/models.yaml has no judge section")
     return list(models.judge.chain)
+
+
+def online_judge_chain(models: TeacherModels) -> list[str]:
+    """The nightly judge's chain (ADR-025): its own key, else Phase 6's."""
+    if models.online_judge is not None:
+        return list(models.online_judge.chain)
+    return judge_chain(models)
+
+
+class ItemJudge(Protocol):
+    """Judges items for the nightly online evals: Gemma through its router, or Decision 1."""
+
+    @property
+    def model_id(self) -> str:
+        """Who judged: the judge model's family, stored beside the night's numbers."""
+        ...
+
+    def __call__(
+        self, items: Sequence[JudgeItem], *, stop: Callable[[], bool] | None = None
+    ) -> JudgeRun: ...
+
+
+@dataclass(frozen=True)
+class RouterJudge:
+    """`judge` through a model router: Gemma 4 31B's chain."""
+
+    router: ModelRouter
+    model_id: str = "gemma-4-31b"
+
+    def __call__(
+        self, items: Sequence[JudgeItem], *, stop: Callable[[], bool] | None = None
+    ) -> JudgeRun:
+        return judge(items, self.router, stop=stop)
 
 
 def make_judge_router(

@@ -223,6 +223,15 @@ def test_the_monitoring_stages_import_with_only_the_jobs_image_groups() -> None:
 def test_jobs_image_has_the_monitoring_files_and_checks_their_imports() -> None:
     runtime = (ROOT / "Dockerfile.jobs").read_text(encoding="utf-8").split("\nFROM ", 2)[2]
     assert "COPY evals/judge/rubric.md ./evals/judge/rubric.md" in runtime  # the online judge
+    # ADR-025: the nightly judge is Decision 1, which reads its own rubric; the build loads it.
+    assert "COPY evals/judge/rubric-decision.md ./evals/judge/rubric-decision.md" in runtime
+    ignore = (ROOT / ".dockerignore").read_text(encoding="utf-8").splitlines()
+    for rubric in ("rubric.md", "rubric-decision.md"):  # evals/ stays out of the context but these
+        assert ignore.index("evals") < ignore.index(f"!evals/judge/{rubric}")
+        assert (ROOT / "evals" / "judge" / rubric).is_file()
+    assert "from patchpulse.evals.decision_judge import rubric_sections; rubric_sections()" in (
+        runtime
+    )
     assert "COPY models/reference.json ./models/reference.json" in runtime  # the drift reference
     assert "COPY models/champion.yaml ./models/champion.yaml" in runtime  # monitoring.json
     assert (

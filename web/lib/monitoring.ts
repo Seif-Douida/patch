@@ -2,7 +2,14 @@
 // values are written, and the sentences the sections read.
 
 import { formatDate } from "./series";
-import type { DriftPoint, DriftSection, MonitoringFile, OnlineNight, PipelineRun } from "./types";
+import type {
+  AgreementWeek,
+  DriftPoint,
+  DriftSection,
+  MonitoringFile,
+  OnlineNight,
+  PipelineRun,
+} from "./types";
 
 export const ISSUES_URL = "https://github.com/Seif-Douida/patch/issues";
 
@@ -281,4 +288,54 @@ const JUDGE_NAMES: Record<string, string> = {
 
 export function judgeName(key: string): string {
   return JUDGE_NAMES[key] ?? `${scoreName(key)} (judge)`;
+}
+
+// ADR-025: who labels the spot-check and who judges the reports. Files from before Dec 2026 name
+// no one: it was Gemma 4 31B, on the friend's server or Google's copy.
+const GEMMA = "Gemma 4 31B";
+const MODEL_NAMES: Record<string, string> = {
+  "gemma-31b": GEMMA,
+  "gemma-4-31b-it": GEMMA,
+  "gemma-4-31b": GEMMA,
+  "gemini-decision-1": "Gemini Decision 1",
+};
+
+export function modelName(id: string | null | undefined): string {
+  if (id === null || id === undefined) return GEMMA;
+  return MODEL_NAMES[id] ?? id;
+}
+
+export function isGemma(id: string | null | undefined): boolean {
+  return modelName(id) === GEMMA;
+}
+
+/** A week labelled by another model than the reference's: never compared with its line. */
+export function isOtherLabeller(
+  week: AgreementWeek,
+  agreement: MonitoringFile["agreement"],
+): boolean {
+  return modelName(week.labeller) !== modelName(agreement.reference_labeller);
+}
+
+/** "Labelled by Gemma 4 31B until the week ending 6 Dec 2026; by Gemini Decision 1 since." */
+export function labellerLine(agreement: MonitoringFile["agreement"]): string | null {
+  const weeks = [...agreement.weeks].sort((a, b) => a.window_end.localeCompare(b.window_end));
+  for (let i = weeks.length - 1; i > 0; i -= 1) {
+    const before = weeks[i - 1] as AgreementWeek;
+    const after = weeks[i] as AgreementWeek;
+    if (modelName(before.labeller) !== modelName(after.labeller)) {
+      const latest = weeks.at(-1) as AgreementWeek;
+      const until = formatDate(before.window_end);
+      return `Labelled by ${modelName(before.labeller)} until the week ending ${until}; by ${modelName(latest.labeller)} since.`;
+    }
+  }
+  return null;
+}
+
+/** Who judged a night: "–" when nobody did; a judged night from before Dec 2026 was Gemma's. */
+export function judgedBy(night: OnlineNight): string {
+  const { model, scores } = night.judge;
+  if (model === null) return "–";
+  if (model === undefined) return Object.keys(scores).length > 0 ? GEMMA : "–";
+  return modelName(model);
 }

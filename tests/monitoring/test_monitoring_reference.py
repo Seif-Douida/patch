@@ -8,7 +8,12 @@ from pathlib import Path
 import numpy as np
 
 from patchpulse.labeling.taxonomy import ASPECTS
-from patchpulse.monitoring.reference import build_reference, read_reference, write_reference
+from patchpulse.monitoring.reference import (
+    build_reference,
+    read_reference,
+    reference_matches,
+    write_reference,
+)
 
 SENTINEL = "SENTINEL-REVIEW-text that must never reach the reference file"
 
@@ -65,3 +70,27 @@ def test_the_committed_reference_is_the_pinned_champions() -> None:
     from patchpulse.models.champion import read_pin
 
     assert read_reference().model_version == read_pin().model_version
+
+
+def test_old_reference_file_loads(tmp_path: Path) -> None:
+    """A reference written before ADR-025 has no `teacher_model`: it still loads, as Gemma's."""
+    path = tmp_path / "reference.json"
+    write_reference(build_reference(**inputs(50)), path)  # type: ignore[arg-type]
+    document = json.loads(path.read_text(encoding="utf-8"))
+    document.pop("teacher_model", None)
+    path.write_text(json.dumps(document), encoding="utf-8")
+
+    assert read_reference(path).teacher_model is None
+    assert read_reference(Path(__file__).resolve().parents[2] / "models" / "reference.json")
+
+
+def test_reference_matches() -> None:
+    decision = build_reference(**inputs(50), teacher_model="gemini-decision-1")  # type: ignore[arg-type]
+    legacy = build_reference(**inputs(50))  # type: ignore[arg-type]
+
+    assert decision.teacher_model == "gemini-decision-1"
+    assert reference_matches(decision, "gemini-decision-1")
+    assert not reference_matches(decision, "gemma-4-31b")
+    assert legacy.teacher_model is None
+    assert reference_matches(legacy, "gemma-4-31b")  # every reference before ADR-025 was Gemma's
+    assert not reference_matches(legacy, "gemini-decision-1")

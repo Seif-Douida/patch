@@ -2309,6 +2309,17 @@ table {
   fill: var(--critical);
 }
 
+/* ADR-025: a week labelled by another model than the reference's, not compared with the line. */
+.is-other-labeller .agreement-svg {
+  opacity: 0.4;
+}
+
+.is-other-labeller .agreement-value,
+.is-other-labeller .agreement-week,
+.is-other-labeller .agreement-n {
+  color: var(--ink-3);
+}
+
 .agreement-drop {
   margin-left: 0.6rem;
   font-weight: 700;

@@ -3,7 +3,15 @@
 // An open issue counts only when its title is exactly its rule's title (the alert code titles
 // them so); "[drill] ..." issues and issues opened by hand change no answer.
 
-import { checkOf, driftShare, formatPercent, formatValue, normalPoints } from "./monitoring";
+import {
+  checkOf,
+  driftShare,
+  formatPercent,
+  formatValue,
+  isOtherLabeller,
+  modelName,
+  normalPoints,
+} from "./monitoring";
 import { formatDate } from "./series";
 import type { AlertRule, MonitoringFile, OpenAlert, PipelineRun } from "./types";
 
@@ -194,7 +202,9 @@ function modelStatus(monitoring: MonitoringFile, open: readonly string[]): Statu
   const weeks = [...agreement.weeks].sort((a, b) => a.window_end.localeCompare(b.window_end));
   const latest = weeks.at(-1) ?? null;
   const floor = agreementFloor(agreement);
-  if (latest !== null && floor !== null && latest.hi !== null && latest.hi < floor) {
+  // ADR-025: a week labelled by another model than the reference's is never compared with it.
+  const other = latest !== null && isOtherLabeller(latest, agreement);
+  if (latest !== null && !other && floor !== null && latest.hi !== null && latest.hi < floor) {
     return {
       answer: "no",
       line: `Agreement dropped in the week to ${formatDate(latest.window_end)}: ${formatValue(latest.value, 2)} against ${formatValue(agreement.reference, 2)} when it was trained.`,
@@ -206,6 +216,10 @@ function modelStatus(monitoring: MonitoringFile, open: readonly string[]): Statu
   if (latest === null) return { answer: "unknown", line: "No week has been checked yet." };
   if (floor === null) {
     return { answer: "unknown", line: "Its agreement when trained isn't recorded yet." };
+  }
+  if (other) {
+    const labeller = modelName(agreement.reference_labeller);
+    return { answer: "unknown", line: `No week labelled by ${labeller} has been checked yet.` };
   }
   if (
     open.includes("teacher_unavailable") ||

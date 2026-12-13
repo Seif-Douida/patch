@@ -24,6 +24,10 @@ from patchpulse.labeling.teachers import ModelConfig
 PACIFIC = ZoneInfo("America/Los_Angeles")
 USAGE_FILE = "gemini_usage.json"  # in data/local
 WINDOW = timedelta(seconds=60)
+# Windows sometimes refuses to replace a file it has just written (about 1 in 1,250 rewrites
+# here, likely a scanner holding it); a second try 50 ms later always went through.
+REPLACE_ATTEMPTS = 10
+REPLACE_WAIT = 0.1  # seconds
 
 
 class QuotaExhaustedError(RuntimeError):
@@ -111,4 +115,11 @@ class RequestLimiter:
             json.dumps({"pacific_date": self._today(), "requests": requests}, indent=2),
             encoding="utf-8",
         )
-        os.replace(temporary, self.state_path)
+        for attempt in range(1, REPLACE_ATTEMPTS + 1):
+            try:
+                os.replace(temporary, self.state_path)
+                return
+            except PermissionError:
+                if attempt == REPLACE_ATTEMPTS:
+                    raise
+                self.sleep(REPLACE_WAIT)

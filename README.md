@@ -61,7 +61,7 @@ flowchart LR
   end
   Q[("Qdrant: review search")]
   G["Gemini: reports and answers"]
-  T["Gemma 4 31B: labels and judging"]
+  T["Gemini Decision 1: labels and judging"]
   GH["GitHub: site data, alerts, CI/CD"]
   ML["MLflow on DagsHub: models"]
   LF["Langfuse: traces"]
