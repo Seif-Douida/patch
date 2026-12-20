@@ -238,6 +238,7 @@ def run_retrain(
         "char_ngrams": params.char_ngrams,
         "hash_bits": params.hash_bits,
         "c": params.c,
+        "cjk": params.cjk,
     }
     tags = {
         "decision": "promote" if decision.promote else "keep",

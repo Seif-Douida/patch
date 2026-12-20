@@ -650,6 +650,7 @@ def _train_s0(settings: LabSettings) -> int:
             "char_ngrams": params.char_ngrams,
             "hash_bits": params.hash_bits,
             "c": params.c,
+            "cjk": params.cjk,
         },
         data=data,
         scores=scores,
