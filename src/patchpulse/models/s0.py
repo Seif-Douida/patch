@@ -1,9 +1,17 @@
 """S0, the CPU baseline student (plan Task 11, design D5).
 
-TF-IDF on word 1-2-grams and on character 3-5-grams within word boundaries (`char_wb`, which
-carries languages without spaces, like Chinese), then one logistic regression per aspect with
-balanced class weights. Texts are cleaned with the shared `clean_texts` before both training and
-scoring, so the two always see the same input.
+TF-IDF on three blocks of features, then one logistic regression per aspect with balanced class
+weights:
+
+- word 1-2-grams;
+- character 3-5-grams within word boundaries (`char_wb`);
+- 1- and 2-character pieces of Chinese, Japanese and Korean text (`cjk_pieces`, ADR-026).
+
+The first two suit languages written with spaces, and read Chinese and Japanese poorly: an
+unspaced sentence is one "word", and 3-5-grams never isolate the 2-character words those languages
+are mostly made of. The third block does, and is empty for every other script. Texts are cleaned
+with the shared `clean_texts` before both training and scoring, so the two always see the same
+input.
 
 The n-grams are hashed into 2^hash_bits buckets (`HashingVectorizer`), so the saved model holds no
 vocabulary: no word or phrase from a review is in it, only numbers per bucket (ADR-021). On gold
@@ -14,7 +22,8 @@ scikit-learn, joblib and NumPy only (the `scoring` group), so the jobs image can
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+import re
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -32,6 +41,8 @@ from patchpulse.models.artifact import ModelArtifact, write_artifact
 from patchpulse.models.text import clean_texts
 
 S0_FILE = "s0.joblib"
+# Runs of Han (and extension A), hiragana, katakana and hangul syllables, as ADR-026 tested.
+_CJK_RUN = re.compile("[\u3400-\u4dbf\u4e00-\u9fff\u3040-\u309f\u30a0-\u30ff\uac00-\ud7af]+")
 
 
 @dataclass(frozen=True)
@@ -41,6 +52,7 @@ class S0Params:
     hash_bits: int = 18  # 2^18 buckets per analyzer: 2^20 scored no better on dev, 2.3x larger
     c: float = 4.0  # inverse regularisation strength of each logistic regression
     max_iter: int = 1_000
+    cjk: bool = True  # the third block, of `cjk_pieces` (ADR-026)
 
 
 @dataclass(frozen=True)
@@ -54,7 +66,22 @@ class S0Model:
         return np.asarray(self.pipeline.predict_proba(clean_texts(texts)), dtype=np.float64)
 
 
-def _hashed(analyzer: str, ngrams: tuple[int, int], bits: int) -> Pipeline:
+def cjk_pieces(text: str) -> list[str]:
+    """Every character, then every adjacent pair, of each run of CJK characters; nothing else.
+
+    Saved models refer to this function by its import path, `patchpulse.models.s0.cjk_pieces`:
+    renaming or moving it makes every model trained with it fail to load.
+    """
+    pieces: list[str] = []
+    for run in _CJK_RUN.findall(text):
+        pieces.extend(run)
+        pieces.extend(run[i : i + 2] for i in range(len(run) - 1))
+    return pieces
+
+
+def _hashed(
+    analyzer: str | Callable[[str], list[str]], ngrams: tuple[int, int], bits: int
+) -> Pipeline:
     """Counts of hashed n-grams, then TF-IDF weights: no vocabulary is kept."""
     return Pipeline(
         [
@@ -75,12 +102,14 @@ def _hashed(analyzer: str, ngrams: tuple[int, int], bits: int) -> Pipeline:
 
 
 def _pipeline(params: S0Params) -> Pipeline:
-    features = FeatureUnion(
-        [
-            ("words", _hashed("word", params.word_ngrams, params.hash_bits)),
-            ("chars", _hashed("char_wb", params.char_ngrams, params.hash_bits)),
-        ]
-    )
+    blocks = [
+        ("words", _hashed("word", params.word_ngrams, params.hash_bits)),
+        ("chars", _hashed("char_wb", params.char_ngrams, params.hash_bits)),
+    ]
+    if params.cjk:
+        # A callable analyzer makes its own pieces: ngram_range stays at the default, (1, 1).
+        blocks.append(("cjk", _hashed(cjk_pieces, (1, 1), params.hash_bits)))
+    features = FeatureUnion(blocks)
     head = OneVsRestClassifier(
         LogisticRegression(
             C=params.c, class_weight="balanced", solver="liblinear", max_iter=params.max_iter
