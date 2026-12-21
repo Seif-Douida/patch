@@ -5,8 +5,10 @@
 # - no language with at least `language_min_reviews` recent reviews is more than `language_drop`
 #   lower;
 # - its out-of-fold gold dev macro-F1 is no more than `dev_drop` lower;
-# - it scores at least `min_reviews_per_second` reviews a second on one thread.
-# Gold test is reported only: deciding on it would make it a tuning set.
+# - it scores at least `min_reviews_per_second` reviews a second on one thread;
+# - its gold-test scores are recorded in its model.json, where the site reads them;
+# - the current labeller has recent-holdout labels to anchor its agreement line on (ADR-025).
+# How well it does on gold test is reported only: deciding on it would make it a tuning set.
 margin: 0.01
 language_drop: 0.02
 language_min_reviews: 100

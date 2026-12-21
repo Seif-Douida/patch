@@ -26,7 +26,9 @@ from patchpulse.models.evaluate import (
     benchmark_cpu,
     choose_champion,
     evaluate_models,
+    recorded_scores,
     render_eval_report,
+    score_model,
 )
 from patchpulse.models.s0 import S0Params, save_s0, train_s0
 
@@ -243,3 +245,21 @@ def test_a_failed_benchmark_says_what_docker_said(tmp_path: Path) -> None:
 
     with pytest.raises(RuntimeError, match="no route to host"):
         benchmark_cpu([tmp_path], ["one"], run=broken, requirements="numpy")
+
+
+def test_recorded_scores_are_what_the_site_reads_from_model_json() -> None:
+    labels = truth()
+    gold = GoldSet("test", list(range(N)), labels, ["english"] * N)
+    scored = score_model(gold, "s0", Outputs(noisy(labels, 0.1, 5)), seed=1, samples=50)
+
+    scores = recorded_scores(scored)
+
+    assert set(scores) == {
+        "test_macro_f1",
+        "test_macro_f1_low",
+        "test_macro_f1_high",
+        *(f"test_f1_{code}" for code in ASPECTS),
+    }
+    assert scores["test_macro_f1"] == scored.macro_f1
+    assert scores["test_macro_f1_low"] <= scores["test_macro_f1"] <= scores["test_macro_f1_high"]
+    assert scores["test_f1_performance"] == scored.f1["performance"]

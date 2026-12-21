@@ -7,6 +7,7 @@ from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
+import pytest
 from agent_fixtures import SAMPLE_QUOTE, sample_report
 
 from patchpulse.agent.report import Report
@@ -61,7 +62,8 @@ def patch(
     )
 
 
-MODEL = AspectModel(family="s0", version="20261012T223218Z", test_macro_f1=0.61391133)
+F1 = {code: 0.75 for code in ASPECTS}
+MODEL = AspectModel(family="s0", version="20261012T223218Z", test_macro_f1=0.61391133, aspect_f1=F1)
 
 
 def export(
@@ -237,7 +239,7 @@ def test_export_v2_shape_is_deterministic() -> None:
         "family": "s0",
         "version": "20261012T223218Z",
         "test_macro_f1": 0.6139,
-        "aspect_f1": {},
+        "aspect_f1": F1,
     }
     hd2 = next(g for g in index["games"] if g["appid"] == 553850)
     assert hd2["top_complaint_30d"] == {"code": "performance", "share": 0.6, "n": 5}
@@ -305,6 +307,29 @@ def test_weak_aspects_are_named_and_left_out_of_the_top_complaint() -> None:
     assert index["aspect_model"]["aspect_f1"] == {"performance": 0.87, "ux_controls": 0.48}
     assert MIN_ASPECT_F1 == 0.5
     assert index["games"][0]["top_complaint_30d"] == {"code": "performance", "share": 0.3, "n": 10}
+
+
+def test_an_aspect_without_a_recorded_score_is_never_the_top_complaint() -> None:
+    # On 21 Dec 2026 the champion's model.json held no scores: a missing one read as perfect, and
+    # an aspect at F1 0.18 headlined Helldivers 2. Unknown isn't reliable.
+    days = [day(553850, D1, 10, 0)]
+    aspect_days = [aspect_day(553850, D1, (10, 0), neg=mentions(platform_policy=6, performance=3))]
+
+    partly = AspectModel("s0", "v1", 0.61, {"performance": 0.87})
+    index = load(export([HD2], days, [], Aspects(partly, aspect_days)), "index.json")
+    assert index["games"][0]["top_complaint_30d"] == {"code": "performance", "share": 0.3, "n": 10}
+
+    unscored = AspectModel("s0", "v1", None)
+    index = load(export([HD2], days, [], Aspects(unscored, aspect_days)), "index.json")
+    assert index["games"][0]["top_complaint_30d"] is None
+
+
+def test_a_model_without_scores_is_logged(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
+    record = {"family": "s0", "version": "v9", "metrics": {}}
+    (tmp_path / "model.json").write_text(json.dumps(record), encoding="utf-8")
+
+    assert read_aspect_model(tmp_path) == AspectModel("s0", "v9", None)
+    assert "no gold-test scores" in caplog.text
 
 
 TOO_FEW = "too few comparison games without their own patch (3 of 5 needed)"

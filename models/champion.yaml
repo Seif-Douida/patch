@@ -1,8 +1,8 @@
 # The aspect model the nightly job scores with (plan Task 14, spec §13). The deploy
 # downloads this registered version and refuses it unless model.json matches the hash.
 name: aspect-classifier
-version: 9
+version: 10
 family: s0
 model_version: 20261221T012911Z
-model_json_sha256: 09915671099fd4f99c2573893b5b0d8feed6e5958b68f0127660c152e164392b
+model_json_sha256: 54c4946a4dac3ba341f5607d83602ca8ed0afcd169117ceecdf182ab7c4033f9
 taxonomy_version: v1

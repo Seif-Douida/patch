@@ -44,6 +44,7 @@ from patchpulse.models.metrics import (
 MIN_REVIEWS_PER_S = 70.0
 COST_ORDER: tuple[str, ...] = ("s0", "s1a", "s1b")  # cheapest first: a tie goes to the earlier
 SAMPLES = 2_000
+EVAL_SEED = 20261012  # gold test's bootstrap, the same for every model
 TEACHER = "teacher"
 LANGUAGES = ("english", "french")
 BENCH_IMAGE = "python:3.12-slim"
@@ -330,7 +331,9 @@ class EvalResult:
         return list(dict.fromkeys(s.set_name for s in self.scores))
 
 
-def _score(gold: GoldSet, model: str, out: Outputs, *, seed: int, samples: int) -> Scored:
+def score_model(
+    gold: GoldSet, model: str, out: Outputs, *, seed: int, samples: int = SAMPLES
+) -> Scored:
     truth, labels = gold.truth, np.asarray(out.labels, dtype=bool)
     if labels.shape != truth.shape:
         raise ValueError(f"{model} on {gold.name}: labels {labels.shape} vs truth {truth.shape}")
@@ -362,6 +365,17 @@ def _score(gold: GoldSet, model: str, out: Outputs, *, seed: int, samples: int) 
     )
 
 
+def recorded_scores(scored: Scored) -> dict[str, float]:
+    """The gold-test scores a champion's model.json carries (`artifact.record_metrics`): the site
+    shows the macro-F1, and each aspect's F1 marks the aspects detected less reliably."""
+    return {
+        "test_macro_f1": scored.macro_f1,
+        "test_macro_f1_low": scored.macro_f1_ci[0],
+        "test_macro_f1_high": scored.macro_f1_ci[1],
+        **{f"test_f1_{code}": f1 for code, f1 in scored.f1.items()},
+    }
+
+
 def evaluate_models(
     sets: Sequence[GoldSet],
     outputs: Mapping[str, Mapping[str, Outputs]],
@@ -376,7 +390,7 @@ def evaluate_models(
     paired = []
     for gold in sets:
         for model, by_set in outputs.items():
-            scores.append(_score(gold, model, by_set[gold.name], seed=seed, samples=samples))
+            scores.append(score_model(gold, model, by_set[gold.name], seed=seed, samples=samples))
         for a, b in combinations(outputs, 2):
             first, second = outputs[a][gold.name].labels, outputs[b][gold.name].labels
             low, high = paired_bootstrap_ci(
