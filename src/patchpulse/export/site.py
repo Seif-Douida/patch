@@ -9,7 +9,8 @@ Files (paths relative to the site's data folder):
   `genres`, `first_date`, `last_date`, `latest` (the last 30 days: `days`, `to`, `n`, `share`; null
   before the game has data) and `top_complaint_30d` (over the same 30 days, the aspect mentioned
   by the largest share of scored negative reviews: `code`, `share`, `n` scored negative reviews;
-  off-topic and aspects with an F1 under MIN_ASPECT_F1 don't count; null without any), and
+  off-topic and aspects with an F1 under MIN_ASPECT_F1, or none recorded, don't count; null
+  without any), and
   `causal` (Phase 4): `default_method` (its or synth, from config/causal.yaml), `effects_version`,
   `benchmark_report` (the report's path in the repository; null until the benchmark has run) and
   `validated` (a method met ADR-007's rule; false until then), and `reports` (Phase 5): how many
@@ -173,6 +174,8 @@ def read_aspect_model(model_dir: Path | None) -> AspectModel | None:
         record = json.loads((model_dir / "model.json").read_text(encoding="utf-8"))
         metrics = record.get("metrics", {})
         metric = metrics.get("test_macro_f1")
+        if metric is None:
+            log.warning("aspect model in %s has no gold-test scores: no top complaint", model_dir)
         return AspectModel(
             family=str(record["family"]),
             version=str(record["version"]),
@@ -228,7 +231,8 @@ def _top_complaint(
     candidates = [
         i
         for i, code in enumerate(ASPECTS)
-        if code != NOT_A_COMPLAINT and aspect_f1.get(code, 1.0) >= MIN_ASPECT_F1 and mentions[i]
+        # An aspect without a recorded score isn't known to be reliable, so it is left out too.
+        if code != NOT_A_COMPLAINT and aspect_f1.get(code, 0.0) >= MIN_ASPECT_F1 and mentions[i]
     ]
     if not candidates:
         return None

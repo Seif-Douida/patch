@@ -5,8 +5,9 @@
 2. A new S0, trained as in Phase 2: thresholds tuned on gold dev, its out-of-fold macro-F1 the
    number it is compared on.
 3. Both models scored on the same reviews: the recent holdout, gold dev out of fold (the champion
-   through the same procedure, which reproduces its recorded value) and gold test (reported only).
-   The challenger's reviews a second are timed on one thread.
+   through the same procedure, which reproduces its recorded value) and gold test (reported only;
+   the challenger's scores go into its model.json, where the site reads them). The challenger's
+   reviews a second are timed on one thread.
 4. The promotion rule (`promotion.decide_promotion`, `config/retrain.yaml`).
 5. One MLflow run in `retraining`: ids hashes and counts, versions, the metrics, tags `decision`
    and `execution`; the table, the challenger's drift reference and the result as reports.
@@ -39,9 +40,17 @@ from patchpulse.models.artifact import (
     load_scorer,
     new_version,
     read_artifact,
+    record_metrics,
     sha256_file,
 )
 from patchpulse.models.champion import register_challenger
+from patchpulse.models.evaluate import (
+    EVAL_SEED,
+    GoldSet,
+    Outputs,
+    recorded_scores,
+    score_model,
+)
 from patchpulse.models.metrics import assessable_macro_f1, macro_f1
 from patchpulse.models.promotion import (
     Decision,
@@ -49,6 +58,7 @@ from patchpulse.models.promotion import (
     PromotionRule,
     RetrainResult,
     decide_promotion,
+    gold_test_check,
     reference_check,
     render_table,
     result_json,
@@ -93,6 +103,18 @@ def _labels(scorer: Scorer, split: Split) -> np.ndarray:
 
 def _test_f1(scorer: Scorer, test: Split) -> float:
     return macro_f1(test.labels, _labels(scorer, test)) if test.ids else float("nan")
+
+
+def _record_test_scores(model_dir: Path, scorer: Scorer, data: RetrainData) -> float:
+    """The challenger's gold-test scores, into its model.json before it is registered (its pin
+    covers them); its macro-F1, or NaN without gold test reviews (`gold_test_check` then fails)."""
+    test = data.test
+    if not test.ids:
+        return float("nan")
+    gold = GoldSet("test", test.ids, test.labels, data.languages["test"])
+    scored = score_model(gold, "s0", Outputs(_labels(scorer, test)), seed=EVAL_SEED)
+    record_metrics(model_dir, recorded_scores(scored))
+    return scored.macro_f1
 
 
 def labeller_agreement(
@@ -160,17 +182,17 @@ def run_retrain(
     agreement = labeller_agreement(
         recent.y_true, recent.challenger, data.recent_labellers, labeller
     )
-    decision = with_check(
-        decide_promotion(
-            recent,
-            dev_champion=champion_dev,
-            dev_challenger=dev.cv_macro_f1,
-            reviews_per_second=speed,
-            rule=rule,
-        ),
-        reference_check(agreement, labeller),
+    decision = decide_promotion(
+        recent,
+        dev_champion=champion_dev,
+        dev_challenger=dev.cv_macro_f1,
+        reviews_per_second=speed,
+        rule=rule,
     )
-    test_champion, test_challenger = _test_f1(champion, data.test), _test_f1(challenger, data.test)
+    decision = with_check(decision, gold_test_check(len(data.test.ids)))
+    decision = with_check(decision, reference_check(agreement, labeller))
+    test_champion = _test_f1(champion, data.test)
+    test_challenger = _record_test_scores(model_dir, challenger, data)
     counts = {
         "train": len(data.train.ids),
         "dev": len(data.dev.ids),

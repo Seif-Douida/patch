@@ -8,10 +8,14 @@ The challenger and the champion are compared on the same reviews:
 - **recent_by_language:** no language with at least `language_min_reviews` of those reviews more
   than `language_drop` lower;
 - **gold_dev_macro_f1:** out-of-fold gold dev macro-F1 no more than `dev_drop` lower;
-- **reviews_per_second:** at least `min_reviews_per_second` on one thread.
+- **reviews_per_second:** at least `min_reviews_per_second` on one thread;
+- **gold_test_recorded:** its gold-test scores are in its model.json, whatever they are;
+- **reference_agreement:** the current labeller has recent-holdout labels to anchor its weekly
+  agreement line on (ADR-025).
 
 Macro-F1 on teacher labels is over the aspects the teacher labeled at least once (Task 6's
-`assessable_macro_f1`), as the weekly agreement is. Gold test never decides: it is reported only.
+`assessable_macro_f1`), as the weekly agreement is. How well it does on gold test never decides:
+that is reported only.
 Numbers only.
 """
 
@@ -168,6 +172,15 @@ def reference_check(agreement: float, labeller: str) -> Check:
         return Check("reference_agreement", None, None, None, False, detail)
     detail = f"on {labeller}'s recent holdout labels"
     return Check("reference_agreement", None, agreement, None, True, detail)
+
+
+def gold_test_check(reviews: int) -> Check:
+    """The site reads the champion's gold-test scores from its model.json, so a challenger without
+    them isn't promoted. How good they are is never checked: gold test would become a tuning set."""
+    detail = f"scores on {reviews} reviews in model.json; reported only"
+    if reviews == 0:
+        detail = "no gold test reviews to score"
+    return Check("gold_test_recorded", None, None, None, reviews > 0, detail)
 
 
 def with_check(decision: Decision, check: Check) -> Decision:

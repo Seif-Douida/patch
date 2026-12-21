@@ -154,6 +154,7 @@ from patchpulse.models.encoder import (
 )
 from patchpulse.models.evaluate import (
     COST_ORDER,
+    EVAL_SEED,
     TEACHER,
     Candidate,
     Choice,
@@ -163,6 +164,7 @@ from patchpulse.models.evaluate import (
     benchmark_cpu,
     choose_champion,
     evaluate_models,
+    recorded_scores,
     render_eval_report,
 )
 from patchpulse.models.s0 import S0Params, save_s0, train_s0
@@ -203,7 +205,6 @@ CPU_PREVIEW_REVIEWS = 500
 CHOICE_PATH = Path("reports/aspects/champion-choice.json")
 EVAL_REPORT_PATH = Path("reports/aspects/phase-2-eval.md")
 EVAL_EXPERIMENT = "evaluation"
-EVAL_SEED = 20261012
 BENCHMARK_REVIEWS = 2_000
 
 PULL_COST = (
@@ -1000,16 +1001,7 @@ def _evaluate_report(settings: LabSettings, *, force: bool) -> int:
     facts = {}
     for family, model_dir in dirs.items():
         test = result.score("test", family)
-        artifact = record_metrics(
-            model_dir,
-            {
-                "test_macro_f1": test.macro_f1,
-                "test_macro_f1_low": test.macro_f1_ci[0],
-                "test_macro_f1_high": test.macro_f1_ci[1],
-                # Per aspect, so the site can mark the aspects detected less reliably.
-                **{f"test_f1_{code}": f1 for code, f1 in test.f1.items()},
-            },
-        )
+        artifact = record_metrics(model_dir, recorded_scores(test))
         size_mb = sum((model_dir / name).stat().st_size for name in artifact.files) / 1e6
         facts[family] = ModelFacts(
             family,

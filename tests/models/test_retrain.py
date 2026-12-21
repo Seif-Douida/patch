@@ -23,7 +23,7 @@ from patchpulse.config import Settings
 from patchpulse.db.engine import make_engine
 from patchpulse.db.migrate import upgrade_to_head
 from patchpulse.labeling.taxonomy import ASPECTS, format_aspects
-from patchpulse.models.artifact import MODEL_FILE, sha256_file
+from patchpulse.models.artifact import MODEL_FILE, read_artifact, sha256_file
 from patchpulse.models.champion import REGISTERED_MODEL
 from patchpulse.models.promotion import RetrainResult, load_rule
 from patchpulse.models.retrain import RETRAIN_EXPERIMENT, labeller_agreement, run_retrain
@@ -180,6 +180,42 @@ def test_retrain_logs_registers_and_tags_the_decision(world: World) -> None:
     assert recent.champion is not None
     assert recent.challenger is not None
     assert decision.value == pytest.approx(recent.challenger - recent.champion)
+
+
+def test_the_registered_challenger_carries_its_gold_test_scores(
+    world: World, tmp_path: Path
+) -> None:
+    """The site reads them from the champion's model.json: the score it shows, and each aspect's
+    F1, which keeps the aspects detected less reliably out of the top complaint."""
+    result = retrain(world)
+
+    client = mlflow.MlflowClient()
+    alias = client.get_model_version_by_alias(REGISTERED_MODEL, "challenger")
+    registered = Path(
+        mlflow.artifacts.download_artifacts(
+            artifact_uri=f"models:/{REGISTERED_MODEL}/{alias.version}", dst_path=str(tmp_path / "r")
+        )
+    )
+    metrics = read_artifact(registered).metrics
+    logged = client.get_run(result.mlflow_run_id).data.metrics
+    assert metrics["test_macro_f1"] == pytest.approx(logged["challenger.test_macro_f1"])
+    assert metrics["test_macro_f1_low"] <= metrics["test_macro_f1"] <= metrics["test_macro_f1_high"]
+    assert {f"test_f1_{code}" for code in ASPECTS} <= set(metrics)
+    assert result.model_json_sha256 == sha256_file(registered / MODEL_FILE)
+    assert {c.name: c.passed for c in result.decision.checks}["gold_test_recorded"] is True
+
+
+def test_no_gold_test_reviews_means_no_promotion(world: World) -> None:
+    sample = Path("data/gold/sample.csv")
+    lines = sample.read_text(encoding="utf-8").splitlines()
+    kept = [line for line in lines if not line.endswith(",test")]
+    sample.write_text("\n".join(kept) + "\n", encoding="utf-8")
+
+    result = retrain(world)
+
+    assert {c.name: c.passed for c in result.decision.checks}["gold_test_recorded"] is False
+    assert result.decision.promote is False
+    assert read_artifact(Path("build/models") / f"s0-{VERSION}").metrics == {}
 
 
 def test_retrain_params_and_artifacts_hold_no_text(world: World, tmp_path: Path) -> None:

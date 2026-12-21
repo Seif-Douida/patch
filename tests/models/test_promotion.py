@@ -13,8 +13,10 @@ from patchpulse.models.promotion import (
     PairedSet,
     PromotionRule,
     decide_promotion,
+    gold_test_check,
     load_rule,
     render_table,
+    with_check,
 )
 
 RULE = load_rule()
@@ -181,3 +183,16 @@ def test_gold_test_is_reported_and_never_decides() -> None:
     assert "| gold test macro-F1 (reported only) | 0.800 | 0.600 |" in table
     assert "promote" in table
     assert "27000" in table
+
+
+def test_a_challenger_without_gold_test_scores_is_not_promoted() -> None:
+    # v9 was promoted on 21 Dec 2026 with none in its model.json: the site lost the model's score
+    # and stopped leaving its weak aspects out of the top complaint.
+    unscored = with_check(decide(), gold_test_check(0))
+    scored = with_check(decide(), gold_test_check(450))
+
+    assert not unscored.promote
+    assert failed(unscored) == ["gold_test_recorded"]
+    assert scored.promote  # that they exist is checked, never how good they are
+    assert scored.checks[-1].challenger is None
+    assert "450 reviews" in scored.checks[-1].detail

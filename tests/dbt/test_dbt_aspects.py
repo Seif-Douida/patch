@@ -197,7 +197,7 @@ def test_aspect_shares_are_computed_from_scored_reviews(built: Built) -> None:
 
 
 def test_site_export_reads_the_aspect_mart(built: Built) -> None:
-    model = AspectModel("s0", FIRST.model_version, 0.61)
+    model = AspectModel("s0", FIRST.model_version, 0.61, {code: 0.75 for code in ASPECTS})
     with built.admin.connect() as connection:
         files = build_site_export(
             connection, data_version=2, generated_at=TODAY, aspect_model=model
