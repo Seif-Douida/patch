@@ -32,6 +32,8 @@
     champion download  Download the pinned champion (`--to build/champion`), refusing it unless
                        it matches the pin; deploy.yml runs it before building the jobs image.
     topics ...         Topics v2's pilot and the Decision 2 test: see patchpulse.models.topics_cli.
+    testset ...        Topics v2's test set: see patchpulse.models.testset_cli.
+    trainset ...       Topics v2's training set: see patchpulse.models.trainset_cli.
     retrieval ...      Phase 3's commands: see patchpulse.retrieval.cli.
 
 Exit codes: 0 success, 1 the command failed, 2 bad configuration or a refused action.
@@ -126,7 +128,7 @@ from patchpulse.labeling.teacher import (
     review_inputs,
 )
 from patchpulse.labeling.teachers import ModelConfig, load_model_config
-from patchpulse.models import monitor_cli, topics_cli
+from patchpulse.models import monitor_cli, testset_cli, topics_cli, trainset_cli
 from patchpulse.models.artifact import (
     MODEL_FILE,
     Scorer,
@@ -1186,6 +1188,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     retrieval_cli.register(commands)
     monitor_cli.register(commands)
     topics_cli.register(commands)
+    testset_cli.register(commands)
+    trainset_cli.register(commands)
     causal_cli.register(commands)
     args = parser.parse_args(argv)
 
@@ -1204,6 +1208,10 @@ def main(argv: Sequence[str] | None = None) -> int:
             return monitor_cli.run(args, settings)
         if args.command == "topics":
             return topics_cli.run(args, settings)
+        if args.command == "testset":
+            return testset_cli.run(args, settings)
+        if args.command == "trainset":
+            return trainset_cli.run(args, settings)
         if args.command == "retrieval":
             return retrieval_cli.run(args, settings)
         if args.command == "causal":

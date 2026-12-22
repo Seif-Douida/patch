@@ -31,7 +31,12 @@ import pandas as pd
 
 from patchpulse.config import LabSettings, SettingsError
 from patchpulse.labeling.decision_bakeoff import SMOKE_REVIEW
-from patchpulse.labeling.decision_scores import SCORES_FILE, ScoreStore, score_reviews
+from patchpulse.labeling.decision_scores import (
+    SCORES_FILE,
+    ScoreStore,
+    score_reviews,
+    score_until_done,
+)
 from patchpulse.labeling.decisions import CONTENT_BLOCKS, DecisionClient
 from patchpulse.labeling.gold import CLAUDE_LABELS_FILE, SAMPLE_FILE, export_batch, read_labels
 from patchpulse.labeling.limits import USAGE_FILE, QuotaExhaustedError, RequestLimiter
@@ -70,7 +75,7 @@ from patchpulse.labeling.topics_v2 import (
     prompt_d3,
     prompt_d4,
 )
-from patchpulse.models.snapshot import load_snapshot
+from patchpulse.models.snapshot import Snapshot, load_snapshot
 
 log = logging.getLogger("patchpulse.models.topics")
 
@@ -145,6 +150,28 @@ def _draw_first(number: int) -> int:
     return _refuse(f"draw the reviews first: patchpulse-ml topics draw{FLAGS[number]}")
 
 
+def used_reviews(settings: LabSettings, *, before: int = len(FOLDERS) + 1) -> set[int]:
+    """The reviews already used: gold, the first training set, and the rounds before `before`."""
+    used = {int(i) for i in pd.read_csv(settings.gold_dir / SAMPLE_FILE)["review_id"]}
+    silver = settings.data_dir / SILVER_DIR / IDS_FILE
+    if silver.exists():
+        used |= {int(i) for i in pd.read_parquet(silver)["review_id"]}
+    for number in range(1, before):
+        if (_folder(settings, number) / "sample.csv").exists():
+            used |= set(_drawn(settings, number))
+    return used
+
+
+def write_batches(folder: Path, sample: pd.DataFrame, snapshot: Snapshot) -> int:
+    """A labelling folder: `sample.csv` and one file per 100 reviews. Returns the batches."""
+    folder.mkdir(parents=True, exist_ok=True)
+    batches = pilot_batches(sample)
+    for number, ids in enumerate(batches, start=1):
+        export_batch(sample, snapshot, ids, folder / f"batch-{number}.jsonl")
+    sample.to_csv(folder / "sample.csv", index=False, lineterminator="\n")
+    return len(batches)
+
+
 def _draw(settings: LabSettings, number: int, *, force: bool) -> int:
     folder = _folder(settings, number)
     if (earlier := _undrawn(settings, number - 1)) is not None:
@@ -152,25 +179,16 @@ def _draw(settings: LabSettings, number: int, *, force: bool) -> int:
     if (folder / "sample.csv").exists() and not force:
         return _refuse(f"{folder.name} is already drawn; --force would orphan its labels")
     snapshot = load_snapshot(settings.data_dir)
-    exclude = {int(i) for i in pd.read_csv(settings.gold_dir / SAMPLE_FILE)["review_id"]}
-    silver = settings.data_dir / SILVER_DIR / IDS_FILE
-    if silver.exists():
-        exclude |= {int(i) for i in pd.read_parquet(silver)["review_id"]}
-    for earlier in range(1, number):
-        exclude |= set(_drawn(settings, earlier))
+    exclude = used_reviews(settings, before=number)
     draw, seed = {
         1: (draw_pilot, PILOT_SEED),
         2: (draw_second, SECOND_SEED),
         3: (draw_third, THIRD_SEED),
     }[number]
     sample = draw(snapshot, exclude_ids=exclude, seed=seed)
-    folder.mkdir(parents=True, exist_ok=True)
-    batches = pilot_batches(sample)
-    for batch, ids in enumerate(batches, start=1):
-        export_batch(sample, snapshot, ids, folder / f"batch-{batch}.jsonl")
-    sample.to_csv(folder / "sample.csv", index=False, lineterminator="\n")
+    batches = write_batches(folder, sample, snapshot)
     groups = ", ".join(f"{name} {n}" for name, n in sample["group"].value_counts().items())
-    print(f"{folder.name}: {len(sample)} reviews in {len(batches)} batches ({groups}); {folder}")
+    print(f"{folder.name}: {len(sample)} reviews in {batches} batches ({groups}); {folder}")
     return 0
 
 
@@ -203,7 +221,7 @@ def _clients(settings: LabSettings, model: ModelConfig) -> list[DecisionClient]:
 
 
 @dataclass(frozen=True)
-class _Job:
+class Job:
     model: str
     prompt: DecisionPrompt
     what: str
@@ -218,26 +236,26 @@ def _gold_split(settings: LabSettings) -> dict[str, list[int]]:
     }
 
 
-def _jobs(settings: LabSettings) -> list[_Job]:
+def _jobs(settings: LabSettings) -> list[Job]:
     gold = _gold_split(settings)
     return [
-        _Job(DECISION_2, prompt_d1(), "gold dev and test", (*gold["dev"], *gold["test"])),
-        _Job(DECISION_1, prompt_d1(), "gold test", tuple(gold["test"])),
-        _Job(DECISION_2, prompt_d2(), "pilot", _drawn(settings, 1)),
+        Job(DECISION_2, prompt_d1(), "gold dev and test", (*gold["dev"], *gold["test"])),
+        Job(DECISION_1, prompt_d1(), "gold test", tuple(gold["test"])),
+        Job(DECISION_2, prompt_d2(), "pilot", _drawn(settings, 1)),
     ]
 
 
-def _second_jobs(settings: LabSettings) -> list[_Job]:
+def _second_jobs(settings: LabSettings) -> list[Job]:
     return [
-        _Job(DECISION_2, prompt_d3(), "pilot", _drawn(settings, 1)),
-        _Job(DECISION_2, prompt_d3(), "new reviews", _drawn(settings, 2)),
+        Job(DECISION_2, prompt_d3(), "pilot", _drawn(settings, 1)),
+        Job(DECISION_2, prompt_d3(), "new reviews", _drawn(settings, 2)),
     ]
 
 
-def _third_jobs(settings: LabSettings) -> list[_Job]:
+def _third_jobs(settings: LabSettings) -> list[Job]:
     return [
-        _Job(DECISION_2, prompt_d4(), "second round", _drawn(settings, 2)),
-        _Job(DECISION_2, prompt_d4(), "new reviews", _drawn(settings, 3)),
+        Job(DECISION_2, prompt_d4(), "second round", _drawn(settings, 2)),
+        Job(DECISION_2, prompt_d4(), "new reviews", _drawn(settings, 3)),
     ]
 
 
@@ -248,7 +266,16 @@ def _store(settings: LabSettings) -> ScoreStore:
 def _ask(settings: LabSettings, number: int, *, check: bool) -> int:
     if (earlier := _undrawn(settings, number)) is not None:
         return _draw_first(earlier)
-    jobs = {1: _jobs, 2: _second_jobs, 3: _third_jobs}[number](settings)
+    return ask_jobs(
+        settings, {1: _jobs, 2: _second_jobs, 3: _third_jobs}[number](settings), check=check
+    )
+
+
+def ask_jobs(
+    settings: LabSettings, jobs: Sequence[Job], *, check: bool, keep_going: bool = False
+) -> int:
+    """Ask what isn't answered yet, or only say what's left (`check`). `keep_going` waits for the
+    daily quota's reset and for Google's outages, then goes on."""
     store = _store(settings)
     if check:
         print(f"{len(_keys(settings))} keys")
@@ -260,14 +287,14 @@ def _ask(settings: LabSettings, number: int, *, check: bool) -> int:
             )
         return 0
     config = load_model_config()
-    clients = {
-        name: _clients(settings, config.candidates[name]) for name in (DECISION_1, DECISION_2)
-    }
+    names = sorted({job.model for job in jobs})
+    clients = {name: _clients(settings, config.candidates[name]) for name in names}
     snapshot = load_snapshot(settings.data_dir)
     unfinished = False
+    score = score_until_done if keep_going else score_reviews
     for job in jobs:
         reviews: list[ReviewIn] = review_inputs(snapshot, job.ids)
-        result = score_reviews(clients[job.model], store, reviews, job.prompt, model=job.model)
+        result = score(clients[job.model], store, reviews, job.prompt, model=job.model)
         blocked = sum(n for code, n in result.refused.items() if code in CONTENT_BLOCKS)
         unfinished |= result.remaining > blocked
         notes = [f"{code} {n}" for code, n in sorted(result.refused.items())]
@@ -300,8 +327,8 @@ def _smoke(settings: LabSettings) -> int:
     return 1 if failed else 0
 
 
-def _answers(
-    settings: LabSettings, jobs: Sequence[_Job], command: str
+def stored_answers(
+    settings: LabSettings, jobs: Sequence[Job], command: str
 ) -> list[Mapping[int, Mapping[str, float]]]:
     """Each job's stored probabilities; ValueError when too many are missing."""
     store = _store(settings)
@@ -317,7 +344,7 @@ def _answers(
     return answers
 
 
-def _claude_labels(
+def batch_labels(
     folder: Path, known: Sequence[str], *, name: str = "labels"
 ) -> dict[int, frozenset[str]]:
     claude: dict[int, frozenset[str]] = {}
@@ -334,9 +361,9 @@ def _report_second(settings: LabSettings) -> int:
     if (earlier := _undrawn(settings, 2)) is not None:
         return _draw_first(earlier)
     try:
-        old, new = _answers(settings, _second_jobs(settings), "topics ask --second")
-        claude_old = _claude_labels(_folder(settings, 1), PILOT_ASKED)
-        claude_new = _claude_labels(_folder(settings, 2), TOPICS)
+        old, new = stored_answers(settings, _second_jobs(settings), "topics ask --second")
+        claude_old = batch_labels(_folder(settings, 1), PILOT_ASKED)
+        claude_new = batch_labels(_folder(settings, 2), TOPICS)
     except ValueError as error:
         return _refuse(str(error))
     cutoff = tune_topics_cutoff(claude_old, old)
@@ -361,12 +388,12 @@ def _report_third(settings: LabSettings) -> int:
         return _draw_first(earlier)
     second = _folder(settings, 2)
     try:
-        _, tuned_d3 = _answers(settings, _second_jobs(settings), "topics ask --second")
-        tuned_d4, new = _answers(settings, _third_jobs(settings), "topics ask --third")
+        _, tuned_d3 = stored_answers(settings, _second_jobs(settings), "topics ask --second")
+        tuned_d4, new = stored_answers(settings, _third_jobs(settings), "topics ask --third")
         tuned_claude = with_new_labels(
-            _claude_labels(second, TOPICS), _claude_labels(second, RETRIED, name="two-topics")
+            batch_labels(second, TOPICS), batch_labels(second, RETRIED, name="two-topics")
         )
-        claude = _claude_labels(_folder(settings, 3), TOPICS)
+        claude = batch_labels(_folder(settings, 3), TOPICS)
         cutoffs = {code: tune_one_cutoff(code, tuned_claude, tuned_d4) for code in RETRIED}
     except ValueError as error:
         return _refuse(str(error))
@@ -392,8 +419,8 @@ def _report(settings: LabSettings) -> int:
     if _undrawn(settings, 1) is not None:
         return _draw_first(1)
     try:
-        new_gold, old_test, pilot = _answers(settings, _jobs(settings), "topics ask")
-        claude = _claude_labels(folder, PILOT_ASKED)
+        new_gold, old_test, pilot = stored_answers(settings, _jobs(settings), "topics ask")
+        claude = batch_labels(folder, PILOT_ASKED)
     except ValueError as error:
         return _refuse(str(error))
     truth = read_labels(settings.gold_dir / CLAUDE_LABELS_FILE)

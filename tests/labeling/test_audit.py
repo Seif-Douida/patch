@@ -20,6 +20,7 @@ from patchpulse.labeling.audit import (
     review_lookup,
     scroll_hint,
 )
+from patchpulse.labeling.topics_v2 import TOPICS
 
 APP = Path(__file__).resolve().parents[2] / "src" / "patchpulse" / "labeling" / "app.py"
 AUDITED_AT = datetime(2026, 10, 10, 18, 0, tzinfo=UTC)
@@ -63,6 +64,17 @@ def test_save_rejects_unknown_reviews_and_codes(tmp_path: Path) -> None:
         labels.save(2, frozenset(), unsure=False)
     with pytest.raises(ValueError, match="graphics"):
         labels.save(1, frozenset({"graphics"}), unsure=False)
+
+
+def test_a_session_in_the_15_topics_takes_their_codes_only(tmp_path: Path) -> None:
+    labels = AuditSession(
+        [1, 2], tmp_path / "v2.csv", notes_path=tmp_path / "notes.csv", topics=TOPICS
+    )
+    labels.save(1, frozenset({"mods", "community"}), unsure=False)
+
+    assert labels.labels() == {1: frozenset({"mods", "community"})}
+    with pytest.raises(ValueError, match="story_world"):
+        labels.save(2, frozenset({"story_world"}), unsure=False)
 
 
 def test_finished_session_has_no_next_item(tmp_path: Path) -> None:

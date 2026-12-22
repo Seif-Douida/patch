@@ -102,6 +102,22 @@ def micro_f1(y_true: ArrayLike, y_pred: ArrayLike) -> float:
     return 2 * tp / denominator if denominator else 0.0
 
 
+def weighted_f1(y_true: ArrayLike, y_pred: ArrayLike, weights: ArrayLike) -> NDArray[np.float64]:
+    """Per-aspect F1 where each review counts as often as it weighs (topics v2's test set, whose
+    rare topics are oversampled). With equal weights it is `prf(...).f1`."""
+    truth, predicted = _bool(y_true), _bool(y_pred)
+    w = np.asarray(weights, dtype=np.float64)
+    if truth.shape != predicted.shape or truth.ndim != 2 or w.shape != truth.shape[:1]:
+        raise ValueError(
+            "weighted_f1 needs two (reviews, aspects) matrices and a weight per review"
+        )
+    hits = w @ (truth & predicted)
+    positives = w @ truth.astype(np.float64) + w @ predicted.astype(np.float64)
+    out = np.zeros(positives.shape, dtype=np.float64)
+    np.divide(2 * hits, positives, out=out, where=positives > 0)
+    return out
+
+
 def expected_calibration_error(y_true: ArrayLike, prob: ArrayLike, *, bins: int = 10) -> float:
     """How far predicted probabilities sit from observed frequencies (0 is perfectly calibrated).
 
@@ -167,3 +183,28 @@ def paired_bootstrap_ci(
     comparison isn't drowned by which reviews happened to be drawn. Containing 0 means a tie."""
     draws = _resamples(n_items, samples, seed)
     return _percentiles(np.array([metric_a(ix) - metric_b(ix) for ix in draws]), alpha)
+
+
+def stratified_bootstrap_ci(
+    metric: IndexMetric,
+    strata: ArrayLike,
+    *,
+    samples: int = 2000,
+    seed: int,
+    alpha: float = 0.05,
+) -> tuple[float, float]:
+    """`bootstrap_ci` for a sample drawn group by group: each resample keeps every group's size, so
+    the interval reflects how the reviews were drawn."""
+    groups = np.asarray(strata)
+    if groups.size == 0 or samples <= 0:
+        raise ValueError("bootstrap needs at least one item and one resample")
+    rng = np.random.default_rng(seed)
+    draws = np.hstack(
+        [
+            rng.choice(
+                np.flatnonzero(groups == group), size=(samples, int((groups == group).sum()))
+            )
+            for group in np.unique(groups)
+        ]
+    )
+    return _percentiles(np.array([metric(rows) for rows in draws]), alpha)

@@ -8,6 +8,10 @@ numbers, never review text.
 and at most one request in flight. A key that runs out of quota, or that Google keeps failing or
 refusing, stops and hands its review back; the others carry on, and a rerun asks only for what's
 missing. A review whose content Google blocks is counted and left without scores, never guessed.
+Ctrl+C stops every worker after the request it's on; what's answered is already stored.
+
+`score_until_done` is for a run longer than one day's quota: it waits for the reset, or for Google
+to come back, and goes on.
 """
 
 from __future__ import annotations
@@ -16,16 +20,17 @@ import json
 import logging
 import sqlite3
 import threading
+import time
 from collections import deque
-from collections.abc import Iterable, Mapping, Sequence
-from concurrent.futures import ThreadPoolExecutor
+from collections.abc import Callable, Iterable, Mapping, Sequence
+from concurrent.futures import ThreadPoolExecutor, wait
 from contextlib import closing
 from dataclasses import dataclass, field
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 from patchpulse.labeling.decisions import Decider, content_blocked, refusal_code
-from patchpulse.labeling.limits import QuotaExhaustedError
+from patchpulse.labeling.limits import QuotaExhaustedError, until_reset
 from patchpulse.labeling.llm import TeacherRequestError, TeacherUnavailableError
 from patchpulse.labeling.teacher import ReviewIn
 from patchpulse.labeling.topics_v2 import DecisionPrompt
@@ -33,6 +38,13 @@ from patchpulse.labeling.topics_v2 import DecisionPrompt
 SCORES_FILE = "decision_scores.sqlite"  # in data/local
 REFUSALS_IN_A_ROW = 5  # other than content blocks: the key or the request is wrong, not a review
 PROGRESS_EVERY = 100
+QUOTA_SPENT, GOOGLE_DOWN = FOR_A_WHILE = ("daily quota", "Google unavailable")  # why a key stopped
+# score_until_done: keys that stopped are tried again after each chunk.
+CHUNK = 1_000
+OUTAGE_PAUSE = timedelta(minutes=15)
+RESET_MARGIN = timedelta(minutes=5)  # Google's clock and this one can differ a little
+KEEP_GOING_MAX_S = 36 * 3600
+_CHECK_S = 0.5  # how often the main thread looks up: a blocked wait ignores Ctrl+C on Windows
 _BATCH = 500  # stays under SQLite's limit on query parameters
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS decision_scores (
@@ -102,6 +114,7 @@ def score_reviews(
     run = ScoreRun(cached=len(wanted) - len(todo), remaining=len(todo))
     total = len(todo)
     lock = threading.Lock()  # guards `todo`, `run` and the writes
+    interrupted = threading.Event()
 
     def work(number: int, client: Decider) -> None:
         name = f"key {number}"
@@ -114,7 +127,7 @@ def score_reviews(
                     todo.appendleft(hand_back)
             log.warning("%s stopped: %s", name, why)
 
-        while True:
+        while not interrupted.is_set():
             with lock:
                 if not todo:
                     return
@@ -122,9 +135,9 @@ def score_reviews(
             try:
                 answer = client.decide(prompt.input_for(review), prompt.questions)
             except QuotaExhaustedError:
-                return stop("daily quota", review)
+                return stop(QUOTA_SPENT, review)
             except TeacherUnavailableError:
-                return stop("Google unavailable", review)
+                return stop(GOOGLE_DOWN, review)
             except TeacherRequestError as error:  # never Google's message: it could quote a review
                 code = refusal_code(error)
                 with lock:
@@ -143,6 +156,70 @@ def score_reviews(
                     log.info("%s %s: %d of %d answered", model, prompt.name, run.scored, total)
 
     with ThreadPoolExecutor(max_workers=max(1, len(clients))) as pool:
-        for future in [pool.submit(work, n, c) for n, c in enumerate(clients, start=1)]:
+        futures = [pool.submit(work, n, c) for n, c in enumerate(clients, start=1)]
+        try:
+            while wait(futures, timeout=_CHECK_S).not_done:
+                pass
+        except KeyboardInterrupt:
+            interrupted.set()
+            log.warning("stopping: each key finishes the request it's on")
+            raise
+        for future in futures:
             future.result()
     return run
+
+
+def _utc_now() -> datetime:
+    return datetime.now(UTC)
+
+
+def score_until_done(
+    clients: Sequence[Decider],
+    store: ScoreStore,
+    reviews: Iterable[ReviewIn],
+    prompt: DecisionPrompt,
+    *,
+    model: str,
+    chunk: int = CHUNK,
+    max_s: float = KEEP_GOING_MAX_S,
+    clock: Callable[[], datetime] = _utc_now,
+    sleep: Callable[[float], None] = time.sleep,
+) -> ScoreRun:
+    """`score_reviews`, resumed after a spent quota or an outage, for at most `max_s` in all. A key
+    Google refuses is left out from then on."""
+    wanted = list(reviews)
+    ids = [r.review_id for r in wanted]
+    started = clock()
+    total = ScoreRun(
+        cached=len(store.get_many(ids, model=model, digest=prompt.digest)), remaining=0
+    )
+    keys = list(clients)
+    for start in range(0, len(wanted), chunk):
+        while True:
+            run = score_reviews(keys, store, wanted[start : start + chunk], prompt, model=model)
+            total.scored += run.scored
+            why = [run.stopped.get(f"key {n}") for n in range(1, len(keys) + 1)]
+            usable = [n for n, reason in enumerate(why) if reason in (None, *FOR_A_WHILE)]
+            keys = [keys[n] for n in usable]
+            if not keys or run.remaining == sum(run.refused.values()):  # all of them were asked
+                break
+            spent = all(why[n] == QUOTA_SPENT for n in usable)
+            pause = until_reset(clock()) + RESET_MARGIN if spent else OUTAGE_PAUSE
+            if (clock() - started + pause).total_seconds() > max_s:
+                log.warning("giving up after %s", clock() - started)
+                keys = []
+                break
+            log.warning(
+                "%s: going on at %s UTC",
+                "every key's daily quota is spent" if spent else "Google is unavailable",
+                f"{clock() + pause:%H:%M}",
+            )
+            sleep(pause.total_seconds())
+        for code, n in run.refused.items():
+            total.refused[code] = total.refused.get(code, 0) + n
+        total.stopped = run.stopped
+        if not keys:
+            break
+        log.info("%d of %d answered", total.cached + total.scored, len(wanted))
+    total.remaining = len(ids) - len(store.get_many(ids, model=model, digest=prompt.digest))
+    return total

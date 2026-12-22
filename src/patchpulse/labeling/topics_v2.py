@@ -61,6 +61,27 @@ TOPICS: tuple[str, ...] = (
     "access_drm",
     "developer_trust",
 )
+# As the site and the labelling app call them (agreed with Seif, 22 Dec 2026).
+TOPIC_NAMES: dict[str, str] = {
+    "performance": "Performance",
+    "stability_bugs": "Stability and bugs",
+    "balance_difficulty": "Balance and difficulty",
+    "gameplay_design": "Gameplay and level design",
+    "enjoyment": "Fun and enjoyment",
+    "content": "Content",
+    "mods": "Mods",
+    "monetization": "Monetization",
+    "online_servers": "Online and servers",
+    "community": "Community and co-op",
+    "story_characters": "Story and characters",
+    "graphics_sound": "Graphics and sound",
+    "ux_controls": "UX and controls",
+    "access_drm": "Access and DRM",
+    "developer_trust": "Developer trust",
+}
+# Where Decision 2's answers to prompt d4 become a yes: the pilot's second and third rounds.
+TEACHER_CUTOFF = 0.45
+TEACHER_OWN_CUTOFFS: dict[str, float] = {"enjoyment": 0.15, "community": 0.2}
 # v1's topics that v2 splits, shown beside their halves in the pilot's report.
 JOINED: dict[str, tuple[str, str]] = {
     "gameplay_balance": HALVES,
@@ -127,3 +148,8 @@ def labels_at(
     return resolve_off_topic(
         frozenset(code for code, p in scores.items() if p >= cutoffs.get(code, cutoff))
     )
+
+
+def teacher_labels(scores: Mapping[str, float]) -> frozenset[str]:
+    """Decision 2's topics for a review, from its answers to prompt d4."""
+    return labels_at(scores, TEACHER_CUTOFF, own=TEACHER_OWN_CUTOFFS)

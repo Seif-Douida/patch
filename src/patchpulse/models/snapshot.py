@@ -18,14 +18,16 @@ from __future__ import annotations
 
 import json
 import os
+from collections.abc import Iterable
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 
 import pandas as pd
 from sqlalchemy import Engine, text
 from sqlalchemy.exc import DBAPIError
 
+from patchpulse.ingest.games import Game
 from patchpulse.ingest.patches import CLASSIFIER_VERSION
 from patchpulse.retrieval.rules import INDEX_COLUMNS
 
@@ -35,6 +37,7 @@ PATCHES_FILE = "patches.parquet"
 INDEX_FILE = "index.parquet"
 STATE_FILE = "pull_state.json"
 _CHUNK_ROWS = 50_000
+_HISTORY_SLACK = timedelta(days=3)  # a game's first review may come a little after its start
 
 _REVIEWS_SQL = """
 WITH latest AS (
@@ -203,6 +206,30 @@ def load_snapshot(data_dir: Path) -> Snapshot:
     return Snapshot(
         reviews=reviews, games=games, patches=patches, index=pd.read_parquet(index_path)
     )
+
+
+def incomplete_games(snapshot: Snapshot, games: Iterable[Game]) -> list[str]:
+    """The tracked games whose reviews don't reach back to their start, by name. The download fills
+    a game's past newest first, so an early review means nothing is missing before it. October's
+    training set was drawn while two games were half downloaded."""
+    first = pd.to_datetime(snapshot.reviews.groupby("appid")["date"].min())
+    return [
+        game.name
+        for game in games
+        if game.tracked
+        and (
+            game.appid not in first.index
+            or first[game.appid].date() > game.backfill_start + _HISTORY_SLACK
+        )
+    ]
+
+
+def require_whole_history(snapshot: Snapshot, games: Iterable[Game]) -> None:
+    if missing := incomplete_games(snapshot, games):
+        raise ValueError(
+            f"the snapshot doesn't hold the whole history of {', '.join(missing)}: run "
+            "patchpulse-ml pull first"
+        )
 
 
 def explain_pull_error(error: BaseException) -> str | None:

@@ -5,13 +5,14 @@ from __future__ import annotations
 import json
 import logging
 import threading
+import time
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 
 import pandas as pd
 import pytest
 
-from patchpulse.labeling import topics_v2
+from patchpulse.labeling import decision_scores, topics_v2
 from patchpulse.labeling.decision_labeller import decision_prompt_hash
 from patchpulse.labeling.decision_scores import (
     REFUSALS_IN_A_ROW,
@@ -49,6 +50,7 @@ from patchpulse.labeling.topics_pilot import (
 )
 from patchpulse.labeling.topics_v2 import (
     PILOT_ASKED,
+    TOPIC_NAMES,
     TOPICS,
     DecisionPrompt,
     labels_at,
@@ -56,6 +58,7 @@ from patchpulse.labeling.topics_v2 import (
     prompt_d2,
     prompt_d3,
     prompt_d4,
+    teacher_labels,
 )
 from patchpulse.models.snapshot import Snapshot
 
@@ -270,6 +273,42 @@ def test_a_key_google_keeps_refusing_stops_early(store: ScoreStore) -> None:
     assert run.refused == {"http_400": REFUSALS_IN_A_ROW}
     assert run.stopped == {"key 1": f"{REFUSALS_IN_A_ROW} refusals in a row"}
     assert run.remaining == 50
+
+
+def test_ctrl_c_stops_every_key_after_its_request(
+    store: ScoreStore, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    started = threading.Event()
+
+    class Slow(FakeDecider):
+        def decide(self, input_text: str, questions: Mapping[str, str]) -> DecisionAnswer:
+            started.set()
+            time.sleep(0.02)
+            return super().decide(input_text, questions)
+
+    def pressed(futures: object, timeout: float) -> object:
+        assert started.wait(10)
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(decision_scores, "wait", pressed)
+    clients = [Slow(), Slow()]
+
+    with pytest.raises(KeyboardInterrupt):
+        score_reviews(
+            clients, store, reviews(*(f"r{i}" for i in range(500))), prompt_d2(), model="m"
+        )
+
+    asked = sum(len(client.texts) for client in clients)
+    assert asked < 50  # not all 500
+    kept = store.get_many(range(1, 501), model="m", digest=prompt_d2().digest)
+    assert len(kept) == asked  # what was answered is stored
+
+
+def test_the_teachers_rule_has_its_own_cutoffs_for_two_topics() -> None:
+    scores = {"enjoyment": 0.15, "community": 0.19, "content": 0.44, "mods": 0.45}
+
+    assert teacher_labels(scores) == {"enjoyment", "mods"}
+    assert set(TOPIC_NAMES) == set(TOPICS)
 
 
 # --- the pilot ----------------------------------------------------------------------------------
