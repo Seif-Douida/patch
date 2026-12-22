@@ -233,6 +233,48 @@ def _matrix(labels: Labels, ids: Sequence[int]) -> NDArray[np.bool_]:
     return np.array([[code in labels.get(i, frozenset()) for code in TOPICS] for i in ids])
 
 
+@dataclass(frozen=True)
+class TopicScores:
+    """Per topic, in `TOPICS` order, weighted back to ordinary reviews."""
+
+    support: NDArray[np.int64]  # test reviews Claude gave the topic
+    share: NDArray[np.float64]  # of ordinary reviews
+    f1: NDArray[np.float64]
+    low: NDArray[np.float64]  # the 95% interval, resampled within each group
+    high: NDArray[np.float64]
+
+
+def score_topics(sample: pd.DataFrame, claude: Labels, given: Labels) -> TopicScores:
+    """How well the `given` labels match Claude's on the test set."""
+    ids = [int(i) for i in sample["review_id"]]
+    weights = sample["weight"].to_numpy(dtype=np.float64)
+    truth, other = _matrix(claude, ids), _matrix(given, ids)
+
+    def interval(column: int) -> tuple[float, float]:
+        def one(rows: NDArray[np.intp]) -> float:
+            picked = truth[rows, column, None], other[rows, column, None]
+            return float(weighted_f1(*picked, weights[rows])[0])
+
+        groups = sample["group"].to_numpy()
+        return stratified_bootstrap_ci(one, groups, samples=REPORT_SAMPLES, seed=REPORT_SEED)
+
+    ends = np.array([interval(column) for column in range(len(TOPICS))])
+    return TopicScores(
+        support=truth.sum(axis=0),
+        share=weights @ truth / weights.sum(),
+        f1=weighted_f1(truth, other, weights),
+        low=ends[:, 0],
+        high=ends[:, 1],
+    )
+
+
+def no_topic_share(sample: pd.DataFrame, labels: Labels) -> float:
+    """The share of ordinary reviews that these labels give none of the topics."""
+    weights = sample["weight"].to_numpy(dtype=np.float64)
+    none = ~_matrix(labels, [int(i) for i in sample["review_id"]]).any(axis=1)
+    return float(weights @ none / weights.sum())
+
+
 def render_test_set(
     sample: pd.DataFrame, claude: Labels, teacher: Labels, *, audit: AgreementReport | None
 ) -> str:
@@ -241,10 +283,7 @@ def render_test_set(
     ids = [int(i) for i in sample["review_id"]]
     weights = sample["weight"].to_numpy(dtype=np.float64)
     groups = sample["group"].to_numpy()
-    truth, given = _matrix(claude, ids), _matrix(teacher, ids)
-    f1 = weighted_f1(truth, given, weights)
-    share = weights @ truth / weights.sum()
-    no_topic = weights @ ~truth.any(axis=1) / weights.sum()
+    scores = score_topics(sample, claude, teacher)
     sources = sample["source"].value_counts()
     lines = [
         f"# Topics v2: the test set ({len(ids)} reviews)",
@@ -279,21 +318,15 @@ def render_test_set(
         "| Topic | Test reviews | Share of ordinary reviews | F1 | 95% interval |",
         "|---|---|---|---|---|",
     ]
-    for n, code in enumerate(TOPICS):
-
-        def one(rows: NDArray[np.intp], column: int = n) -> float:
-            picked = truth[rows, column, None], given[rows, column, None]
-            return float(weighted_f1(*picked, weights[rows])[0])
-
-        low, high = stratified_bootstrap_ci(one, groups, samples=REPORT_SAMPLES, seed=REPORT_SEED)
-        lines.append(
-            f"| {TOPIC_NAMES[code]} | {truth[:, n].sum()} | {share[n]:.1%} | {f1[n]:.2f} | "
-            f"{low:.2f} to {high:.2f} |"
-        )
+    lines += [
+        f"| {TOPIC_NAMES[code]} | {scores.support[n]} | {scores.share[n]:.1%} | "
+        f"{scores.f1[n]:.2f} | {scores.low[n]:.2f} to {scores.high[n]:.2f} |"
+        for n, code in enumerate(TOPICS)
+    ]
     lines += [
         "",
-        f"Mean F1 over the {len(TOPICS)} topics: {f1.mean():.2f}. Ordinary reviews that name none "
-        f"of the topics: {no_topic:.0%}.",
+        f"Mean F1 over the {len(TOPICS)} topics: {scores.f1.mean():.2f}. Ordinary reviews that "
+        f"name none of the topics: {no_topic_share(sample, claude):.0%}.",
         "",
     ]
     return "\n".join(lines)

@@ -13,12 +13,13 @@ import pandas as pd
 import pytest
 
 from patchpulse.labeling import silver_v2
-from patchpulse.labeling.gold import SAMPLE_FILE
+from patchpulse.labeling.gold import CLAUDE_LABELS_FILE, SAMPLE_FILE
 from patchpulse.labeling.gold_v2 import RARE
 from patchpulse.labeling.silver_v2 import Sizes
-from patchpulse.labeling.topics_v2 import prompt_d4
+from patchpulse.labeling.topics_v2 import TOPICS, prompt_d4
 from patchpulse.models import testset_cli, topics_cli, trainset_cli
 from patchpulse.models.cli import main
+from patchpulse.models.s0 import S0Params
 from patchpulse.models.snapshot import Snapshot
 
 REPO = Path(__file__).resolve().parents[2]
@@ -165,3 +166,68 @@ def test_ask_then_export(
     assert labels["split"].value_counts().to_dict() == {"train": 120, "holdout": 20}
     assert set(labels["prompt_hash"]) == {prompt_d4().digest}
     assert SECRET not in (tmp_path / trainset_cli.LABELS).read_text("utf-8")
+
+
+def finish_test_set(tmp_path: Path) -> None:
+    """Every gold review is a test review: one in ten of them is about servers."""
+    folder = tmp_path / "data" / "gold" / testset_cli.V2_DIR
+    folder.mkdir()
+    ids = list(TEST_REVIEWS["gold"])
+    pd.DataFrame(
+        {"review_id": ids, "language": "english", "source": "gold", "group": "neither", "weight": 1}
+    ).to_csv(folder / SAMPLE_FILE, index=False)
+    aspects = ["online_servers" if i % 10 == 0 else "content" for i in ids]
+    labels = {"review_id": ids, "aspects": aspects, "annotator": "x", "guidelines_version": "x"}
+    pd.DataFrame(labels).to_csv(folder / CLAUDE_LABELS_FILE, index=False)
+
+
+def test_train_then_report(
+    lab: list[str],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    monkeypatch.setattr(trainset_cli, "PARAMS", S0Params(hash_bits=12))
+    monkeypatch.setattr(trainset_cli, "JOBS", 1)
+    assert main(["trainset", "train"]) == 2
+    assert "trainset export" in capsys.readouterr().err
+    main(["trainset", "draw"])
+    main(["trainset", "ask"])
+    main(["trainset", "export"])
+    path = tmp_path / trainset_cli.LABELS
+    labels = pd.read_csv(path)  # "content" for all, as Google said: a model needs every topic
+    labels["aspects"] = [TOPICS[i % len(TOPICS)] for i in labels.index]
+    labels.to_csv(path, index=False)
+    capsys.readouterr()
+
+    assert main(["trainset", "train"]) == 0
+
+    out = capsys.readouterr().out
+    assert "120 reviews" in out
+    assert "80 random" in out  # the held-out 20 and the 40 picked by words don't tune the cuts
+    assert main(["trainset", "report"]) == 2
+    assert "testset import" in capsys.readouterr().err
+
+    finish_test_set(tmp_path)
+    main(["testset", "ask"])
+    assert main(["trainset", "report"]) == 0
+
+    report = (tmp_path / trainset_cli.REPORT).read_text("utf-8")
+    assert report.count("\n| ") == len(TOPICS) + 1
+    assert "| Online and servers | 10 | 10.0% |" in report
+    assert "20 training reviews held out" in report
+    assert SECRET not in report + out + capsys.readouterr().out
+
+
+def test_no_test_review_is_ever_trained_on(
+    lab: list[str], tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Checked again at training, whatever happened to the files since the draw."""
+    path = tmp_path / trainset_cli.LABELS
+    path.parent.mkdir(parents=True)
+    pd.DataFrame(
+        {"review_id": [300, 500], "aspects": "content", "split": "train", "source": "random"}
+    ).to_csv(path, index=False)
+
+    assert main(["trainset", "train"]) == 2
+    assert "test set" in capsys.readouterr().err

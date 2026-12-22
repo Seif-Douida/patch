@@ -256,14 +256,21 @@ def _audit(settings: LabSettings, claude: dict[int, frozenset[str]]) -> Agreemen
     return agreement(claude, seif, audit, TOPICS)
 
 
-def _report(settings: LabSettings) -> int:
+def read_test_set(
+    settings: LabSettings,
+) -> tuple[pd.DataFrame, dict[int, frozenset[str]], dict[int, frozenset[str]]]:
+    """The finished test set: its reviews, Claude's labels and Decision 2's."""
     folder = _committed(settings)
     if not (folder / CLAUDE_LABELS_FILE).exists():
         raise FileNotFoundError("run patchpulse-ml testset import first")
     sample = pd.read_csv(folder / SAMPLE_FILE)
-    claude = read_labels(folder / CLAUDE_LABELS_FILE, TOPICS)
     test, scan = _teacher(settings)
-    text = render_test_set(sample, claude, scan | test, audit=_audit(settings, claude))
+    return sample, read_labels(folder / CLAUDE_LABELS_FILE, TOPICS), scan | test
+
+
+def _report(settings: LabSettings) -> int:
+    sample, claude, teacher = read_test_set(settings)
+    text = render_test_set(sample, claude, teacher, audit=_audit(settings, claude))
     REPORT.parent.mkdir(parents=True, exist_ok=True)
     REPORT.write_text(text, encoding="utf-8", newline="\n")
     print(text)

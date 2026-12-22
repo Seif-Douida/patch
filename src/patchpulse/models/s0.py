@@ -118,12 +118,18 @@ def _pipeline(params: S0Params) -> Pipeline:
     return Pipeline([("features", features), ("head", head)])
 
 
-def train_s0(texts: Sequence[str], labels: ArrayLike, *, params: S0Params | None = None) -> S0Model:
+def train_s0(
+    texts: Sequence[str],
+    labels: ArrayLike,
+    *,
+    params: S0Params | None = None,
+    aspects: Sequence[str] = ASPECTS,
+) -> S0Model:
     """Fit on raw review texts and a (reviews, aspects) boolean label matrix."""
     params = params or S0Params()
     y = np.asarray(labels, dtype=bool)
-    if y.ndim != 2 or y.shape[1] != len(ASPECTS):
-        raise ValueError(f"labels need one column for each of the {len(ASPECTS)} aspects")
+    if y.ndim != 2 or y.shape[1] != len(aspects):
+        raise ValueError(f"labels need one column for each of the {len(aspects)} aspects")
     if y.shape[0] != len(texts):
         raise ValueError("one label row per text")
     pipeline = _pipeline(params).fit(clean_texts(texts), y.astype(np.int8))
