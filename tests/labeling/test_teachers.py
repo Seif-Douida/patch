@@ -188,6 +188,15 @@ def test_repo_config_has_decision_candidate() -> None:
     assert "gemini-decision-1" not in config.agent.chain + config.judge.chain
 
 
+def test_repo_config_decision_2_leaves_a_tenth_of_each_projects_quota() -> None:
+    """Topics v2: the extra keys belong to Seif's other projects, which keep using them."""
+    decision = load_model_config(REPO / MODELS_FILE).candidates["gemini-decision-2"]
+
+    assert (decision.provider, decision.id) == ("decisions", "gemini-decision-2")
+    assert (decision.rpm, decision.tpm, decision.rpd) == (200, 50_000, 10_000)
+    assert decision.share(decision.rpd) == 9_000
+
+
 def test_a_spotcheck_labeller_must_be_a_candidate(tmp_path: Path) -> None:
     path = tmp_path / "models.yaml"
     path.write_text(VALID + "spotcheck:\n  labeller: gemma-9\n", encoding="utf-8")
