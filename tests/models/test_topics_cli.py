@@ -198,11 +198,11 @@ def test_report_needs_every_answer_and_label(
     assert len(ASPECTS) == 10
 
 
-def label_all(folder: Path, batches: int, topic: str) -> None:
+def label_all(folder: Path, batches: int, topic: str, name: str = "labels") -> None:
     for k in range(1, batches + 1):
         lines = (folder / f"batch-{k}.jsonl").read_text("utf-8").splitlines()
         rows = [f"{json.loads(line)['id']},{topic},why" for line in lines]
-        (folder / f"labels-{k}.csv").write_text(
+        (folder / f"{name}-{k}.csv").write_text(
             "\n".join(["id,aspects,reason", *rows]), encoding="utf-8"
         )
 
@@ -239,3 +239,56 @@ def test_the_second_round_asks_the_new_prompt_about_old_and_new_reviews(
     assert f"| online_servers | {len(sample)} | 0 | 0.00 | **fail** |" in report
     assert TEXT not in report
     assert not (tmp_path / topics_cli.PILOT_REPORT).exists()  # the first result stays as it was
+
+
+def test_the_third_round_judges_the_two_topics_again(
+    lab: list[httpx2.Request], tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    local = tmp_path / "data" / "local"
+    second, third = local / topics_cli.SECOND_DIR, local / topics_cli.THIRD_DIR
+    main(["topics", "draw"])
+    assert main(["topics", "draw", "--third"]) == 2  # it tunes on the second round
+    main(["topics", "draw", "--second"])
+
+    assert main(["topics", "draw", "--third"]) == 0
+    old = pd.read_csv(second / "sample.csv")
+    sample = pd.read_csv(third / "sample.csv")
+    seen = set(range(1, 61)) | set(pd.read_csv(pilot_dir(tmp_path) / "sample.csv")["review_id"])
+    assert not set(sample["review_id"]) & (seen | set(old["review_id"]))
+    assert set(sample["group"]) == {"community", "random"}
+    assert main(["topics", "draw", "--third"]) == 2
+    assert main(["topics", "report", "--third"]) == 2
+    capsys.readouterr()
+
+    assert main(["topics", "ask", "--third", "--check"]) == 0
+    out = capsys.readouterr().out
+    assert f"gemini-decision-2, prompt d4, second round: 0 of {len(old)} answered" in out
+    assert f"gemini-decision-2, prompt d4, new reviews: 0 of {len(sample)} answered" in out
+    assert lab == []
+
+    main(["topics", "ask", "--second"])  # d3's answers, to compare the other topics
+    lab.clear()
+    assert main(["topics", "ask", "--third"]) == 0
+    assert len(lab) == len(old) + len(sample)
+
+    batches = len(list(second.glob("batch-*.jsonl")))
+    label_all(second, batches, "content")
+    label_all(third, len(list(third.glob("batch-*.jsonl"))), "content|community")
+    capsys.readouterr()
+    assert main(["topics", "report", "--third"]) == 2
+    assert "two-topics-1.csv" in capsys.readouterr().err  # the second round's, labelled again
+
+    label_all(second, batches, "enjoyment|community", name="two-topics")
+    assert main(["topics", "report", "--third"]) == 0
+    report = (tmp_path / topics_cli.THIRD_REPORT).read_text("utf-8")
+    assert f"| {len(sample)} | 0 | 0.00 | **fail** |" in report  # the fake Google says content only
+    assert f"| content | {len(sample)} | {len(sample)} | 1.00 |" in report
+    assert "Dropped: `enjoyment`, `community`. 13 topics stay." in report
+    assert "The other 13 topics hold" in report
+    assert TEXT not in report
+    assert not (tmp_path / topics_cli.SECOND_REPORT).exists()
+
+
+def test_one_round_at_a_time(lab: list[httpx2.Request]) -> None:
+    with pytest.raises(SystemExit):
+        main(["topics", "draw", "--second", "--third"])

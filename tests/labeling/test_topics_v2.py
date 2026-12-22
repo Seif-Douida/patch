@@ -25,10 +25,13 @@ from patchpulse.labeling.teacher import ReviewIn
 from patchpulse.labeling.topics_pilot import (
     MIN_POSITIVES,
     PASS_F1,
+    RETRIED,
+    THIRD_CUTOFF,
     compare_topics,
     decision_2_test,
     draw_pilot,
     draw_second,
+    draw_third,
     halves_stay,
     maybe_mentions,
     mentions,
@@ -38,8 +41,11 @@ from patchpulse.labeling.topics_pilot import (
     render_decision_2,
     render_pilot,
     render_second,
+    render_third,
     tune_cutoff,
+    tune_one_cutoff,
     tune_topics_cutoff,
+    with_new_labels,
 )
 from patchpulse.labeling.topics_v2 import (
     PILOT_ASKED,
@@ -49,6 +55,7 @@ from patchpulse.labeling.topics_v2 import (
     prompt_d1,
     prompt_d2,
     prompt_d3,
+    prompt_d4,
 )
 from patchpulse.models.snapshot import Snapshot
 
@@ -86,7 +93,9 @@ def store(tmp_path: Path) -> ScoreStore:
 
 
 @pytest.mark.parametrize(
-    ("prompt", "topics"), [(prompt_d2(), PILOT_ASKED), (prompt_d3(), TOPICS)], ids=["d2", "d3"]
+    ("prompt", "topics"),
+    [(prompt_d2(), PILOT_ASKED), (prompt_d3(), TOPICS), (prompt_d4(), TOPICS)],
+    ids=["d2", "d3", "d4"],
 )
 def test_a_prompt_asks_one_question_per_topic_and_defines_each(
     prompt: DecisionPrompt, topics: tuple[str, ...]
@@ -116,6 +125,18 @@ def test_d2_input_ends_with_the_cleaned_review_as_json() -> None:
     }
 
 
+def test_d4_only_changes_the_two_topics_that_failed() -> None:
+    def definitions(prompt: DecisionPrompt) -> dict[str, str]:
+        return {
+            c: line for c in TOPICS for line in prompt.text.splitlines() if f"- `{c}`: " in line
+        }
+
+    old, new = definitions(prompt_d3()), definitions(prompt_d4())
+
+    assert {code for code in TOPICS if old[code] != new[code]} == set(RETRIED)
+    assert dict(prompt_d3().questions) == dict(prompt_d4().questions)
+
+
 def test_d1_is_the_frozen_prompt() -> None:
     """The Decision 2 test asks both models exactly what the nightly asks Decision 1."""
     assert prompt_d1().digest == decision_prompt_hash()
@@ -124,17 +145,17 @@ def test_d1_is_the_frozen_prompt() -> None:
 
 # Pinned before the first request: a change to d2, its questions or the cleaning needs a new pilot.
 D2_DIGEST = "3adaa84de816a0a953fb990c5da3e460a65debd383d79603c013e890eb70305b"
-
-
 D3_DIGEST = "7289bcda3f79f2d4d8ba189542c2cb0ca5a2a979bc096b8bfe2e13baa8fbd3a2"
+D4_DIGEST = "61de439bc338ff6f7d75b4790d9357af0a2dfbb45e9257b20db52bf5a3d9d6b2"
 
 
 def test_the_prompts_are_frozen() -> None:
     assert prompt_d2().digest == D2_DIGEST
     assert prompt_d3().digest == D3_DIGEST
+    assert prompt_d4().digest == D4_DIGEST
 
 
-@pytest.mark.parametrize("name", ["d2", "d3"])
+@pytest.mark.parametrize("name", ["d2", "d3", "d4"])
 def test_a_prompt_ends_with_one_newline(name: str) -> None:
     raw = (Path(topics_v2.__file__).parent / "prompts" / f"{name}.md").read_bytes()
     assert raw.endswith(b"\n")
@@ -147,6 +168,13 @@ def test_labels_at_a_cutoff() -> None:
     assert labels_at(scores, 0.4) == {"mods"}  # inclusive; off_topic gives way to a named topic
     assert labels_at(scores, 0.5) == {"off_topic"}
     assert labels_at(scores, 0.95) == frozenset()
+
+
+def test_a_topic_can_have_its_own_cutoff() -> None:
+    scores = {"mods": 0.4, "content": 0.4, "enjoyment": 0.7}
+
+    assert labels_at(scores, 0.4, own={"enjoyment": 0.75, "mods": 0.3}) == {"mods", "content"}
+    assert labels_at(scores, 0.5, own={"mods": 0.4}) == {"mods", "enjoyment"}
 
 
 def test_label_cells_can_use_another_topic_list() -> None:
@@ -501,6 +529,105 @@ def test_the_second_report_judges_three_topics_on_the_new_reviews() -> None:
     assert "| off_topic |" not in text
     assert "reviews: 0.4." in text
     assert "no topic: Claude 70, Decision 2 90" in text
+
+
+# --- the third round ----------------------------------------------------------------------------
+
+
+def test_the_third_round_draws_community_words_and_random_reviews() -> None:
+    sample = draw_third(second_snapshot(), exclude_ids=set(range(1, 501)), seed=1)
+
+    assert sample["group"].value_counts().to_dict() == {"community": 100, "random": 100}
+    assert sample["review_id"].nunique() == 200
+    assert sample["review_id"].min() > 500
+    texts = second_snapshot().reviews.set_index("review_id")["text"]
+    words = sample.loc[sample["group"] == "community", "review_id"]
+    assert all("community" in texts[i] for i in words)
+    assert draw_third(second_snapshot(), exclude_ids=set(range(1, 501)), seed=1).equals(sample)
+
+
+def test_new_labels_replace_only_the_two_topics() -> None:
+    old = {1: frozenset({"mods", "enjoyment"}), 2: frozenset({"community"}), 3: frozenset({"mods"})}
+    again = {1: frozenset({"community"}), 2: frozenset[str](), 3: frozenset({"enjoyment"})}
+
+    assert with_new_labels(old, again) == {
+        1: {"mods", "community"},
+        2: frozenset(),
+        3: {"mods", "enjoyment"},
+    }
+    with pytest.raises(ValueError, match="same reviews"):
+        with_new_labels(old, {1: frozenset()})
+
+
+def test_one_topics_cutoff_ignores_a_lucky_peak() -> None:
+    """One cut-off that scores best by chance loses to a stretch that scores well."""
+    yes = frozenset({"community"})
+    claude = {i: yes if i < 20 else frozenset[str]() for i in range(60)}
+    scores = {i: {"community": 0.72 if i < 18 else 0.17 if i < 20 else 0.0} for i in range(60)}
+    scores |= {i: {"community": 0.12} for i in range(20, 60)}
+    # At 0.15 all is right, at 0.10 all is wrong; from 0.20 to 0.70 only two are missed.
+
+    assert tune_one_cutoff("community", claude, scores) == pytest.approx(0.5)
+
+
+def test_one_topics_cutoff_needs_examples() -> None:
+    with pytest.raises(ValueError, match="community"):
+        tune_one_cutoff("community", {1: frozenset({"community"})}, {1: {"community": 0.9}})
+
+
+def third(
+    claude: dict[int, frozenset[str]],
+    model: dict[int, frozenset[str]],
+    old: dict[int, frozenset[str]] | None = None,
+) -> str:
+    return render_third(
+        tuning=(claude, old or model, model),
+        new=(claude, model),
+        cutoffs={"enjoyment": 0.35, "community": 0.6},
+    )
+
+
+def both(size: int, wrong: int) -> tuple[dict[int, frozenset[str]], dict[int, frozenset[str]]]:
+    """100 reviews: `size` with both retried topics, of which the model misses `wrong`."""
+    yes, none = frozenset(RETRIED), frozenset[str]()
+    claude = {i: yes if i < size else none for i in range(100)}
+    return claude, {i: yes if wrong <= i < size else none for i in range(100)}
+
+
+def test_the_third_report_keeps_the_topics_that_pass() -> None:
+    text = third(*both(30, wrong=5))
+
+    assert "| enjoyment | 0.35 | 30 | 25 | 0.91 | pass |" in text
+    assert "| community | 0.6 | 30 | 25 | 0.91 | pass |" in text
+    assert "All 15 topics stay." in text
+    assert f"yes at {THIRD_CUTOFF}" in text
+    assert "no topic: Claude 70, Decision 2 75" in text
+
+
+def test_the_third_report_drops_a_topic_that_fails_again() -> None:
+    claude, model = both(30, wrong=5)
+    model = {i: codes - {"community"} if i < 20 else codes for i, codes in model.items()}
+
+    text = third(claude, model)
+
+    assert "| community | 0.6 | 30 | 10 | 0.50 | **fail** |" in text
+    assert "Dropped: `community`. 14 topics stay." in text
+
+
+def test_a_topic_too_rare_to_judge_is_not_kept() -> None:
+    text = third(*both(10, wrong=0))
+
+    assert "Dropped: `enjoyment`, `community`. 13 topics stay." in text
+
+
+def test_the_third_report_warns_when_the_new_prompt_hurts_the_others() -> None:
+    claude, model = labelled(40, wrong=10, code="mods")
+
+    better = labelled(40, wrong=9, code="mods")[1]  # 0.02 or less is noise
+    assert "The other 13 topics hold" in third(claude, model, old=better)
+    text = third(claude, model, old=claude)
+    assert "**The other 13 topics got worse**" in text
+    assert "0.86 with d4, 1.00 with d3" in text
 
 
 # --- the Decision 2 test ------------------------------------------------------------------------

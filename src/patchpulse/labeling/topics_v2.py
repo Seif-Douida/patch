@@ -113,6 +113,17 @@ def prompt_d3() -> DecisionPrompt:
     return _topics_prompt("d3", TOPICS)
 
 
-def labels_at(scores: Mapping[str, float], cutoff: float) -> frozenset[str]:
-    """The topics whose probability reaches the cut-off; `off_topic` only on its own."""
-    return resolve_off_topic(frozenset(code for code, p in scores.items() if p >= cutoff))
+def prompt_d4() -> DecisionPrompt:
+    """d3 with `enjoyment` and `community` defined by meaning; the other topics word for word."""
+    return _topics_prompt("d4", TOPICS)
+
+
+def labels_at(
+    scores: Mapping[str, float], cutoff: float, *, own: Mapping[str, float] | None = None
+) -> frozenset[str]:
+    """The topics whose probability reaches the cut-off, or their `own` one; `off_topic` only on
+    its own."""
+    cutoffs = own or {}
+    return resolve_off_topic(
+        frozenset(code for code, p in scores.items() if p >= cutoffs.get(code, cutoff))
+    )

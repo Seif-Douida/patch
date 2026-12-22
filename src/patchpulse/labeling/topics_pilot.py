@@ -27,6 +27,18 @@ d1, and with d2 it gave 14% more labels than Claude. Seif then changed the list:
   words, 100 with community words, 100 random. Same pass mark, 0.80. The other topics must still
   pass on the pilot.
 
+**Third round** (22 Dec 2026, rules fixed before its first request). `community` (0.78) and
+`enjoyment` (0.73) failed the second round, mostly because of d3's wording: it asked for a word such
+as "fun", and left out what `community` excludes. This is their last try:
+
+- Prompt d4 defines the two by meaning, like guidelines v5.2. The other 13 definitions don't change.
+- Claude labels the two again on the second round's 300 reviews, under the new definitions. Each
+  gets its own cut-off there. The other 13 keep the second round's, 0.45.
+- The two are judged on 200 new reviews, 100 with community words and 100 random. Same pass mark.
+  A topic that fails, or is too rare to judge, is dropped, and its reviews count as no topic.
+- The other 13 passed with d3. If d4 scores them more than 0.02 lower than d3 on the 300 (mean F1),
+  Seif decides.
+
 The reports hold counts and scores only: no ids, no text.
 """
 
@@ -63,6 +75,10 @@ CUTOFFS = tuple(round(step * 0.05, 2) for step in range(1, 20))
 JUDGED_NEW = ("online_servers", "community", "enjoyment")  # on the second round's reviews
 WORD_REVIEWS = 100  # per group of words
 MORE_RANDOM_REVIEWS = 100
+
+RETRIED = ("enjoyment", "community")  # the third round's
+THIRD_CUTOFF = 0.45  # of the other 13, from the second round
+MAX_LOSS = 0.02  # what the new prompt may cost the other 13
 
 _KEYWORDS = {
     "access_drm": re.compile(
@@ -143,13 +159,24 @@ def draw_pilot(snapshot: Snapshot, *, exclude_ids: Iterable[int], seed: int) -> 
 
 def draw_second(snapshot: Snapshot, *, exclude_ids: Iterable[int], seed: int) -> pd.DataFrame:
     """The second round's reviews, as `draw_pilot` gives them: two groups of words, then random."""
+    return _draw_words(snapshot, tuple(_WORDS), exclude_ids=exclude_ids, seed=seed)
+
+
+def draw_third(snapshot: Snapshot, *, exclude_ids: Iterable[int], seed: int) -> pd.DataFrame:
+    """The third round's: 100 reviews with community words, then 100 random."""
+    return _draw_words(snapshot, ("community",), exclude_ids=exclude_ids, seed=seed)
+
+
+def _draw_words(
+    snapshot: Snapshot, word_groups: Sequence[str], *, exclude_ids: Iterable[int], seed: int
+) -> pd.DataFrame:
     reviews = snapshot.reviews
     usable = reviews[
         ~reviews["review_id"].isin(set(exclude_ids)) & (reviews["text"].str.strip() != "")
     ]
     rng = np.random.default_rng(seed)
     groups: dict[int, str] = {}
-    for group in _WORDS:
+    for group in word_groups:
         left = usable[~usable["review_id"].isin(set(groups))]
         maybe = left[maybe_mentions(group, left["text"])]
         matches = maybe[[mentions(group, str(text)) for text in maybe["text"]]]
@@ -322,6 +349,123 @@ def render_second(
         "The cut-off was tuned on these same reviews, so the scores read slightly high.",
         "",
         *_verdict_table(r for r in pilot if r.code in TOPICS and r.code not in JUDGED_NEW),
+        "",
+    ]
+    return "\n".join(lines)
+
+
+def with_new_labels(
+    labels: Mapping[int, frozenset[str]], again: Mapping[int, frozenset[str]]
+) -> dict[int, frozenset[str]]:
+    """`labels` with the retried topics taken from `again`."""
+    if set(labels) != set(again):
+        raise ValueError("the new labels aren't for the same reviews")
+    return {i: (codes - set(RETRIED)) | again[i] for i, codes in labels.items()}
+
+
+def tune_one_cutoff(
+    code: str,
+    claude: Mapping[int, frozenset[str]],
+    scores: Mapping[int, Mapping[str, float]],
+) -> float:
+    """One topic's own cut-off. Each counts for the lowest F1 of itself and the two beside it, so a
+    lucky peak loses to a stretch that scores well. Among equals, the one nearest 0.5."""
+    if sum(code in codes for codes in claude.values()) < MIN_POSITIVES:
+        raise ValueError(f"{code}: fewer than {MIN_POSITIVES} examples to tune on")
+
+    def f1(cutoff: float) -> float:
+        model = {i: labels_at(p, cutoff) for i, p in scores.items()}
+        return next(r.f1 for r in compare_topics(claude, model, (code,)) if r.code == code)
+
+    scored = [f1(cutoff) for cutoff in CUTOFFS]
+    worst = {c: min(scored[max(0, n - 1) : n + 2]) for n, c in enumerate(CUTOFFS)}
+    return max(CUTOFFS, key=lambda c: (round(worst[c], 9), -abs(c - 0.5)))
+
+
+Labels = Mapping[int, frozenset[str]]
+
+
+def _mean_f1(claude: Labels, model: Labels, topics: Sequence[str]) -> float:
+    """Over the topics with enough of Claude's labels."""
+    rows = compare_topics(claude, model, topics)
+    f1 = [r.f1 for r in rows if r.code in topics and r.claude >= MIN_POSITIVES]
+    return sum(f1) / len(f1) if f1 else 0.0
+
+
+def render_third(
+    *,
+    tuning: tuple[Labels, Labels, Labels],
+    new: tuple[Labels, Labels],
+    cutoffs: Mapping[str, float],
+) -> str:
+    """`tuning`: the second round's reviews by Claude, by prompt d3 and by prompt d4. `new`: the
+    new reviews by Claude and by d4. The labels are taken at their cut-offs already."""
+    others = [code for code in TOPICS if code not in RETRIED]
+    tuned_claude, tuned_d3, tuned_d4 = tuning
+    claude, model = new
+    rows = {row.code: row for row in compare_topics(claude, model, TOPICS)}
+    dropped = [code for code in RETRIED if rows[code].passes is not True]
+    kept = frozenset(TOPICS) - set(dropped)
+    no_topic = no_topic_row(
+        {i: codes & kept for i, codes in claude.items()},
+        {i: codes & kept for i, codes in model.items()},
+    )
+    verdicts = {True: "pass", False: "**fail**", None: "too rare to judge"}
+    outcome = (
+        f"Dropped: {', '.join(f'`{c}`' for c in dropped)}. {len(kept)} topics stay."
+        if dropped
+        else f"All {len(TOPICS)} topics stay."
+    )
+    before = _mean_f1(tuned_claude, tuned_d3, others)
+    after = _mean_f1(tuned_claude, tuned_d4, others)
+    holds = after >= before - MAX_LOSS
+    lines = [
+        "# Topics v2 pilot: third round",
+        "",
+        "`enjoyment` and `community` failed the second round (`topics-v2-second-round.md`), mostly "
+        "because of the prompt's wording. Prompt d4 defines them by meaning. Claude labelled the "
+        f"two again on the second round's {len(tuned_claude)} reviews, and each has its own "
+        f"cut-off, tuned there. For the other {len(others)} topics Decision 2 still says yes at "
+        f"{THIRD_CUTOFF}.",
+        "",
+        f"Rules fixed before the run: the two are judged on {len(claude)} new reviews "
+        f"({WORD_REVIEWS} with community words, {MORE_RANDOM_REVIEWS} random), at the same F1 of "
+        f"{PASS_F1:.2f}. It's their last try: a topic that fails is dropped. Reviews picked by "
+        "their words make agreement read a little high.",
+        "",
+        f"## On {len(claude)} new reviews",
+        "",
+        "| Topic | Cut-off | Claude | Decision 2 | F1 | Verdict |",
+        "|---|---|---|---|---|---|",
+        *(
+            f"| {r.code} | {cutoffs[r.code]} | {r.claude} | {r.model} | {r.f1:.2f} | "
+            f"{verdicts[r.passes]} |"
+            for r in (rows[code] for code in RETRIED)
+        ),
+        "",
+        outcome,
+        "",
+        f"Reviews that name no topic: Claude {no_topic.claude}, Decision 2 {no_topic.model}, "
+        f"F1 {no_topic.f1:.2f}.",
+        "",
+        f"## The other {len(others)} topics",
+        "",
+        (
+            f"The other {len(others)} topics hold"
+            if holds
+            else f"**The other {len(others)} topics got worse**"
+        )
+        + f" on the second round's {len(tuned_claude)} reviews: mean F1 {after:.2f} with d4, "
+        f"{before:.2f} with d3 (d4 may cost them {MAX_LOSS}).",
+        "",
+        f"On the {len(claude)} new reviews, for information (they passed on the pilot):",
+        "",
+        "| Topic | Claude | Decision 2 | F1 |",
+        "|---|---|---|---|",
+        *(
+            f"| {r.code} | {r.claude} | {r.model} | {r.f1:.2f} |"
+            for r in (rows[code] for code in others)
+        ),
         "",
     ]
     return "\n".join(lines)
