@@ -84,8 +84,9 @@ models:
                 values: [major_update, patch, hotfix, event, marketing, other]
       - name: is_treatment_candidate
         description: >-
-          A major update or patch posted on or after its game's backfill start; an earlier post
-          has no reviews before it to compare with, so it never makes a bundle.
+          A major update or patch that shipped on or after its game's backfill start; an earlier
+          one has no reviews before it to compare with, so it never makes a bundle, nor does one
+          posted early until the day it ships.
         data_tests: [not_null]
 
   - name: fact_price_snapshot

@@ -1,7 +1,8 @@
 -- Official Steam posts with their patch-classifier label; press articles are excluded.
 -- A table, rebuilt nightly: news volume is tiny and raw.steam_news is never purged.
 -- A post before its game's backfill start stays listed but is never a treatment candidate: there
--- are no reviews before it to compare with (the patch-history fix, 4 Nov 2026).
+-- are no reviews before it to compare with (the patch-history fix, 4 Nov 2026). `published_at` is
+-- the day it shipped for a patch posted early (rules-v3).
 select
     n.gid as patch_id,
     n.appid as game_key,

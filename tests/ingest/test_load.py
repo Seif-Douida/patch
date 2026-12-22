@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta
 from typing import Any
 
@@ -232,16 +233,17 @@ def test_upsert_classifications_keeps_one_row_per_item_and_version(
     unclear = Classification(PatchType.OTHER, "no_rule", ambiguous=True)
     with migrated_engine.begin() as connection:
         upsert_classifications(connection, {"10": patch, "11": unclear}, run_id=1)
-        upsert_classifications(connection, {"10": patch}, run_id=2)
+        dated = replace(patch, release_day=date(2026, 1, 20))
+        upsert_classifications(connection, {"10": dated}, run_id=2)
 
     stored = rows(
         migrated_engine,
-        "SELECT gid, classifier_version, patch_type, is_treatment_candidate, ambiguous, run_id "
-        "FROM raw.news_classification ORDER BY gid",
+        "SELECT gid, classifier_version, patch_type, is_treatment_candidate, ambiguous, run_id, "
+        "release_day FROM raw.news_classification ORDER BY gid",
     )
     assert [tuple(r) for r in stored] == [
-        ("10", CLASSIFIER_VERSION, "patch", True, False, 2),
-        ("11", CLASSIFIER_VERSION, "other", False, True, 1),
+        ("10", CLASSIFIER_VERSION, "patch", True, False, 2, date(2026, 1, 20)),
+        ("11", CLASSIFIER_VERSION, "other", False, True, 1, None),
     ]
 
 
@@ -370,3 +372,17 @@ def test_stored_news_without_a_version_lists_only_unclassified(migrated_engine: 
         ("1", "Patch 1.2.3", ["patchnotes"], OFFICIAL_FEED, datetime(2025, 5, 1, 12, tzinfo=UTC)),
     ]
     assert all(i.contents == "" and i.appid == 553850 for i in found)
+
+
+def test_stored_news_keeps_the_body_of_games_whose_release_day_is_read(
+    migrated_engine: Engine,
+) -> None:
+    # Without it, a version bump would forget the day every early-posted patch shipped.
+    early = post("7", 2807960, datetime(2026, 1, 16, 16, tzinfo=UTC)).model_copy(
+        update={"contents": "available on Tuesday, January 20"}
+    )
+    with migrated_engine.begin() as connection:
+        upsert_news(connection, [early], run_id=1)
+        (found,) = stored_news_without(connection, "rules-v3")
+
+    assert found.contents == "available on Tuesday, January 20"

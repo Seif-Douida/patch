@@ -302,8 +302,13 @@ def _synth_plan(
     elif not ready:
         print_ = fingerprint(key, bundle.patch_ids, "waiting for", last, flags)
     else:
-        pool = {a: s for a, s in {**inputs.donors, **inputs.series}.items() if a != bundle.appid}
-        groups = {a: genre_group(inputs.games[a].genres) for a in pool if a in inputs.games}
+        # A game of role `tracked` is shown, never compared with (config/games.yaml).
+        pool = {
+            a: s
+            for a, s in {**inputs.donors, **inputs.series}.items()
+            if a != bundle.appid and a in inputs.games and inputs.games[a].role != "tracked"
+        }
+        groups = {a: genre_group(inputs.games[a].genres) for a in pool}
         patch_days = {a: [p.day for p in inputs.patches.get(a, [])] for a in groups}
         group = genre_group(inputs.games[bundle.appid].genres)
         chosen = eligible_donors(bundle, group, groups, patch_days, pool)

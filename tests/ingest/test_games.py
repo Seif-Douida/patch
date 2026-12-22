@@ -30,10 +30,10 @@ def game(appid: int = 1, role: str = "tracked", start: str = "2024-10-01") -> st
     return GAME.format(appid=appid, role=role, start=start)
 
 
-def test_games_yaml_is_valid_and_has_twelve_tracked_games() -> None:
+def test_games_yaml_is_valid_and_has_fifteen_tracked_games() -> None:
     games = load_games(REPO_ROOT / GAMES_FILE)
 
-    assert len([g for g in games if g.tracked]) == 12
+    assert len([g for g in games if g.tracked]) == 15
     appids = {g.appid for g in games}
     assert {553850, 949230, 1091500, 292030, 3751260} <= appids  # incident seeds + Seif's picks
     assert all(g.genres for g in games)
@@ -56,14 +56,16 @@ def test_a_game_is_loaded_with_its_fields(tmp_path: Path) -> None:
 
 
 def test_games_file_has_donors_and_both() -> None:
-    # Phase 4: the 12 tracked games are comparison games too (role both); 30 comparison-only games
-    # (role donor) approved by Seif on 2026-10-21, all with history from 2024-10-01.
+    # Phase 4: the first 12 tracked games are comparison games too (role both); 30 comparison-only
+    # games (role donor) approved by Seif on 2026-10-21, all with history from 2024-10-01. The three
+    # added on 2026-12-22 are shown only (role tracked): they are patched too often to compare with.
     from patchpulse.causal.rules import GenreGroup, genre_group
 
     games = load_games(REPO_ROOT / GAMES_FILE)
     donors = [g for g in games if g.donor]
 
-    assert {g.role for g in games if g.tracked} == {Role.BOTH}
+    assert len([g for g in games if g.role is Role.BOTH]) == 12
+    assert {g.appid for g in games if g.role is Role.TRACKED} == {2807960, 2694490, 2622380}
     assert len(donors) == 30
     assert all(g.backfill_start == date(2024, 10, 1) for g in donors)
     assert all(g.release_date and g.release_date < date(2024, 9, 3) for g in donors)

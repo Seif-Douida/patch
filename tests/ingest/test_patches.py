@@ -2,12 +2,13 @@
 
 The titles are real Steam news items collected on 2026-09-28, and for rules-v2 on 2026-11-08
 (every official post of the tracked games since their data start, and the comparison games'
-since 1 Oct 2024). A synthetic title says so.
+since 1 Oct 2024); for rules-v3 on 2026-12-22 (every official post of the three games added
+then). A synthetic title says so.
 """
 
 from __future__ import annotations
 
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from pathlib import Path
 
 import pytest
@@ -18,18 +19,25 @@ from patchpulse.ingest.patches import CLASSIFIER_VERSION, PatchType, classify
 
 OFFICIAL = "steam_community_announcements"
 NO_MANS_SKY, HELLDIVERS_2, DEEP_ROCK_GALACTIC = 275850, 553850, 548430
+BATTLEFIELD_6, PATH_OF_EXILE_2, NIGHTREIGN = 2807960, 2694490, 2622380
 
 
 def news(
-    title: str, tags: list[str] | None = None, feedname: str = OFFICIAL, appid: int = 1
+    title: str,
+    tags: list[str] | None = None,
+    feedname: str = OFFICIAL,
+    appid: int = 1,
+    *,
+    contents: str = "",
+    posted: datetime = datetime(2026, 9, 28, tzinfo=UTC),
 ) -> NewsItem:
     return NewsItem(
         gid="1",
         appid=appid,
         title=title,
         url="https://example.com",
-        contents="",
-        published_at=datetime(2026, 9, 28, tzinfo=UTC),
+        contents=contents,
+        published_at=posted,
         feedname=feedname,
         feedlabel="Community Announcements",
         tags=tags or [],
@@ -266,8 +274,179 @@ def test_only_patches_and_major_updates_are_treatment_candidates() -> None:
     assert candidates == {PatchType.PATCH, PatchType.MAJOR_UPDATE}
 
 
+@pytest.mark.parametrize(
+    ("appid", "title", "tags", "expected"),
+    [
+        # Battlefield 6: only "UPDATE <build>" posts are releases; its status and community posts
+        # carry build numbers and the patchnotes tag too.
+        (BATTLEFIELD_6, "BATTLEFIELD 6 GAME UPDATE 1.2.1.0", [], PatchType.PATCH),
+        (BATTLEFIELD_6, "BATTLEFIELD 6 UPDATE 1.4.2.5", ["patchnotes"], PatchType.PATCH),
+        (
+            BATTLEFIELD_6,
+            "1.4.3.0 Known Issues and Status Roundup - September 16",
+            [],
+            PatchType.OTHER,
+        ),
+        (
+            BATTLEFIELD_6,
+            "Community Update \u2013 Changes to Challenges & Assignments",
+            ["patchnotes"],
+            PatchType.OTHER,
+        ),
+        (
+            BATTLEFIELD_6,
+            "Battlefield 6 and REDSEC Battle Pass Content Update",
+            ["patchnotes"],
+            PatchType.OTHER,
+        ),
+        (
+            BATTLEFIELD_6,
+            "Battlefield 6 Season 2 Official Gameplay Trailer",
+            [],
+            PatchType.MARKETING,
+        ),
+        # Path of Exile 2: its patch notes, and the launch-day posts of its big updates (the notes
+        # of those come out a week early, and teasers name the version for months).
+        (PATH_OF_EXILE_2, "0.5.4b Patch Notes", ["patchnotes"], PatchType.PATCH),
+        (PATH_OF_EXILE_2, "0.2.0h Patch Summary", [], PatchType.PATCH),
+        (PATH_OF_EXILE_2, "Patch 0.2.1b Live Now", [], PatchType.PATCH),
+        (
+            PATH_OF_EXILE_2,
+            "Path of Exile 2: Forbidden Rites Patch Notes and Item Filter Information",
+            [],
+            PatchType.PATCH,
+        ),
+        (
+            PATH_OF_EXILE_2,
+            "Path of Exile 2: Return of the Ancients Launches Soon",
+            [],
+            PatchType.MAJOR_UPDATE,
+        ),
+        (
+            PATH_OF_EXILE_2,
+            "Path of Exile 2 Fully Releases Soon - What You Need to Know",
+            [],
+            PatchType.MAJOR_UPDATE,
+        ),
+        (
+            PATH_OF_EXILE_2,
+            "Path of Exile 2: Dawn of the Hunt Twitch Drops",
+            [],
+            PatchType.MAJOR_UPDATE,
+        ),
+        (
+            PATH_OF_EXILE_2,
+            "The Third Edict Launch Twitch Drops and New Discord Quest",
+            [],
+            PatchType.MAJOR_UPDATE,
+        ),
+        (
+            PATH_OF_EXILE_2,
+            "Path of Exile 2: The Last of the Druids Launch Twitch Drops and Discord Quest",
+            [],
+            PatchType.OTHER,
+        ),
+        (PATH_OF_EXILE_2, "1.0 Loading Screens", [], PatchType.OTHER),
+        (PATH_OF_EXILE_2, "Path of Exile 2: 1.0 Full Release FAQ", [], PatchType.OTHER),
+        (PATH_OF_EXILE_2, "Patch 0.1.1 Q&A VOD", [], PatchType.OTHER),
+        (PATH_OF_EXILE_2, "Path of Exile 2 Content Update 0.2.0 New Teasers", [], PatchType.OTHER),
+        (PATH_OF_EXILE_2, "Path of Exile 2 0.4.0d Patch Notes Preview", [], PatchType.OTHER),
+        (
+            PATH_OF_EXILE_2,
+            "Content Update 0.5.0 \u2014 Path of Exile 2: Return of the Ancients",
+            [],
+            PatchType.OTHER,
+        ),
+        # Nightreign: the general rules read it.
+        (NIGHTREIGN, "ELDEN RING NIGHTREIGN - Patch Notes 1.02", [], PatchType.PATCH),
+        (NIGHTREIGN, "Release Note for 2025/12/16", ["patchnotes"], PatchType.PATCH),
+        (NIGHTREIGN, "ELDEN RING NIGHTREIGN - Patch 1.02 Release Postponed", [], PatchType.OTHER),
+    ],
+)
+def test_the_games_added_in_december(
+    appid: int, title: str, tags: list[str], expected: PatchType
+) -> None:
+    assert classify(news(title, tags, appid=appid)).patch_type is expected
+
+
+@pytest.mark.parametrize(
+    ("appid", "title", "posted", "contents", "expected"),
+    [
+        (
+            BATTLEFIELD_6,
+            "BATTLEFIELD 6 GAME UPDATE 1.1.3.5",
+            datetime(2026, 1, 16, 16, tzinfo=UTC),
+            "[p]The update will be available on Tuesday, January 20, at 9 AM UTC",
+            date(2026, 1, 20),
+        ),
+        (
+            BATTLEFIELD_6,
+            "BATTLEFIELD 6 GAME UPDATE 1.1.1.5",
+            datetime(2025, 11, 10, 18, tzinfo=UTC),
+            "Quality of Life update on [b]11 November at 09:00 UTC[/b]",
+            date(2025, 11, 11),
+        ),
+        (
+            BATTLEFIELD_6,
+            "BATTLEFIELD 6 GAME UPDATE 2.1.2.5",
+            datetime(2026, 11, 25, 16, tzinfo=UTC),
+            "2.1.2.5 rolls out tomorrow, Thursday 26th, delivering",
+            date(2026, 11, 26),
+        ),
+        (
+            BATTLEFIELD_6,  # synthetic: a past day, then the release after the new year
+            "BATTLEFIELD 6 GAME UPDATE 2.2.1.0",
+            datetime(2026, 12, 30, 16, tzinfo=UTC),
+            "Reported since December 8. The update arrives on January 5.",
+            date(2027, 1, 5),
+        ),
+        (
+            BATTLEFIELD_6,  # no day named
+            "BATTLEFIELD 6 GAME UPDATE 1.1.3.0",
+            datetime(2025, 12, 5, 16, tzinfo=UTC),
+            "Ice Lock Empire State. Up to 31 players may join.",
+            None,
+        ),
+        (
+            BATTLEFIELD_6,  # synthetic: a day too far to be this update's
+            "BATTLEFIELD 6 GAME UPDATE 1.1.3.1",
+            datetime(2025, 12, 5, 16, tzinfo=UTC),
+            "The season ends on February 30 or February 17.",
+            None,
+        ),
+        (
+            PATH_OF_EXILE_2,  # a day named beats "tomorrow", written in the studio's own zone
+            "Path of Exile 2 Fully Releases Soon - What You Need to Know",
+            datetime(2026, 12, 11, 1, tzinfo=UTC),
+            "launching as a free-to-play game tomorrow! It fully releases on December 11th",
+            date(2026, 12, 11),
+        ),
+        (
+            NIGHTREIGN,  # only the studios that post early are read
+            "ELDEN RING NIGHTREIGN - Patch Notes 1.02",
+            datetime(2025, 7, 31, 9, tzinfo=UTC),
+            "Next event on August 7",
+            None,
+        ),
+        (
+            BATTLEFIELD_6,  # not a patch: no release day
+            "Battlefield 6 Free Trial",
+            datetime(2026, 3, 17, 9, tzinfo=UTC),
+            "Until March 20",
+            None,
+        ),
+    ],
+)
+def test_a_patch_posted_early_ships_on_the_day_its_notes_name(
+    appid: int, title: str, posted: datetime, contents: str, expected: date | None
+) -> None:
+    result = classify(news(title, appid=appid, contents=contents, posted=posted))
+
+    assert result.release_day == expected
+
+
 def test_classifier_version_is_recorded() -> None:
-    assert CLASSIFIER_VERSION == "rules-v2"
+    assert CLASSIFIER_VERSION == "rules-v3"
 
 
 def test_dbt_reads_the_classifier_version_python_writes() -> None:

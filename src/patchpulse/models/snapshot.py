@@ -69,12 +69,13 @@ _INDEX_SQL = (
 )
 
 _PATCHES_SQL = """
-SELECT n.appid, CAST(n.published_at AS date) AS [date], n.title, c.patch_type
+SELECT n.appid, COALESCE(c.release_day, CAST(n.published_at AS date)) AS [date], n.title,
+    c.patch_type
 FROM raw.steam_news AS n
 INNER JOIN raw.news_classification AS c
     ON c.gid = n.gid AND c.classifier_version = :version
 WHERE c.is_treatment_candidate = 1
-ORDER BY n.appid, n.published_at
+ORDER BY n.appid, [date], n.published_at
 """
 
 

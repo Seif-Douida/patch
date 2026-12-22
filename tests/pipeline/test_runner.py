@@ -44,9 +44,11 @@ from patchpulse.pipeline.reports import ReportsOutcome, run_reports
 from patchpulse.pipeline.runner import (
     BASIC_REPORTS,
     DBT_RETRY_WAIT_S,
+    HISTORY_RESERVE_S,
     NIGHT_RESERVE_S,
     NIGHT_SECONDS,
     PipelineError,
+    run_history,
     run_nightly,
 )
 from patchpulse.retrieval.embedders import CANDIDATES
@@ -451,6 +453,82 @@ def test_a_second_night_resumes_the_backfill_where_the_first_stopped(env: Env) -
     assert env.rows("SELECT COUNT(*) FROM raw.steam_review")[0][0] == 10
     (coverage,) = env.rows(f"SELECT covered_from FROM ops.ingest_state WHERE appid = {GAME_A}")
     assert coverage.covered_from == start_of_day(BACKFILL_START).replace(tzinfo=None)
+
+
+def fill_history(env: Env, **overrides: Any) -> Any:
+    arguments: dict[str, Any] = {
+        "engine": env.engine,
+        "steam": env.steam.http(),
+        "games_file": env.games_file,
+        "now": NOW,
+    }
+    return run_history(env.settings, **{**arguments, **overrides})
+
+
+def coverage_of(env: Env, appid: int) -> tuple[datetime, datetime]:
+    (row,) = env.rows(
+        f"SELECT covered_from, covered_to FROM ops.ingest_state WHERE appid = {appid}"
+    )
+    return row.covered_from, row.covered_to
+
+
+FLOOR = start_of_day(BACKFILL_START).replace(tzinfo=None)
+
+
+def test_a_history_run_downloads_reviews_and_nothing_else(env: Env) -> None:
+    # A new game's history, faster than nights can fill it: no news, prices, dbt, export or
+    # publish, whatever the nightly's backfill budget is.
+    env.settings = env.settings.model_copy(update={"backfill_budget_minutes": 0})
+
+    result = fill_history(env)
+
+    assert result.status == "succeeded"
+    assert result.stages["backfill"]["complete"] == sorted((GAME_A, GAME_B))
+    assert env.rows("SELECT COUNT(*) FROM raw.steam_review")[0][0] == 10
+    assert coverage_of(env, GAME_A) == (FLOOR, NOW.replace(tzinfo=None))
+    assert all("GetAppReviews" in str(r.url) for r in env.steam.requests)
+    (run,) = env.rows("SELECT kind, status FROM ops.pipeline_run")
+    assert tuple(run) == ("history", "succeeded")  # the Monitoring page counts nightlies only
+
+
+def test_a_history_run_resumes_and_leaves_the_new_reviews_to_the_night(env: Env) -> None:
+    yesterday = NOW - timedelta(days=1)
+    no_budget = env.settings.model_copy(update={"backfill_budget_minutes": 0})
+    env.run(settings=no_budget, now=yesterday, dbt=ok_dbt, export=stub_export)
+
+    fill_history(env)
+
+    # The older reviews are in; the next night still reads from its own watermark.
+    assert coverage_of(env, GAME_A) == (FLOOR, yesterday.replace(tzinfo=None))
+    env.steam.requests.clear()
+
+    again = fill_history(env)
+
+    assert again.status == "succeeded"
+    assert env.steam.requests == []  # every history is complete
+
+
+def test_a_history_run_stops_before_the_job_is_killed(env: Env) -> None:
+    clock = LateClock(NIGHT_SECONDS - HISTORY_RESERVE_S + 1)
+
+    result = fill_history(env, clock=clock)
+
+    assert result.status == "succeeded"
+    assert result.stages["backfill"]["pages"] == 0
+    # The last 3 days are in, and the next run goes on from there.
+    assert coverage_of(env, GAME_A)[0] == (NOW - REREAD).replace(tzinfo=None)
+
+
+def test_a_game_failing_in_a_history_run_keeps_the_others_progress(env: Env) -> None:
+    env.steam.failing.add(GAME_A)
+
+    with pytest.raises(PipelineError, match=str(GAME_A)):
+        fill_history(env)
+
+    assert coverage_of(env, GAME_B) == (FLOOR, NOW.replace(tzinfo=None))
+    assert not env.rows(f"SELECT 1 AS x FROM ops.ingest_state WHERE appid = {GAME_A}")
+    (run,) = env.rows("SELECT status FROM ops.pipeline_run")
+    assert run.status == "failed"
 
 
 def toy_s0(directory: Path) -> Path:
