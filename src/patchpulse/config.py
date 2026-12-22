@@ -92,6 +92,10 @@ class LabSettings(BaseSettings):
     # Review ids, splits and labels only: committed (spec C4).
     gold_dir: Path = Path("data/gold")
     gemini_api_key: SecretStr | None = None
+    # Topics v2: the free-tier keys of Seif's two other Google projects, for bulk labelling only.
+    # They live in the local .env under these names and never reach Azure or GitHub.
+    key_project1: SecretStr | None = Field(default=None, validation_alias="KEY_PROJECT1")
+    key_project2: SecretStr | None = Field(default=None, validation_alias="KEY_PROJECT2")
     # A self-hosted, OpenAI-style teacher server (ADR-020): its /v1 address and key, not committed.
     llm_server_url: str | None = None
     llm_server_key: SecretStr | None = None

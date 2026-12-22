@@ -43,6 +43,7 @@ class ModelConfig(BaseModel):
     json_mode: bool
     system_instruction: bool
     use_fraction: float = Field(default=0.5, gt=0, le=1)
+    even_pace: bool = False  # spread requests over the minute instead of sending them in bursts
 
     @model_validator(mode="after")
     def _gemini_has_limits(self) -> ModelConfig:

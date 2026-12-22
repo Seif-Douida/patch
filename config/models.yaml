@@ -61,6 +61,21 @@ candidates:
     json_mode: false
     system_instruction: false
     use_fraction: 1.0
+  # Gemini Decision 2 (Dec 2026): same endpoint, price and free limits (Google's rate-limits page,
+  # 22 Dec 2026). Google says its probabilities differ from Decision 1's, so its yes/no cut-off is
+  # tuned on gold dev (labeling/topics_pilot.py). Bulk labelling leaves a tenth of each project's
+  # quota to its other work, and sends at an even pace: Google refused every burst of requests that
+  # differ only by their review (22 Dec 2026).
+  gemini-decision-2:
+    provider: decisions
+    id: gemini-decision-2
+    rpm: 200
+    tpm: 50000
+    rpd: 10000
+    json_mode: false
+    system_instruction: false
+    use_fraction: 0.9
+    even_pace: true
 
 # The bake-off winner was gemma-4-31b (plan Task 9, 2026-10-12, reports/aspects/teacher-bakeoff.md).
 # Google's free tier kept failing it, so the silver set is labeled by the same model self-hosted.
