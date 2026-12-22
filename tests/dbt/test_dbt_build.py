@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import json
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -135,7 +135,15 @@ def built(new_database: Callable[[], Settings], tmp_path_factory: pytest.TempPat
              appid=GAME_B, published_at=TODAY - timedelta(days=31)),
         news("103", "Patch 1.1.0", "steam_community_announcements", ["patchnotes"],
              appid=GAME_B, published_at=TODAY - timedelta(days=30)),
+        # rules-v3: posted 10 days ago and shipped 8 days ago; posted today, shipping in 3 days.
+        news("104", "Patch 1.2.0", "steam_community_announcements", ["patchnotes"],
+             appid=GAME_B, published_at=TODAY - timedelta(days=10)),
+        news("105", "Patch 1.3.0", "steam_community_announcements", ["patchnotes"],
+             appid=GAME_B, published_at=TODAY),
     ]  # fmt: skip
+    labels = {i.gid: classify(i) for i in items}
+    for gid, days in (("104", -8), ("105", 3)):
+        labels[gid] = replace(labels[gid], release_day=(TODAY + timedelta(days=days)).date())
     with admin.begin() as connection:
         provision_writer(connection, password=WRITER_PASSWORD)
         upsert_games(connection, games, run_id=1)
@@ -151,7 +159,7 @@ def built(new_database: Callable[[], Settings], tmp_path_factory: pytest.TempPat
             run_id=1,
         )
         upsert_news(connection, items, run_id=1)
-        upsert_classifications(connection, {i.gid: classify(i) for i in items}, run_id=1)
+        upsert_classifications(connection, labels, run_id=1)
         upsert_prices(
             connection,
             {GAME_A: PriceSnapshot(currency="USD", initial=3999, final=1999, discount_percent=50)},
@@ -209,7 +217,22 @@ def test_patches_before_the_history_are_not_candidates(built: Built) -> None:
     patches = built.rows(
         "SELECT patch_id, is_treatment_candidate FROM core.fact_patch ORDER BY patch_id"
     )
-    assert [tuple(p) for p in patches] == [("100", True), ("102", False), ("103", True)]
+    assert [tuple(p) for p in patches if p.patch_id < "104"] == [
+        ("100", True),
+        ("102", False),
+        ("103", True),
+    ]
+
+
+def test_a_patch_posted_early_counts_from_the_day_it_ships(built: Built) -> None:
+    shipped, pending = built.rows(
+        "SELECT patch_id, cast(published_at as date) AS [day], date_key, is_treatment_candidate "
+        "FROM core.fact_patch WHERE patch_id IN ('104', '105') ORDER BY patch_id"
+    )
+    day = TODAY - timedelta(days=8)
+    assert tuple(shipped) == ("104", day.date(), date_key(day), True)
+    # Not out yet: listed on the day of its post, and never compared until it ships.
+    assert tuple(pending) == ("105", TODAY.date(), date_key(TODAY), False)
 
 
 def test_patch_window_describes_treatment_candidates(built: Built) -> None:
@@ -218,7 +241,7 @@ def test_patch_window_describes_treatment_candidates(built: Built) -> None:
     )
     assert (window.patch_id, window.n_pre, window.n_post) == ("100", 3, 1)
     windows = {r.patch_id for r in built.rows("SELECT patch_id FROM mart.patch_window")}
-    assert windows == {"100", "103"}
+    assert windows == {"100", "103", "104"}
 
 
 def test_site_export_reads_the_marts(built: Built) -> None:

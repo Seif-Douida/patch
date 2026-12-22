@@ -3,7 +3,7 @@
 #
 # backfill_start: how far back the nightly job fills history, a little each night (default
 # 2024-10-01, or the launch day for later games). role: tracked | donor | both (donors feed
-# synthetic control in Phase 4).
+# synthetic control in Phase 4; a `tracked` game is shown and estimated, never compared with).
 games:
   - appid: 553850
     name: Helldivers 2
@@ -112,6 +112,36 @@ games:
     release_date: 2026-09-02
     developer: Rebel Wolves
     publisher: Bandai Namco Entertainment
+
+  # Added on 2026-12-22 (Seif), from appdetails that day. Role tracked: they are patched too often
+  # to compare other games with. Their patch posts have their own rules (ingest/patches.py).
+
+  - appid: 2807960
+    name: Battlefield 6
+    genres: [Action]
+    role: tracked
+    backfill_start: 2025-10-10  # since launch
+    release_date: 2025-10-10
+    developer: Battlefield Studios
+    publisher: Electronic Arts
+
+  - appid: 2694490
+    name: Path of Exile 2
+    genres: [Action, Adventure, Massively Multiplayer, RPG, Free To Play]
+    role: tracked
+    backfill_start: 2024-12-06  # early access; Steam lists the 1.0 date
+    release_date: 2026-12-11
+    developer: Grinding Gear Games
+    publisher: Grinding Gear Games
+
+  - appid: 2622380
+    name: Elden Ring Nightreign
+    genres: [Action, RPG]
+    role: tracked
+    backfill_start: 2025-05-29  # since launch (30 May in most time zones)
+    release_date: 2025-05-30
+    developer: FromSoftware, Inc.
+    publisher: FromSoftware, Inc.
 
   # Phase 4 comparison games (role donor, design D3; Seif approved 2026-10-21): daily review
   # counts only, never reviews. Checked with `patchpulse-pipeline donor-candidates` on

@@ -111,6 +111,7 @@ news_classification = Table(
     Column("rule", Unicode(64), nullable=False),
     Column("ambiguous", Boolean, nullable=False),
     Column("run_id", BigInteger, nullable=False),
+    Column("release_day", Date),  # null: it shipped on the day of its post
     schema="raw",
 )
 

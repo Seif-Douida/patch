@@ -36,7 +36,7 @@ def test_help_lists_the_commands(capsys: pytest.CaptureFixture[str]) -> None:
 
     assert exited.value.code == 0
     out = capsys.readouterr().out
-    for command in ("migrate", "nightly", "create-local-db"):
+    for command in ("migrate", "nightly", "history", "create-local-db"):
         assert command in out
 
 
@@ -155,8 +155,9 @@ def test_missing_settings_exit_with_a_clear_message(
             monkeypatch.delenv(name)
     monkeypatch.chdir(tmp_path)  # no .env here
 
-    assert main(["nightly"]) == 2
-    assert "PP_DB_HOST" in capsys.readouterr().err
+    for command in ("nightly", "history"):
+        assert main([command]) == 2
+        assert "PP_DB_HOST" in capsys.readouterr().err
 
 
 @pytest.mark.integration

@@ -107,6 +107,9 @@ def index_row(rid: int, *, aspects: str = "") -> dict[str, object]:
     }
 
 
+PATCH_SHIPPED = (CREATED + timedelta(days=2)).date()  # its post named a later day
+
+
 def set_index(engine: Engine, rows: list[dict[str, object]]) -> None:
     """Replace core.review_index's rows, creating the table the first time."""
     with engine.begin() as connection:
@@ -137,7 +140,7 @@ def seed(engine: Engine, *, index: bool = True) -> None:
         upsert_classifications(
             connection,
             {
-                "10": Classification(PatchType.PATCH, "patch_signal"),
+                "10": Classification(PatchType.PATCH, "patch_signal", release_day=PATCH_SHIPPED),
                 "11": Classification(PatchType.MARKETING, "sale"),
             },
             run_id=1,
@@ -165,6 +168,7 @@ def test_pull_writes_reviews_games_and_treatment_patches(
     assert snapshot.reviews.set_index("review_id").loc[3, "text"] == "review 3"
     assert sorted(snapshot.games["appid"]) == [292030, 553850]
     assert list(snapshot.patches["title"]) == ["Patch 1.2"]  # the sale isn't a treatment
+    assert pd.Timestamp(snapshot.patches["date"][0]).date() == PATCH_SHIPPED  # not its post's day
 
 
 @pytest.mark.integration

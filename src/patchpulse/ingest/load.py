@@ -18,6 +18,7 @@ from sqlalchemy import (
     Connection,
     MetaData,
     Table,
+    case,
     column,
     delete,
     func,
@@ -33,7 +34,12 @@ from patchpulse.ingest.coverage import Coverage
 from patchpulse.ingest.day_counts import DayCounts
 from patchpulse.ingest.games import Game
 from patchpulse.ingest.models import NewsItem, PriceSnapshot, RawPage, ReviewRecord
-from patchpulse.ingest.patches import CLASSIFIER_VERSION, OFFICIAL_FEED, Classification
+from patchpulse.ingest.patches import (
+    CLASSIFIER_VERSION,
+    OFFICIAL_FEED,
+    RELEASE_DAY_GAMES,
+    Classification,
+)
 
 
 def naive_utc(moment: datetime) -> datetime:
@@ -151,7 +157,8 @@ def oldest_official_post(connection: Connection, appid: int) -> datetime | None:
 
 def stored_news_without(connection: Connection, version: str) -> list[NewsItem]:
     """Every stored news item the classifier `version` hasn't labelled, oldest first. The
-    classifier reads titles, tags and feeds only, so bodies aren't read (`contents` is empty)."""
+    classifier reads titles, tags and feeds only, so bodies aren't read (`contents` is empty),
+    except for the games whose notes name the day a patch ships."""
     news, labels = tables.steam_news, tables.news_classification
     labelled = select(labels.c.gid).where(labels.c.classifier_version == version)
     rows = connection.execute(
@@ -164,6 +171,7 @@ def stored_news_without(connection: Connection, version: str) -> list[NewsItem]:
             news.c.feedname,
             news.c.feedlabel,
             news.c.tags,
+            case((news.c.appid.in_(RELEASE_DAY_GAMES), news.c.contents)).label("contents"),
         )
         .where(news.c.gid.not_in(labelled))
         .order_by(news.c.published_at, news.c.gid)
@@ -174,7 +182,7 @@ def stored_news_without(connection: Connection, version: str) -> list[NewsItem]:
             appid=row.appid,
             title=row.title,
             url=row.url,
-            contents="",
+            contents=row.contents or "",
             published_at=aware_utc(row.published_at),
             feedname=row.feedname,
             feedlabel=row.feedlabel,
@@ -197,6 +205,7 @@ def upsert_classifications(
             "rule": result.rule,
             "ambiguous": result.ambiguous,
             "run_id": run_id,
+            "release_day": result.release_day,
         }
         for gid, result in classified.items()
     ]
@@ -205,7 +214,14 @@ def upsert_classifications(
         tables.news_classification,
         rows,
         keys=("gid", "classifier_version"),
-        refresh=("patch_type", "is_treatment_candidate", "rule", "ambiguous", "run_id"),
+        refresh=(
+            "patch_type",
+            "is_treatment_candidate",
+            "rule",
+            "ambiguous",
+            "run_id",
+            "release_day",
+        ),
     )
 
 

@@ -28,6 +28,7 @@ from patchpulse.causal.estimate import (
     EffectInputs,
     Estimate,
     EstimateKey,
+    GameInfo,
     Method,
     Sample,
     bundles_to_estimate,
@@ -197,6 +198,25 @@ def test_synth_falls_back_with_its_reason() -> None:
     assert find(rows, POSITIVE_SHARE, Method.SYNTH).reason == (
         "the comparison games didn't track the game before the patch"
     )
+
+
+def test_a_game_only_shown_is_never_a_comparison_game() -> None:
+    # Role `tracked` (the games added on 2026-12-22): shown and estimated, never compared with.
+    # Path of Exile 2 posts few of its patches on Steam, so it would look patch-free.
+    base = world()
+    shown = 999
+    common = steady(shown, per_day=60, share=0.75, seed=5)
+
+    def rows(role: str) -> list[Estimate]:
+        games = {**base.games, shown: GameInfo(shown, ("Action",), role)}
+        return estimate_bundle(
+            BUNDLE, replace(base, games=games, series={**base.series, shown: common})
+        )
+
+    assert [r.fingerprint for r in rows("tracked")] == [
+        r.fingerprint for r in estimate_bundle(BUNDLE, base)
+    ]
+    assert [r.fingerprint for r in rows("both")] != [r.fingerprint for r in rows("tracked")]
 
 
 def test_seven_day_synth_waits_for_the_comparison_games_fourteen_days() -> None:

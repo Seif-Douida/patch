@@ -46,6 +46,9 @@ publish.
     as failed.
 
 Raw data is committed page by page, so what was fetched is kept even when a later stage fails.
+
+`run_history` is the nightly's step 5 alone, for a new game's history: started by hand, back to
+back, between two nights. It spends the job's whole time on Steam and changes nothing on the site.
 """
 
 from __future__ import annotations
@@ -55,7 +58,7 @@ import os
 import time
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Protocol
@@ -120,6 +123,9 @@ COUNT_DAYS_A_NIGHT = 4
 RECLASSIFY_CHUNK = 1_000
 NIGHT_SECONDS = 2_700
 NIGHT_RESERVE_S = 600
+# A history run has nothing to do after its download but record it: this covers the job's start
+# (about 90 s before the run's clock) and the last page.
+HISTORY_RESERVE_S = 240
 # dbt meeting a transient Azure SQL error (one a failover or a resume can give) runs once more
 # after this pause; its adapter retries a failed connection only seconds apart, and not at all
 # when mssql-python calls 40613 a ProgrammingError, as it does.
@@ -394,6 +400,96 @@ def run_nightly(
     return RunResult(run_id, status, run.stages)
 
 
+def run_history(
+    settings: Settings,
+    *,
+    engine: Engine,
+    steam: SteamHttp,
+    now: datetime,
+    games_file: Path = GAMES_FILE,
+    clock: Callable[[], float] = time.monotonic,
+) -> RunResult:
+    """Download the tracked games' missing history until the job's time runs out, and record how far
+    each got. Nothing is rebuilt, estimated or published, and an open failure issue stays the
+    nightly's to close. Don't start one that a night would overlap: both would ask Steam at once."""
+    if settings.author_hash_salt is None:
+        raise SettingsError("missing or invalid settings: PP_AUTHOR_HASH_SALT")
+    night_end = clock() + NIGHT_SECONDS - HISTORY_RESERVE_S
+    with engine.begin() as connection:
+        run_id = start_run(connection, kind="history", image_version=os.environ.get("APP_VERSION"))
+    run = _Run(engine, run_id, settings.author_hash_salt.get_secret_value(), night_end=night_end)
+    log.info("history run %d started", run_id)
+    try:
+        _download_history(run, settings, steam, now, games_file, clock)
+    except Exception as error:
+        _finish(run, "failed", str(error))
+        raise PipelineError(f"history run {run_id} failed: {error}") from error
+    status = "failed" if run.errors else "succeeded"
+    error_text = "; ".join(run.errors.values()) or None
+    unrecorded = _finish(run, status, error_text)
+    if unrecorded is not None or error_text is not None:
+        raise PipelineError(f"history run {run_id}: {unrecorded or error_text}")
+    log.info("history run %d succeeded", run_id)
+    return RunResult(run_id, status, run.stages)
+
+
+def _download_history(
+    run: _Run,
+    settings: Settings,
+    steam: SteamHttp,
+    now: datetime,
+    games_file: Path,
+    clock: Callable[[], float],
+) -> None:
+    games = load_games(games_file, today=now.date())
+    with run.engine.begin() as connection:
+        upsert_games(connection, games, run_id=run.run_id)
+        plans = {g.appid: _plan(connection, g, now) for g in games if g.tracked}
+    unfinished = [g for g in games if g.tracked and plans[g.appid][1].backfill is not None]
+    with run.stage("reviews"):
+        # A game never seen needs its last days first: its history starts where they end.
+        counters = {"pages": 0, "reviews": 0, "new_versions": 0}
+        for game in unfinished:
+            previous, windows = plans[game.appid]
+            if previous is None:
+                _fetch_window(run, steam, game, windows.incremental, counters)
+        run.stages["reviews"] = counters
+    with run.stage("backfill"):
+        whole_run = settings.model_copy(update={"backfill_budget_minutes": NIGHT_SECONDS // 60})
+        reached = _backfill(run, whole_run, steam, unfinished, plans, clock)
+    with run.engine.begin() as connection:
+        for game in unfinished:
+            if game.appid in run.errors:
+                continue
+            previous, windows = plans[game.appid]
+            coverage = advance(previous, windows, backfill_reached=reached.get(game.appid))
+            if previous is not None:  # the new reviews are the next night's, from its watermark
+                coverage = replace(coverage, covered_to=previous.covered_to)
+            write_coverage(connection, game.appid, coverage, run_id=run.run_id)
+            log.info(
+                "game %d: history from %s (goal %s)",
+                game.appid,
+                coverage.covered_from.date(),
+                game.backfill_start,
+            )
+
+
+def _fetch_window(
+    run: _Run,
+    steam: SteamHttp,
+    game: Game,
+    window: tuple[datetime, datetime],
+    counters: dict[str, int],
+) -> None:
+    """Every review of one game in `window`; a game Steam refuses is recorded and skipped."""
+    start, end = window
+    try:
+        for page in fetch_review_pages(steam, game.appid, start=start, end=end, salt=run.salt):
+            run.store_page(page, counters)
+    except SteamError as error:
+        run.fail_game(game.appid, error)
+
+
 def _finish(run: _Run, status: str, error: str | None) -> str | None:
     """Record the run's end in ops.pipeline_run; why it couldn't be recorded, if it couldn't (the
     engine has already waited out a transient outage). Never raises: the run must still be
@@ -445,15 +541,7 @@ def _run_stages(
     with run.stage("reviews"):
         counters = {"pages": 0, "reviews": 0, "new_versions": 0}
         for game in tracked:
-            windows = plans[game.appid][1]
-            start, end = windows.incremental
-            try:
-                for page in fetch_review_pages(
-                    steam, game.appid, start=start, end=end, salt=run.salt
-                ):
-                    run.store_page(page, counters)
-            except SteamError as error:
-                run.fail_game(game.appid, error)
+            _fetch_window(run, steam, game, plans[game.appid][1].incremental, counters)
         run.stages["reviews"] = counters
 
     with run.stage("news"):
