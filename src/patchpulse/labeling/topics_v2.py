@@ -1,9 +1,12 @@
-"""Topics v2 (approved 22 Dec 2026): the 13 topics that will replace taxonomy v1's ten aspects.
+"""Topics v2 (approved 22 Dec 2026): the 15 topics that will replace taxonomy v1's ten aspects.
 
 Until the switch, `taxonomy.py` stays the list every model, table and page uses; this module holds
-what the pilot, the new test set and the new training set are labelled with. Prompt d2 asks 14
-yes/no questions: `gameplay_balance` is asked in two halves, and if the pilot shows labellers can't
-tell them apart, `join_topics` makes them one topic again without asking anything twice.
+what the pilot, the new test set and the new training set are labelled with. Two lists:
+
+- `PILOT_ASKED`, the 14 questions of prompt d2, frozen with it: the pilot was labelled with them.
+- `TOPICS`, prompt d3's 15. After the pilot, gameplay stays in two halves; `off_topic` is gone (the
+  labellers couldn't tell a joke from a review with no topic, and nothing needed it);
+  `community` and `enjoyment` are new. A review with none of the 15 has no topic.
 
 A `DecisionPrompt` is what a Decision model is asked. Its digest names the stored probabilities;
 the cut-off isn't part of it, because a cut-off is applied to them afterwards.
@@ -27,7 +30,7 @@ from patchpulse.labeling.teacher import ReviewIn, resolve_off_topic
 from patchpulse.models.text import CLEANING_VERSION, clean_text
 
 HALVES = ("balance_difficulty", "gameplay_design")  # of gameplay_balance
-ASKED: tuple[str, ...] = (
+PILOT_ASKED: tuple[str, ...] = (
     "performance",
     "stability_bugs",
     *HALVES,
@@ -42,7 +45,23 @@ ASKED: tuple[str, ...] = (
     "developer_trust",
     "off_topic",
 )
-# A topic made of others: the undecided one, and v1's two that v2 splits (shown for comparison).
+TOPICS: tuple[str, ...] = (
+    "performance",
+    "stability_bugs",
+    *HALVES,
+    "enjoyment",
+    "content",
+    "mods",
+    "monetization",
+    "online_servers",
+    "community",
+    "story_characters",
+    "graphics_sound",
+    "ux_controls",
+    "access_drm",
+    "developer_trust",
+)
+# v1's topics that v2 splits, shown beside their halves in the pilot's report.
 JOINED: dict[str, tuple[str, str]] = {
     "gameplay_balance": HALVES,
     "story_world": ("story_characters", "graphics_sound"),
@@ -73,24 +92,27 @@ def prompt_d1() -> DecisionPrompt:
 
 
 @functools.cache
-def prompt_d2() -> DecisionPrompt:
-    text = files("patchpulse.labeling").joinpath("prompts/d2.md").read_text("utf-8")
+def _topics_prompt(name: str, topics: tuple[str, ...]) -> DecisionPrompt:
+    text = files("patchpulse.labeling").joinpath(f"prompts/{name}.md").read_text("utf-8")
     questions = {
-        code: f"Does the review say something about `{code}`, as defined above?" for code in ASKED
+        code: f"Does the review say something about `{code}`, as defined above?" for code in topics
     }
     identity = json.dumps(
         {"prompt": text, "questions": questions, "cleaning": CLEANING_VERSION},
         sort_keys=True,
         ensure_ascii=False,
     )
-    return DecisionPrompt("d2", text, questions, hashlib.sha256(identity.encode()).hexdigest())
+    return DecisionPrompt(name, text, questions, hashlib.sha256(identity.encode()).hexdigest())
+
+
+def prompt_d2() -> DecisionPrompt:
+    return _topics_prompt("d2", PILOT_ASKED)
+
+
+def prompt_d3() -> DecisionPrompt:
+    return _topics_prompt("d3", TOPICS)
 
 
 def labels_at(scores: Mapping[str, float], cutoff: float) -> frozenset[str]:
     """The topics whose probability reaches the cut-off; `off_topic` only on its own."""
     return resolve_off_topic(frozenset(code for code, p in scores.items() if p >= cutoff))
-
-
-def join_topics(codes: frozenset[str]) -> frozenset[str]:
-    """The 13 topics, with the gameplay halves as one."""
-    return codes - set(HALVES) | {"gameplay_balance"} if codes & set(HALVES) else codes

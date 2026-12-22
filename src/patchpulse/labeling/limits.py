@@ -5,6 +5,11 @@ the limits. A request's tokens are estimated before it's sent and replaced by Go
 (`settle`). Per day, requests are counted in `data/local/gemini_usage.json`, which survives restarts
 and resets at midnight in Los Angeles, when Google resets the free quota. Both caps stay at
 `use_fraction` because the quota is per project and other work shares it.
+
+A model with `even_pace` also gets its requests spread over the minute: each waits until the one
+before it has used its share of the minute's tokens (or requests). Google refuses a burst of
+near-identical requests (the same questions about another review) long before a per-minute limit,
+and that costs a whole minute's wait. Its pages give no number for that limit (22 Dec 2026).
 """
 
 from __future__ import annotations
@@ -57,6 +62,7 @@ class RequestLimiter:
         self.requests_per_minute = limits.share(limits.rpm)
         self.tokens_per_minute = limits.share(limits.tpm)
         self.requests_per_day = limits.share(limits.rpd)
+        self.even_pace = limits.even_pace
         self.state_path = state_path
         self.clock = clock
         self.sleep = sleep
@@ -78,6 +84,10 @@ class RequestLimiter:
             now = self.clock()
             while self._window and self._window[0].at <= now - WINDOW:
                 self._window.popleft()
+            early = self._next_turn(now) - now
+            if early > timedelta(0):
+                self.sleep(early.total_seconds())
+                continue
             used = sum(sent.tokens for sent in self._window)
             fits = used + tokens <= self.tokens_per_minute
             if fits and len(self._window) < self.requests_per_minute:
@@ -85,6 +95,14 @@ class RequestLimiter:
             self.sleep(max((self._window[0].at + WINDOW - now).total_seconds(), 0.001))
         self._window.append(_Sent(now, tokens))
         self._count_today()
+
+    def _next_turn(self, now: datetime) -> datetime:
+        """When the next request may go: at once, unless the model keeps an even pace."""
+        if not self.even_pace or not self._window:
+            return now
+        last = self._window[-1]
+        share = max(last.tokens / self.tokens_per_minute, 1 / self.requests_per_minute)
+        return last.at + WINDOW * share
 
     def settle(self, tokens: int) -> None:
         """Replace the latest request's estimate with the tokens Google counted."""

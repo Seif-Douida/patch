@@ -28,14 +28,28 @@ from patchpulse.labeling.topics_pilot import (
     compare_topics,
     decision_2_test,
     draw_pilot,
+    draw_second,
     halves_stay,
+    maybe_mentions,
+    mentions,
+    no_topic_row,
     pilot_batches,
     read_batch_labels,
     render_decision_2,
     render_pilot,
+    render_second,
     tune_cutoff,
+    tune_topics_cutoff,
 )
-from patchpulse.labeling.topics_v2 import ASKED, join_topics, labels_at, prompt_d1, prompt_d2
+from patchpulse.labeling.topics_v2 import (
+    PILOT_ASKED,
+    TOPICS,
+    DecisionPrompt,
+    labels_at,
+    prompt_d1,
+    prompt_d2,
+    prompt_d3,
+)
 from patchpulse.models.snapshot import Snapshot
 
 SECRET = "SECRET-REVIEW-TEXT-9f2"
@@ -71,15 +85,24 @@ def store(tmp_path: Path) -> ScoreStore:
 # --- the prompt ---------------------------------------------------------------------------------
 
 
-def test_d2_asks_one_question_per_topic_and_defines_each() -> None:
-    prompt = prompt_d2()
-
-    assert len(ASKED) == len(set(ASKED)) == 14  # 13 topics, gameplay in two halves
-    assert list(prompt.questions) == list(ASKED)
-    for code in ASKED:
+@pytest.mark.parametrize(
+    ("prompt", "topics"), [(prompt_d2(), PILOT_ASKED), (prompt_d3(), TOPICS)], ids=["d2", "d3"]
+)
+def test_a_prompt_asks_one_question_per_topic_and_defines_each(
+    prompt: DecisionPrompt, topics: tuple[str, ...]
+) -> None:
+    assert list(prompt.questions) == list(topics)
+    for code in topics:
         assert f"- `{code}`: " in prompt.text
         assert f"`{code}`" in prompt.questions[code]
-    assert not {"platform_policy", "story_world", "gameplay_balance"} & set(ASKED)
+    assert not {"platform_policy", "story_world", "gameplay_balance"} & set(topics)
+
+
+def test_the_new_list_drops_off_topic_for_community_and_enjoyment() -> None:
+    assert len(TOPICS) == len(set(TOPICS)) == 15
+    assert set(PILOT_ASKED) - set(TOPICS) == {"off_topic"}
+    assert set(TOPICS) - set(PILOT_ASKED) == {"community", "enjoyment"}
+    assert "off_topic" not in prompt_d3().text
 
 
 def test_d2_input_ends_with_the_cleaned_review_as_json() -> None:
@@ -103,12 +126,17 @@ def test_d1_is_the_frozen_prompt() -> None:
 D2_DIGEST = "3adaa84de816a0a953fb990c5da3e460a65debd383d79603c013e890eb70305b"
 
 
-def test_d2_is_frozen() -> None:
+D3_DIGEST = "7289bcda3f79f2d4d8ba189542c2cb0ca5a2a979bc096b8bfe2e13baa8fbd3a2"
+
+
+def test_the_prompts_are_frozen() -> None:
     assert prompt_d2().digest == D2_DIGEST
+    assert prompt_d3().digest == D3_DIGEST
 
 
-def test_d2_ends_with_one_newline() -> None:
-    raw = (Path(topics_v2.__file__).parent / "prompts" / "d2.md").read_bytes()
+@pytest.mark.parametrize("name", ["d2", "d3"])
+def test_a_prompt_ends_with_one_newline(name: str) -> None:
+    raw = (Path(topics_v2.__file__).parent / "prompts" / f"{name}.md").read_bytes()
     assert raw.endswith(b"\n")
     assert not raw.endswith(b"\n\n")
 
@@ -121,18 +149,13 @@ def test_labels_at_a_cutoff() -> None:
     assert labels_at(scores, 0.95) == frozenset()
 
 
-def test_the_halves_join_into_one_topic() -> None:
-    assert join_topics(frozenset({"balance_difficulty", "mods"})) == {"gameplay_balance", "mods"}
-    assert join_topics(frozenset({"content"})) == {"content"}
-
-
 def test_label_cells_can_use_another_topic_list() -> None:
-    assert parse_aspects("mods|content", known=ASKED) == {"mods", "content"}
-    assert format_aspects(frozenset({"mods", "content"}), known=ASKED) == "content|mods"
+    assert parse_aspects("mods|content", known=PILOT_ASKED) == {"mods", "content"}
+    assert format_aspects(frozenset({"mods", "content"}), known=PILOT_ASKED) == "content|mods"
     with pytest.raises(ValueError, match="unknown aspect"):
         parse_aspects("mods")
     with pytest.raises(ValueError, match="unknown aspect"):
-        parse_aspects("story_world", known=ASKED)
+        parse_aspects("story_world", known=PILOT_ASKED)
 
 
 # --- the scorer ---------------------------------------------------------------------------------
@@ -148,7 +171,7 @@ def test_scores_are_kept_as_probabilities_and_never_asked_twice(store: ScoreStor
     assert (again.scored, again.cached, again.remaining) == (1, 2, 0)
     assert client.texts == ["a", "b", "c"]
     kept = store.get_many([1, 2, 3], model="m", digest=prompt_d2().digest)
-    assert kept[3] == dict.fromkeys(ASKED, 0.25)
+    assert kept[3] == dict.fromkeys(PILOT_ASKED, 0.25)
     assert store.get_many([1], model="other", digest=prompt_d2().digest) == {}
     assert store.get_many([1], model="m", digest="other") == {}
 
@@ -306,18 +329,22 @@ def write_labels(path: Path, rows: Sequence[tuple[int, str]]) -> Path:
 
 def test_a_batch_file_must_hold_exactly_its_reviews(tmp_path: Path) -> None:
     good = write_labels(tmp_path / "a.csv", [(1, "mods|content"), (2, "none")])
-    assert read_batch_labels(good, [1, 2]) == {1: {"mods", "content"}, 2: frozenset()}
+    assert read_batch_labels(good, [1, 2], known=TOPICS) == {1: {"mods", "content"}, 2: frozenset()}
 
     with pytest.raises(ValueError, match="missing ids"):
-        read_batch_labels(good, [1, 2, 3])
+        read_batch_labels(good, [1, 2, 3], known=TOPICS)
     with pytest.raises(ValueError, match="not in this batch"):
-        read_batch_labels(good, [1])
+        read_batch_labels(good, [1], known=TOPICS)
     twice = write_labels(tmp_path / "b.csv", [(1, "none"), (1, "none")])
     with pytest.raises(ValueError, match="more than once"):
-        read_batch_labels(twice, [1])
+        read_batch_labels(twice, [1], known=TOPICS)
     old = write_labels(tmp_path / "c.csv", [(1, "story_world")])
     with pytest.raises(ValueError, match="review 1: unknown aspect"):
-        read_batch_labels(old, [1])
+        read_batch_labels(old, [1], known=TOPICS)
+    gone = write_labels(tmp_path / "d.csv", [(1, "off_topic")])
+    with pytest.raises(ValueError, match="review 1: unknown aspect"):
+        read_batch_labels(gone, [1], known=TOPICS)
+    assert read_batch_labels(gone, [1], known=PILOT_ASKED) == {1: {"off_topic"}}
 
 
 def labelled(positives: int, *, wrong: int, code: str) -> tuple[dict, dict]:  # type: ignore[type-arg]
@@ -367,6 +394,113 @@ def test_the_pilot_report_holds_counts_only() -> None:
     assert "| mods | 30 | 25 | 0.91 | pass |" in text
     assert "gameplay_balance" in text  # the joined topic is shown beside its halves
     assert "stays one topic" in text
+
+
+# --- the second round ---------------------------------------------------------------------------
+
+
+def second_snapshot() -> Snapshot:
+    texts = {1: "the servers are down again", 2: "best community around", 3: "short", 4: "  "}
+    rows = [
+        {"review_id": i, "appid": i % 3, "language": "english", "text": texts.get(i % 5, "plain")}
+        for i in range(1, 3001)
+    ]
+    games = pd.DataFrame({"appid": [0, 1, 2], "name": ["A", "B", "C"]})
+    return Snapshot(reviews=pd.DataFrame(rows), games=games, patches=pd.DataFrame())
+
+
+def test_the_second_round_draws_new_reviews_with_the_right_words() -> None:
+    sample = draw_second(second_snapshot(), exclude_ids=set(range(1, 501)), seed=1)
+
+    groups = sample["group"].value_counts().to_dict()
+    assert groups == {"online_servers": 100, "community": 100, "random": 100}
+    assert sample["review_id"].nunique() == 300
+    assert sample["review_id"].min() > 500
+    texts = second_snapshot().reviews.set_index("review_id")["text"]
+    of = {name: [texts[i] for i in rows["review_id"]] for name, rows in sample.groupby("group")}
+    assert all("servers" in text for text in of["online_servers"])
+    assert all("community" in text for text in of["community"])
+    assert all(text.strip() for text in of["random"])
+    per_game = sample["appid"].value_counts()
+    assert per_game.max() - per_game.min() <= 3
+    assert draw_second(second_snapshot(), exclude_ids=set(range(1, 501)), seed=1).equals(sample)
+
+
+@pytest.mark.parametrize(
+    ("group", "text", "found"),
+    [
+        ("online_servers", "Servers down", True),
+        ("online_servers", "full of cheaters", True),
+        ("online_servers", "ALWAYS ONLINE", True),
+        ("online_servers", "\u0441\u0435\u0440\u0432\u0435\u0440\u0430", True),  # Russian: servers
+        ("online_servers", "\u0421\u0415\u0420\u0412\u0415\u0420\u0410", True),  # in capitals
+        ("online_servers", "observers and shopping", False),
+        ("community", "Best COMMUNITY ever", True),
+        ("community", "toxic lobby", True),
+        ("community", "great in co-op", True),
+        (
+            "community",
+            "\u0441 \u0434\u0440\u0443\u0437\u044c\u044f\u043c\u0438",
+            True,
+        ),  # with friends
+        ("community", "a friendly cooperative", False),
+    ],
+)
+def test_word_groups(group: str, text: str, found: bool) -> None:
+    assert mentions(group, text) is found
+    if found:  # the quick first pass must let it through
+        assert maybe_mentions(group, pd.Series([text], dtype="str")).all()
+
+
+def test_the_second_cutoff_uses_the_topics_both_prompts_share() -> None:
+    claude: dict[int, frozenset[str]] = {i: frozenset() for i in range(100)}
+    claude |= {i: frozenset({"mods"}) for i in range(20)}
+    claude |= {i: frozenset({"online_servers"}) for i in range(20, 25)}  # too few to count
+    claude |= {i: frozenset({"off_topic"}) for i in range(30, 60)}  # not asked any more
+    scores = {
+        i: {
+            "mods": 0.35 if i < 20 else 0.3 if i > 90 else 0.0,
+            "online_servers": 0.9 if i > 90 else 0.0,
+            "enjoyment": 0.9 if i > 60 else 0.0,  # the pilot has no labels for it
+        }
+        for i in range(100)
+    }
+
+    assert tune_topics_cutoff(claude, scores) == pytest.approx(0.35)
+    sure = {i: {"mods": 1.0 if i < 20 else 0.0} for i in range(100)}
+    assert tune_topics_cutoff(claude, sure) == pytest.approx(0.5)  # among equals, nearest 0.5
+
+
+def test_agreement_on_reviews_with_no_topic() -> None:
+    claude, model = labelled(60, wrong=10, code="mods")
+
+    row = no_topic_row(claude, model)
+
+    assert (row.claude, row.model) == (40, 50)
+    assert row.f1 == pytest.approx(2 * 40 / 90)
+
+
+def test_the_second_report_judges_three_topics_on_the_new_reviews() -> None:
+    old_claude, old_model = labelled(30, wrong=0, code="mods")
+    claude, model = labelled(30, wrong=20, code="online_servers")
+
+    text = render_second(
+        compare_topics(old_claude, old_model, TOPICS),
+        compare_topics(claude, model, TOPICS),
+        no_topic_row(claude, model),
+        pilot_reviews=100,
+        new_reviews=100,
+        cutoff=0.4,
+    )
+
+    assert "| mods | 30 | 30 | 1.00 | pass |" in text
+    assert "| online_servers | 30 | 10 | 0.50 | **fail** |" in text
+    assert "| community | 0 | 0 | 0.00 | too rare to judge |" in text
+    for code in TOPICS:
+        assert text.count(f"| {code} |") == 1
+    assert "| off_topic |" not in text
+    assert "reviews: 0.4." in text
+    assert "no topic: Claude 70, Decision 2 90" in text
 
 
 # --- the Decision 2 test ------------------------------------------------------------------------

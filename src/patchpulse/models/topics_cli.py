@@ -7,6 +7,9 @@
                     what's left; `--smoke` sends one invented review with each key.
     topics report   Write both reports (reports/aspects/) once every answer and label is in.
 
+`--second` on each does the same for the pilot's second round: 300 new reviews for the topic that
+failed and the two new ones, and prompt d3 for them and for the pilot's 500.
+
 `ask` uses the project's key and Seif's two extra ones (KEY_PROJECT1 and KEY_PROJECT2 in .env, never
 in Azure). Limits are per Google project, so each key has its own limiter and its own day count, and
 each stops at `use_fraction` of the daily limit. Everything printed is counts and scores.
@@ -41,19 +44,34 @@ from patchpulse.labeling.topics_pilot import (
     compare_topics,
     decision_2_test,
     draw_pilot,
+    draw_second,
+    no_topic_row,
     pilot_batches,
     read_batch_labels,
     render_decision_2,
     render_pilot,
+    render_second,
+    tune_topics_cutoff,
 )
-from patchpulse.labeling.topics_v2 import DecisionPrompt, labels_at, prompt_d1, prompt_d2
+from patchpulse.labeling.topics_v2 import (
+    PILOT_ASKED,
+    TOPICS,
+    DecisionPrompt,
+    labels_at,
+    prompt_d1,
+    prompt_d2,
+    prompt_d3,
+)
 from patchpulse.models.snapshot import load_snapshot
 
 log = logging.getLogger("patchpulse.models.topics")
 
 PILOT_DIR = "pilot_v2"  # in data/local: its batches hold review text
 PILOT_SEED = 20261222
+SECOND_DIR = "pilot_v2_second"
+SECOND_SEED = 20261223
 PILOT_REPORT = Path("reports") / "aspects" / "topics-v2-pilot.md"
+SECOND_REPORT = Path("reports") / "aspects" / "topics-v2-second-round.md"
 DECISION_REPORT = Path("reports") / "aspects" / "decision-2.md"
 MAX_UNANSWERED = 0.01  # content Google blocks; more than this and a report would mislead
 
@@ -67,15 +85,17 @@ def register(commands: Any) -> None:
     only = ask.add_mutually_exclusive_group()
     only.add_argument("--check", action="store_true", help="send nothing; print what's left")
     only.add_argument("--smoke", action="store_true", help="one invented review with each key")
-    sub.add_parser("report", help="write the pilot and Decision 2 reports")
+    report = sub.add_parser("report", help="write the pilot and Decision 2 reports")
+    for command in (draw, ask, report):
+        command.add_argument("--second", action="store_true", help="the pilot's second round")
 
 
 def run(args: argparse.Namespace, settings: LabSettings) -> int:
     if args.topics_command == "draw":
-        return _draw(settings, force=args.force)
+        return _draw(settings, force=args.force, second=args.second)
     if args.topics_command == "report":
-        return _report(settings)
-    return _smoke(settings) if args.smoke else _ask(settings, check=args.check)
+        return _report_second(settings) if args.second else _report(settings)
+    return _smoke(settings) if args.smoke else _ask(settings, check=args.check, second=args.second)
 
 
 def _refuse(message: str) -> int:
@@ -87,23 +107,33 @@ def _pilot(settings: LabSettings) -> Path:
     return settings.data_dir / PILOT_DIR
 
 
-def _draw(settings: LabSettings, *, force: bool) -> int:
-    folder = _pilot(settings)
+def _second(settings: LabSettings) -> Path:
+    return settings.data_dir / SECOND_DIR
+
+
+def _draw(settings: LabSettings, *, force: bool, second: bool) -> int:
+    folder = _second(settings) if second else _pilot(settings)
+    if second and not (_pilot(settings) / "sample.csv").exists():
+        return _refuse("draw the pilot first: patchpulse-ml topics draw")
     if (folder / "sample.csv").exists() and not force:
-        return _refuse("the pilot is already drawn; --force would orphan its labels")
+        return _refuse(f"{folder.name} is already drawn; --force would orphan its labels")
     snapshot = load_snapshot(settings.data_dir)
     exclude = {int(i) for i in pd.read_csv(settings.gold_dir / SAMPLE_FILE)["review_id"]}
     silver = settings.data_dir / SILVER_DIR / IDS_FILE
     if silver.exists():
         exclude |= {int(i) for i in pd.read_parquet(silver)["review_id"]}
-    sample = draw_pilot(snapshot, exclude_ids=exclude, seed=PILOT_SEED)
+    if second:
+        exclude |= {int(i) for i in pd.read_csv(_pilot(settings) / "sample.csv")["review_id"]}
+        sample = draw_second(snapshot, exclude_ids=exclude, seed=SECOND_SEED)
+    else:
+        sample = draw_pilot(snapshot, exclude_ids=exclude, seed=PILOT_SEED)
     folder.mkdir(parents=True, exist_ok=True)
     batches = pilot_batches(sample)
     for number, ids in enumerate(batches, start=1):
         export_batch(sample, snapshot, ids, folder / f"batch-{number}.jsonl")
     sample.to_csv(folder / "sample.csv", index=False, lineterminator="\n")
     groups = ", ".join(f"{name} {n}" for name, n in sample["group"].value_counts().items())
-    print(f"pilot: {len(sample)} reviews in {len(batches)} batches ({groups}); {folder}")
+    print(f"{folder.name}: {len(sample)} reviews in {len(batches)} batches ({groups}); {folder}")
     return 0
 
 
@@ -161,14 +191,24 @@ def _jobs(settings: LabSettings) -> list[_Job]:
     ]
 
 
+def _second_jobs(settings: LabSettings) -> list[_Job]:
+    pilot = pd.read_csv(_pilot(settings) / "sample.csv")["review_id"]
+    new = pd.read_csv(_second(settings) / "sample.csv")["review_id"]
+    return [
+        _Job(DECISION_2, prompt_d3(), "pilot", tuple(int(i) for i in pilot)),
+        _Job(DECISION_2, prompt_d3(), "new reviews", tuple(int(i) for i in new)),
+    ]
+
+
 def _store(settings: LabSettings) -> ScoreStore:
     return ScoreStore(settings.data_dir / SCORES_FILE)
 
 
-def _ask(settings: LabSettings, *, check: bool) -> int:
-    if not (_pilot(settings) / "sample.csv").exists():
-        return _refuse("draw the pilot first: patchpulse-ml topics draw")
-    jobs, store = _jobs(settings), _store(settings)
+def _ask(settings: LabSettings, *, check: bool, second: bool) -> int:
+    if not ((_second(settings) if second else _pilot(settings)) / "sample.csv").exists():
+        what = "topics draw --second" if second else "topics draw"
+        return _refuse(f"draw the reviews first: patchpulse-ml {what}")
+    jobs, store = _second_jobs(settings) if second else _jobs(settings), _store(settings)
     if check:
         print(f"{len(_keys(settings))} keys")
         for job in jobs:
@@ -204,7 +244,7 @@ def _ask(settings: LabSettings, *, check: bool) -> int:
 
 def _smoke(settings: LabSettings) -> int:
     model = load_model_config().candidates[DECISION_2]
-    prompt = prompt_d2()
+    prompt = prompt_d3()
     review = ReviewIn(0, "An Invented Game", False, SMOKE_REVIEW)
     failed = False
     for number, client in enumerate(_clients(settings, model), start=1):
@@ -219,31 +259,69 @@ def _smoke(settings: LabSettings) -> int:
     return 1 if failed else 0
 
 
-def _report(settings: LabSettings) -> int:
-    folder = _pilot(settings)
-    if not (folder / "sample.csv").exists():
-        return _refuse("draw the pilot first: patchpulse-ml topics draw")
-    jobs, store = _jobs(settings), _store(settings)
+def _answers(
+    settings: LabSettings, jobs: Sequence[_Job], command: str
+) -> list[Mapping[int, Mapping[str, float]]]:
+    """Each job's stored probabilities; ValueError when too many are missing."""
+    store = _store(settings)
     answers: list[Mapping[int, Mapping[str, float]]] = []
     for job in jobs:
         found = store.get_many(job.ids, model=job.model, digest=job.prompt.digest)
         if len(job.ids) - len(found) > MAX_UNANSWERED * len(job.ids):
-            return _refuse(
+            raise ValueError(
                 f"{job.what}: {len(found)} of {len(job.ids)} answered by {job.model}; run "
-                "patchpulse-ml topics ask first"
+                f"patchpulse-ml {command} first"
             )
         answers.append(found)
-    new_gold, old_test, pilot = answers
+    return answers
+
+
+def _claude_labels(folder: Path, known: Sequence[str]) -> dict[int, frozenset[str]]:
     claude: dict[int, frozenset[str]] = {}
     batches: Sequence[Sequence[int]] = pilot_batches(pd.read_csv(folder / "sample.csv"))
     for number, ids in enumerate(batches, start=1):
         path = folder / f"labels-{number}.csv"
         if not path.exists():
-            return _refuse(f"{path} is missing: Claude's labels for batch {number}")
-        try:
-            claude |= read_batch_labels(path, ids)
-        except ValueError as error:
-            return _refuse(str(error))
+            raise ValueError(f"{path} is missing: Claude's labels for batch {number}")
+        claude |= read_batch_labels(path, ids, known=known)
+    return claude
+
+
+def _report_second(settings: LabSettings) -> int:
+    if not (_second(settings) / "sample.csv").exists():
+        return _refuse("draw the reviews first: patchpulse-ml topics draw --second")
+    try:
+        old, new = _answers(settings, _second_jobs(settings), "topics ask --second")
+        claude_old = _claude_labels(_pilot(settings), PILOT_ASKED)
+        claude_new = _claude_labels(_second(settings), TOPICS)
+    except ValueError as error:
+        return _refuse(str(error))
+    cutoff = tune_topics_cutoff(claude_old, old)
+    model_old = {i: labels_at(p, cutoff) for i, p in old.items()}
+    model_new = {i: labels_at(p, cutoff) for i, p in new.items()}
+    text = render_second(
+        compare_topics(claude_old, model_old, TOPICS),
+        compare_topics(claude_new, model_new, TOPICS),
+        no_topic_row(claude_new, model_new),
+        pilot_reviews=len(claude_old),
+        new_reviews=len(claude_new),
+        cutoff=cutoff,
+    )
+    SECOND_REPORT.parent.mkdir(parents=True, exist_ok=True)
+    SECOND_REPORT.write_text(text, encoding="utf-8", newline="\n")
+    print(text)
+    return 0
+
+
+def _report(settings: LabSettings) -> int:
+    folder = _pilot(settings)
+    if not (folder / "sample.csv").exists():
+        return _refuse("draw the pilot first: patchpulse-ml topics draw")
+    try:
+        new_gold, old_test, pilot = _answers(settings, _jobs(settings), "topics ask")
+        claude = _claude_labels(folder, PILOT_ASKED)
+    except ValueError as error:
+        return _refuse(str(error))
     truth = read_labels(settings.gold_dir / CLAUDE_LABELS_FILE)
     split = _gold_split(settings)
     result = decision_2_test(

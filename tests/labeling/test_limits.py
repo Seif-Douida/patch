@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 from datetime import UTC, datetime, timedelta
+from itertools import pairwise
 from pathlib import Path
 
 import pytest
@@ -72,6 +73,49 @@ def test_settled_tokens_replace_the_estimate(tmp_path: Path) -> None:
     pacer.acquire(6_000)
 
     assert clock.slept == []
+
+
+def even(**limits: int) -> ModelConfig:
+    return model(**limits).model_copy(update={"even_pace": True})
+
+
+def test_even_pace_spreads_a_minutes_requests_over_the_minute(tmp_path: Path) -> None:
+    # Google refuses a burst of near-identical requests well inside the per-minute limits
+    # (22 Dec 2026: after about 11 requests in 4 seconds on each key).
+    clock = FakeClock(START)
+    pacer = limiter(tmp_path, clock, even())  # 8,000 tokens a minute
+    sent = []
+
+    for _ in range(20):
+        pacer.acquire(1_250)  # the estimate; Google counts 1,000: an eighth of the minute's tokens
+        sent.append((clock.now - START).total_seconds())
+        pacer.settle(1_000)
+
+    assert sent[:4] == [0, 7.5, 15, 22.5]
+    gaps = [after - before for before, after in pairwise(sent)]
+    assert min(gaps) >= 7.5
+    assert max(gaps) <= 15  # the minute's window still counts the estimate, so one turn is missed
+
+
+def test_even_pace_follows_the_request_limit_when_tokens_are_few(tmp_path: Path) -> None:
+    clock = FakeClock(START)
+    pacer = limiter(tmp_path, clock, even(rpm=4))  # 2 requests a minute
+
+    pacer.acquire(10)
+    pacer.acquire(10)
+
+    assert clock.now - START == timedelta(seconds=30)
+
+
+def test_even_pace_never_delays_a_request_that_comes_late_enough(tmp_path: Path) -> None:
+    clock = FakeClock(START)
+    pacer = limiter(tmp_path, clock, even())
+
+    pacer.acquire(2_000)
+    clock.sleep(20)  # Google took longer than the 15 s the tokens are worth
+    pacer.acquire(2_000)
+
+    assert clock.slept == [20]
 
 
 def test_a_request_larger_than_the_minute_budget_is_refused(tmp_path: Path) -> None:

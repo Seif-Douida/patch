@@ -15,6 +15,18 @@ examples there. Decision 2 then replaces Decision 1 unless the paired 95% interv
 minus Decision 1) in macro-F1 lies entirely below 0. That is measured on gold test, which the
 cut-off never saw, with Decision 1 as the nightly uses it (0.5).
 
+**Second round** (22 Dec 2026, rules fixed before its first request). `online_servers` and
+`off_topic` failed the pilot. Decision 2 said yes too often: the cut-off had been tuned for prompt
+d1, and with d2 it gave 14% more labels than Claude. Seif then changed the list: `off_topic` goes,
+`community` and `enjoyment` come in. So:
+
+- Prompt d3 asks about the new list, with clearer border rules.
+- The cut-off is tuned on the pilot's 500 reviews, over the topics both prompts share that have at
+  least 15 examples.
+- `online_servers`, `community` and `enjoyment` are judged on 300 new reviews: 100 with server
+  words, 100 with community words, 100 random. Same pass mark, 0.80. The other topics must still
+  pass on the pilot.
+
 The reports hold counts and scores only: no ids, no text.
 """
 
@@ -33,7 +45,7 @@ from patchpulse.labeling.bakeoff import BAKEOFF_SEED, aspect_matrix, macro_f1_sc
 from patchpulse.labeling.decision_labeller import YES_CUTOFF
 from patchpulse.labeling.gold import _equal_allocation
 from patchpulse.labeling.taxonomy import ASPECTS, parse_aspects
-from patchpulse.labeling.topics_v2 import ASKED, HALVES, JOINED, labels_at
+from patchpulse.labeling.topics_v2 import HALVES, JOINED, PILOT_ASKED, TOPICS, labels_at
 from patchpulse.models.metrics import macro_f1, paired_bootstrap_ci, prf
 from patchpulse.models.snapshot import Snapshot
 
@@ -47,6 +59,10 @@ PASS_F1 = 0.80
 MIN_POSITIVES = 15
 TUNING_POSITIVES = 8  # an aspect with fewer gold dev examples has no say in the cut-off
 CUTOFFS = tuple(round(step * 0.05, 2) for step in range(1, 20))
+
+JUDGED_NEW = ("online_servers", "community", "enjoyment")  # on the second round's reviews
+WORD_REVIEWS = 100  # per group of words
+MORE_RANDOM_REVIEWS = 100
 
 _KEYWORDS = {
     "access_drm": re.compile(
@@ -65,6 +81,31 @@ _KEYWORDS = {
         re.IGNORECASE,
     ),
 }
+
+# The escapes are Russian: "server" and "friends", with any ending.
+_WORDS = {
+    "online_servers": re.compile(
+        r"\bservers?\b|\bmatch-?making\b|\bnetcode\b|\bdisconnect|\bcheaters?\b|\bhackers?\b|"
+        r"\bping\b|\bcross-?play\b|\balways[- ]online\b|\bserveurs?\b|\bservidor|"
+        "\\b\u0441\u0435\u0440\u0432\u0435\u0440|服务器|外挂|匹配",
+        re.IGNORECASE,
+    ),
+    "community": re.compile(
+        r"\bcommunit(?:y|ies)\b|\bfriends\b|\bco-?op\b|\btoxic|\bgriefers?\b|\bcommunauté\b|"
+        r"\bamis\b|\bfreunden?\b|\bcomuni(?:dad|dade)\b|\bamigos\b|"
+        "\\b\u0434\u0440\u0443\u0437\u044c|社区|朋友|联机|开黑",
+        re.IGNORECASE,
+    ),
+}
+
+
+def mentions(group: str, text: str) -> bool:
+    return _WORDS[group].search(text) is not None
+
+
+def maybe_mentions(group: str, texts: pd.Series[str]) -> pd.Series[bool]:
+    """A quick first pass with Arrow's engine: the same words anywhere, even inside others."""
+    return texts.str.contains(_WORDS[group].pattern.replace(r"\b", ""), case=False)
 
 
 def keyword_groups(text: str) -> set[str]:
@@ -100,6 +141,26 @@ def draw_pilot(snapshot: Snapshot, *, exclude_ids: Iterable[int], seed: int) -> 
     return sample.assign(group=[groups[int(i)] for i in sample["review_id"]])
 
 
+def draw_second(snapshot: Snapshot, *, exclude_ids: Iterable[int], seed: int) -> pd.DataFrame:
+    """The second round's reviews, as `draw_pilot` gives them: two groups of words, then random."""
+    reviews = snapshot.reviews
+    usable = reviews[
+        ~reviews["review_id"].isin(set(exclude_ids)) & (reviews["text"].str.strip() != "")
+    ]
+    rng = np.random.default_rng(seed)
+    groups: dict[int, str] = {}
+    for group in _WORDS:
+        left = usable[~usable["review_id"].isin(set(groups))]
+        maybe = left[maybe_mentions(group, left["text"])]
+        matches = maybe[[mentions(group, str(text)) for text in maybe["text"]]]
+        groups |= dict.fromkeys(_draw(matches, WORD_REVIEWS, rng), group)
+    left = usable[~usable["review_id"].isin(set(groups))]
+    groups |= dict.fromkeys(_draw(left, MORE_RANDOM_REVIEWS, rng), "random")
+    sample = usable[usable["review_id"].isin(set(groups))][["review_id", "appid", "language"]]
+    sample = sample.sort_values("review_id").reset_index(drop=True)
+    return sample.assign(group=[groups[int(i)] for i in sample["review_id"]])
+
+
 def pilot_batches(sample: pd.DataFrame) -> list[list[int]]:
     """Batches of 100 for the annotators, mixing the groups (a seeded shuffle)."""
     ids = sorted(int(i) for i in sample["review_id"])
@@ -107,7 +168,9 @@ def pilot_batches(sample: pd.DataFrame) -> list[list[int]]:
     return [sorted(order[i : i + BATCH_SIZE]) for i in range(0, len(order), BATCH_SIZE)]
 
 
-def read_batch_labels(path: Path, expected_ids: Sequence[int]) -> dict[int, frozenset[str]]:
+def read_batch_labels(
+    path: Path, expected_ids: Sequence[int], *, known: Sequence[str]
+) -> dict[int, frozenset[str]]:
     """An annotator's `id,aspects,reason` file, refused unless it holds exactly its batch."""
     rows = pd.read_csv(path, dtype=str, keep_default_na=False)
     ids = [int(i) for i in rows["id"]]
@@ -120,7 +183,7 @@ def read_batch_labels(path: Path, expected_ids: Sequence[int]) -> dict[int, froz
     labels: dict[int, frozenset[str]] = {}
     for review_id, cell in zip(ids, rows["aspects"], strict=True):
         try:
-            labels[review_id] = parse_aspects(cell, known=ASKED)
+            labels[review_id] = parse_aspects(cell, known=known)
         except ValueError as error:
             raise ValueError(f"{path.name}: review {review_id}: {error}") from None
     return labels
@@ -142,12 +205,14 @@ class TopicRow:
 
 
 def compare_topics(
-    claude: Mapping[int, frozenset[str]], model: Mapping[int, frozenset[str]]
+    claude: Mapping[int, frozenset[str]],
+    model: Mapping[int, frozenset[str]],
+    topics: Sequence[str] = PILOT_ASKED,
 ) -> list[TopicRow]:
-    """One row per topic asked, then one per joined topic. A review the model has no answer for
-    counts as no topic."""
+    """One row per topic, then one per joined topic. A review the model has no answer for counts
+    as no topic."""
     rows = []
-    for code, parts in [*((c, (c,)) for c in ASKED), *JOINED.items()]:
+    for code, parts in [*((c, (c,)) for c in topics), *JOINED.items()]:
         a = {i for i, codes in claude.items() if codes & set(parts)}
         b = {i for i in claude if model.get(i, frozenset()) & set(parts)}
         f1 = 2 * len(a & b) / (len(a) + len(b)) if a or b else 0.0
@@ -159,8 +224,19 @@ def halves_stay(rows: Sequence[TopicRow]) -> bool:
     return all(row.passes is True for row in rows if row.code in HALVES)
 
 
-def render_pilot(rows: Sequence[TopicRow], *, n: int, cutoff: float) -> str:
+def _verdict_table(rows: Iterable[TopicRow]) -> list[str]:
     verdicts = {True: "pass", False: "**fail**", None: "too rare to judge"}
+    return [
+        "| Topic | Claude | Decision 2 | F1 | Verdict |",
+        "|---|---|---|---|---|",
+        *(
+            f"| {r.code} | {r.claude} | {r.model} | {r.f1:.2f} | {verdicts[r.passes]} |"
+            for r in rows
+        ),
+    ]
+
+
+def render_pilot(rows: Sequence[TopicRow], *, n: int, cutoff: float) -> str:
     lines = [
         f"# Topics v2 pilot ({n} reviews)",
         "",
@@ -171,12 +247,7 @@ def render_pilot(rows: Sequence[TopicRow], *, n: int, cutoff: float) -> str:
         f"Rule fixed before the run: a topic passes at an F1 of {PASS_F1:.2f} or more between the "
         "two labellers.",
         "",
-        "| Topic | Claude | Decision 2 | F1 | Verdict |",
-        "|---|---|---|---|---|",
-    ]
-    asked = [row for row in rows if row.code not in JOINED]
-    lines += [
-        f"| {r.code} | {r.claude} | {r.model} | {r.f1:.2f} | {verdicts[r.passes]} |" for r in asked
+        *_verdict_table(row for row in rows if row.code not in JOINED),
     ]
     lines += ["", "Joined, for comparison:", "", "| Topic | Claude | Decision 2 | F1 |"]
     lines += ["|---|---|---|---|"]
@@ -185,6 +256,74 @@ def render_pilot(rows: Sequence[TopicRow], *, n: int, cutoff: float) -> str:
     ]
     outcome = "is split in two" if halves_stay(rows) else "stays one topic"
     lines += ["", f"Gameplay and balance **{outcome}**: a split needs both halves to pass.", ""]
+    return "\n".join(lines)
+
+
+def no_topic_row(
+    claude: Mapping[int, frozenset[str]], model: Mapping[int, frozenset[str]]
+) -> TopicRow:
+    """How well the labellers agree on the reviews that name no topic."""
+    a = {i for i, codes in claude.items() if not codes}
+    b = {i for i in claude if not model.get(i, frozenset())}
+    f1 = 2 * len(a & b) / (len(a) + len(b)) if a or b else 0.0
+    return TopicRow("no topic", len(a), len(b), f1)
+
+
+def tune_topics_cutoff(
+    claude: Mapping[int, frozenset[str]], scores: Mapping[int, Mapping[str, float]]
+) -> float:
+    """The cut-off with the best mean F1 against Claude's pilot labels, over the topics of both
+    prompts with enough examples; among equals, the one nearest 0.5."""
+    shared = [code for code in TOPICS if code in PILOT_ASKED]
+
+    def score(cutoff: float) -> float:
+        model = {i: labels_at(p, cutoff) for i, p in scores.items()}
+        rows = compare_topics(claude, model, shared)
+        f1 = [row.f1 for row in rows if row.code in shared and row.claude >= MIN_POSITIVES]
+        if not f1:
+            raise ValueError(f"no topic has {MIN_POSITIVES} examples in the pilot")
+        return sum(f1) / len(f1)
+
+    return max(CUTOFFS, key=lambda c: (round(score(c), 9), -abs(c - 0.5)))
+
+
+def render_second(
+    pilot: Sequence[TopicRow],
+    new: Sequence[TopicRow],
+    no_topic: TopicRow,
+    *,
+    pilot_reviews: int,
+    new_reviews: int,
+    cutoff: float,
+) -> str:
+    lines = [
+        "# Topics v2 pilot: second round",
+        "",
+        "`online_servers` and `off_topic` failed the pilot (`topics-v2-pilot.md`): Decision 2 said "
+        "yes too often, with a cut-off tuned for another prompt. The list then changed: "
+        "`off_topic` is gone, `community` and `enjoyment` are new. Prompt d3 asks about the new "
+        f"list, and the cut-off is tuned again, on the pilot's {pilot_reviews} reviews: {cutoff}.",
+        "",
+        f"Rules fixed before the run: `online_servers` and the two new topics are judged on "
+        f"{new_reviews} new reviews ({WORD_REVIEWS} with server words, {WORD_REVIEWS} with "
+        f"community words, {MORE_RANDOM_REVIEWS} random) that the cut-off wasn't tuned on, at the "
+        f"same F1 of {PASS_F1:.2f}. Reviews picked by their words make agreement read a little "
+        "high. The other topics must still pass on the pilot.",
+        "",
+        f"## On {new_reviews} new reviews",
+        "",
+        *_verdict_table(row for row in new if row.code in JUDGED_NEW),
+        "",
+        f"Reviews that name no topic: Claude {no_topic.claude}, Decision 2 {no_topic.model}, "
+        f"F1 {no_topic.f1:.2f}.",
+        "",
+        f"## On the pilot's {pilot_reviews} reviews",
+        "",
+        "The cut-off was tuned on these same reviews, so the scores read slightly high.",
+        "",
+        *_verdict_table(r for r in pilot if r.code in TOPICS and r.code not in JUDGED_NEW),
+        "",
+    ]
     return "\n".join(lines)
 
 

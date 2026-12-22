@@ -13,7 +13,7 @@ import pytest
 from patchpulse.config import LabSettings, Settings
 from patchpulse.labeling.gold import AUDIT_FILE, CLAUDE_LABELS_FILE, SAMPLE_FILE
 from patchpulse.labeling.taxonomy import ASPECTS
-from patchpulse.labeling.topics_v2 import ASKED
+from patchpulse.labeling.topics_v2 import PILOT_ASKED
 from patchpulse.models import topics_cli
 from patchpulse.models.cli import main
 from patchpulse.models.snapshot import Snapshot
@@ -25,6 +25,7 @@ KEYS = {
     "KEY_PROJECT2": "fake-two",
 }
 TEXT = "SECRET-TEXT"
+WORDS = ("mods", "devs", "psn", "servers", "community")
 
 
 def snapshot() -> Snapshot:
@@ -34,7 +35,7 @@ def snapshot() -> Snapshot:
             "appid": i % 3,
             "language": "english",
             "voted_up": True,
-            "text": f"{TEXT} {i} " + ("mods" if i % 5 == 0 else "devs" if i % 5 == 1 else "psn"),
+            "text": f"{TEXT} {i} " + WORDS[i % 5],
         }
         for i in range(1, 1201)
     ]
@@ -193,5 +194,48 @@ def test_report_needs_every_answer_and_label(
     assert "| content | 500 | 500 | 1.00 | pass |" in pilot
     assert "**Switch**" in decision
     assert TEXT not in pilot + decision
-    assert len(ASKED) == 14
+    assert len(PILOT_ASKED) == 14
     assert len(ASPECTS) == 10
+
+
+def label_all(folder: Path, batches: int, topic: str) -> None:
+    for k in range(1, batches + 1):
+        lines = (folder / f"batch-{k}.jsonl").read_text("utf-8").splitlines()
+        rows = [f"{json.loads(line)['id']},{topic},why" for line in lines]
+        (folder / f"labels-{k}.csv").write_text(
+            "\n".join(["id,aspects,reason", *rows]), encoding="utf-8"
+        )
+
+
+def test_the_second_round_asks_the_new_prompt_about_old_and_new_reviews(
+    lab: list[httpx2.Request], tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    folder = tmp_path / "data" / "local" / topics_cli.SECOND_DIR
+    assert main(["topics", "draw", "--second"]) == 2  # the pilot comes first
+    main(["topics", "draw"])
+
+    assert main(["topics", "draw", "--second"]) == 0
+    sample = pd.read_csv(folder / "sample.csv")
+    pilot = pd.read_csv(pilot_dir(tmp_path) / "sample.csv")
+    assert not set(sample["review_id"]) & (set(pilot["review_id"]) | set(range(1, 61)))
+    assert main(["topics", "draw", "--second"]) == 2
+    assert main(["topics", "report", "--second"]) == 2
+    capsys.readouterr()
+
+    assert main(["topics", "ask", "--second", "--check"]) == 0
+    out = capsys.readouterr().out
+    assert "gemini-decision-2, prompt d3, pilot: 0 of 500 answered" in out
+    assert f"gemini-decision-2, prompt d3, new reviews: 0 of {len(sample)} answered" in out
+    assert lab == []
+
+    assert main(["topics", "ask", "--second"]) == 0
+    assert len(lab) == 500 + len(sample)
+
+    label_all(pilot_dir(tmp_path), 5, "content")
+    label_all(folder, len(list(folder.glob("batch-*.jsonl"))), "online_servers")
+    assert main(["topics", "report", "--second"]) == 0
+    report = (tmp_path / topics_cli.SECOND_REPORT).read_text("utf-8")
+    assert "| content | 500 | 500 | 1.00 | pass |" in report
+    assert f"| online_servers | {len(sample)} | 0 | 0.00 | **fail** |" in report
+    assert TEXT not in report
+    assert not (tmp_path / topics_cli.PILOT_REPORT).exists()  # the first result stays as it was

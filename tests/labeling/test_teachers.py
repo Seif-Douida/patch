@@ -195,6 +195,7 @@ def test_repo_config_decision_2_leaves_a_tenth_of_each_projects_quota() -> None:
     assert (decision.provider, decision.id) == ("decisions", "gemini-decision-2")
     assert (decision.rpm, decision.tpm, decision.rpd) == (200, 50_000, 10_000)
     assert decision.share(decision.rpd) == 9_000
+    assert decision.even_pace  # Google refuses its bursts of near-identical requests
 
 
 def test_a_spotcheck_labeller_must_be_a_candidate(tmp_path: Path) -> None:
