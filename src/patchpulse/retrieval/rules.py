@@ -8,11 +8,9 @@ from __future__ import annotations
 MIN_WORDS = 20
 CHAR_LANGUAGES = ("schinese", "tchinese", "japanese", "thai")
 MIN_CHARS = 40
-# Spec §6.3: each game's 40,000 most recent eligible reviews, plus every eligible review within
-# 30 days either side of a treatment-candidate patch or of the game's launch.
-CAP_PER_GAME = 40_000
-PATCH_WINDOW_DAYS = 30
-INDEX_RULES_VERSION = "r1"
+# r1 kept a game's 40,000 latest eligible reviews and those around its patches and its launch, to
+# fit a 1 GB cluster. r2 (23 Dec 2026) keeps every eligible review of a tracked game.
+INDEX_RULES_VERSION = "r2"
 
 # core.review_index's columns (design D1/D2), in the order they're written.
 INDEX_COLUMNS = (

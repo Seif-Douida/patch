@@ -175,7 +175,7 @@ def stored_news_without(connection: Connection, version: str) -> list[NewsItem]:
         )
         .where(news.c.gid.not_in(labelled))
         .order_by(news.c.published_at, news.c.gid)
-    )
+    ).all()
     return [
         NewsItem(
             gid=row.gid,
@@ -310,11 +310,13 @@ def last_count_days(connection: Connection) -> dict[int, date]:
     seed's (the history fetched once by the donor-history workflow)."""
     stored = tables.steam_review_daily
     query = select(stored.c.appid, func.max(stored.c.day)).group_by(stored.c.appid)
-    last = {int(appid): day for appid, day in connection.execute(query)}
+    last = {int(appid): day for appid, day in connection.execute(query).all()}
     seeded = connection.execute(text("SELECT OBJECT_ID(N'core.donor_daily_counts', N'U')"))
     if seeded.scalar() is not None:
         seed = _DONOR_SEED
-        rows = connection.execute(select(seed.c.appid, func.max(seed.c.day)).group_by(seed.c.appid))
+        rows = connection.execute(
+            select(seed.c.appid, func.max(seed.c.day)).group_by(seed.c.appid)
+        ).all()
         for appid, day in rows:
             last[int(appid)] = max(day, last.get(int(appid), day))
     return last

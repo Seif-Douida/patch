@@ -1,5 +1,6 @@
-"""Embedding the index set on Seif's machine (plan Task 6, design D4): once per candidate for the
-eval, with the int8 file the nightly job and the queries use.
+"""Embedding the index set on Seif's machine (plan Task 6, design D4), with the int8 file the
+nightly job and the queries use: once per candidate for the eval, and what the server lacks after a
+large backlog (retrieval/load.py).
 
 Vectors are cached in `data/local/embeddings/<name>-<model sha8>-<cleaning>/`, keyed by review id
 and version: an edited review is embedded again, the rest reused. Another model file or another
@@ -61,18 +62,31 @@ class EmbeddingCache:
     def _chunks(self) -> list[Path]:
         return sorted(self.directory.glob("chunk-*.npz")) if self.directory.is_dir() else []
 
-    def load(self) -> tuple[NDArray[np.int64], NDArray[np.int64], NDArray[np.float32]]:
+    def versions(self) -> dict[int, int]:
+        """Each review's version at its latest vector, without reading the vectors."""
+        held: dict[int, int] = {}
+        for path in self._chunks():
+            with np.load(path) as chunk:
+                held.update(zip(chunk["ids"].tolist(), chunk["versions"].tolist(), strict=True))
+        return held
+
+    def load(
+        self, only: NDArray[np.int64] | None = None
+    ) -> tuple[NDArray[np.int64], NDArray[np.int64], NDArray[np.float32]]:
         """(ids, versions, vectors), sorted by id. A review in several chunks (an edit) keeps the
-        vector of the latest chunk."""
+        vector of the latest chunk. With `only`, those reviews' alone: a million vectors take
+        1.5 GB."""
         if not self._chunks():
             empty = np.zeros(0, dtype=np.int64)
             return empty, empty.copy(), np.zeros((0, self.dims), dtype=np.float32)
         ids, versions, vectors = [], [], []
         for path in self._chunks():
             with np.load(path) as chunk:
-                ids.append(chunk["ids"])
-                versions.append(chunk["versions"])
-                vectors.append(chunk["vectors"])
+                held = chunk["ids"]
+                wanted = np.ones(len(held), dtype=bool) if only is None else np.isin(held, only)
+                ids.append(held[wanted])
+                versions.append(chunk["versions"][wanted])
+                vectors.append(chunk["vectors"][wanted])
         all_ids = np.concatenate(ids)
         # The last occurrence of each id: unique over the reversed array, then back to positions.
         _, last = np.unique(all_ids[::-1], return_index=True)
@@ -110,8 +124,7 @@ def embed_index_set(
     index = snapshot.index.sort_values("review_id")
     ids = np.asarray(index["review_id"], dtype=np.int64)
     versions = version_seconds(index["version"])
-    cached_ids, cached_versions, _ = cache.load()
-    cached = dict(zip(cached_ids.tolist(), cached_versions.tolist(), strict=True))
+    cached = cache.versions()
     todo = np.array(
         [
             cached.get(rid) != version

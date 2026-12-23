@@ -1,11 +1,15 @@
-"""Loading a collection from the laptop (plan Task 7, design D4): the eval's local collections, and
-the upload of the pinned encoder's collection to the free cluster (plan Task 17), which then
-points the alias at it.
+"""Loading a collection from the laptop (plan Task 7, design D4), in batches Qdrant confirms
+(`wait=True`), with vectors from the embedding cache that must be of each review's version.
 
-Points go up in id order, in batches Qdrant confirms (`wait=True`). A progress file records the
-last confirmed id for this index set (a hash of its ids and versions), so a rerun after a stop
-resumes there and a new pull starts over; the same ids make a full rerun safe.
-Vectors come from the embedding cache and must be of each review's current version.
+- **The eval's local collections** take the whole index set, in id order. A progress file records
+  the last confirmed id for this index set (a hash of its ids and versions), so a rerun after a
+  stop resumes there and a new pull starts over.
+- **The server's collection** takes what it lacks (`upload_collection`): the first upload, or a
+  backlog the nights would need weeks for, at the ~12 reviews a second pp-nightly embeds. The
+  collection itself says what's missing, so a stop at any point resumes. It works from the pulled
+  snapshot and never wakes Azure SQL; the next night records the new points in its mirror
+  (`sync.adopt`). A point already there at the snapshot's version or a newer one is left alone:
+  the nights keep its fields.
 """
 
 from __future__ import annotations
@@ -15,23 +19,25 @@ import json
 import logging
 import time
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any, Protocol, cast
 
 import numpy as np
 import pandas as pd
+from qdrant_client import QdrantClient
 
 from patchpulse.models.snapshot import Snapshot
 from patchpulse.models.text import clean_text
-from patchpulse.retrieval.embed import EmbeddingCache, version_seconds
-from patchpulse.retrieval.embedders import MODEL_FILE, read_manifest
+from patchpulse.retrieval.embed import EmbeddingCache, embed_index_set, version_seconds
+from patchpulse.retrieval.embedders import MODEL_FILE, PassageEmbedder, read_manifest
 from patchpulse.retrieval.points import to_point
 from patchpulse.retrieval.qdrant import ensure_collection, point_alias
 
 log = logging.getLogger("patchpulse.retrieval")
 
 BATCH = 256
+SCROLL_PAGE = 5_000
 
 
 class Upserter(Protocol):
@@ -69,10 +75,11 @@ def load_collection(
     vectors. Refuses a review whose cached vector is of another version."""
     started = time.perf_counter()
     ordered = rows.sort_values("review_id").reset_index(drop=True)
-    cached_ids, cached_versions, vectors = cache.load()
+    wanted = np.asarray(ordered["review_id"], dtype=np.int64)
+    cached_ids, cached_versions, vectors = cache.load(wanted)
     position = {int(rid): i for i, rid in enumerate(cached_ids.tolist())}
     versions = version_seconds(ordered["version"])
-    digest = hashlib.sha256(np.asarray(ordered["review_id"], dtype=np.int64).tobytes())
+    digest = hashlib.sha256(wanted.tobytes())
     digest.update(versions.tobytes())
     resume = {
         "collection": collection,
@@ -120,37 +127,52 @@ def _cache(model_dir: Path, data_dir: Path) -> tuple[EmbeddingCache, int]:
     return cache, int(spec["dims"])
 
 
+def _texts(snapshot: Snapshot, ids: pd.Series) -> dict[int, str]:
+    reviews = snapshot.reviews[snapshot.reviews["review_id"].isin(ids)]
+    return dict(zip(reviews["review_id"].astype(int), reviews["text"], strict=True))
+
+
+def lacking(
+    client: QdrantClient, collection: str, index: pd.DataFrame, *, page: int = SCROLL_PAGE
+) -> pd.DataFrame:
+    """The index set's reviews the collection doesn't hold, or holds at an older version."""
+    held: dict[int, str] = {}
+    offset: Any = None
+    while True:
+        records, offset = client.scroll(
+            collection, limit=page, offset=offset, with_payload=["version"], with_vectors=False
+        )
+        held.update((int(r.id), str((r.payload or {})["version"])) for r in records)
+        if offset is None:
+            break
+    there = index["review_id"].astype(int).map(held)
+    current = pd.to_datetime(there) >= pd.to_datetime(index["version"])  # False where it's missing
+    return index[~current]
+
+
 def upload_collection(
-    client: Any,
+    client: QdrantClient,
     snapshot: Snapshot,
-    model_dir: Path,
+    embedder: PassageEmbedder,
     *,
     data_dir: Path,
     collection: str,
     batch: int = BATCH,
 ) -> LoadStats:
-    """The index set into `collection` (created with the design's settings if missing), from the
-    cache of this build, resuming after the last confirmed batch."""
-    cache, dims = _cache(model_dir, data_dir)
-    ensure_collection(client, collection, dims)
-    texts = dict(zip(snapshot.reviews["review_id"], snapshot.reviews["text"], strict=True))
+    """Embed and send the reviews `collection` lacks, creating it with the design's settings if
+    it's missing."""
+    ensure_collection(client, collection, embedder.spec.dims)
+    todo = lacking(client, collection, snapshot.index)
+    there = len(snapshot.index) - len(todo)
+    log.info("%s: %d reviews to send, %d already there", collection, len(todo), there)
+    if todo.empty:
+        return LoadStats(upserted=0, skipped=there, seconds=0.0)
+    cache = EmbeddingCache.for_embedder(data_dir, embedder)
+    embed_index_set(replace(snapshot, index=todo), embedder, cache)
     stats = load_collection(
-        client,
-        collection,
-        snapshot.index,
-        texts,
-        cache,
-        batch=batch,
-        progress=data_dir / f"load-cloud-{collection}.json",
+        client, collection, todo, _texts(snapshot, todo["review_id"]), cache, batch=batch
     )
-    log.info(
-        "%s: %d points uploaded, %d already there, in %.0f s",
-        collection,
-        stats.upserted,
-        stats.skipped,
-        stats.seconds,
-    )
-    return stats
+    return replace(stats, skipped=there)
 
 
 def publish_alias(client: Any, alias: str, collection: str) -> None:

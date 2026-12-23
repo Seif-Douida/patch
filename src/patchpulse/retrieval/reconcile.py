@@ -81,7 +81,8 @@ def reconcile(
     """Count both sides per game and day, and record every game-day for this run."""
     with engine.connect() as connection:
         target = {
-            (int(appid), int(day)): int(n) for appid, day, n in connection.execute(text(_COUNTS))
+            (int(appid), int(day)): int(n)
+            for appid, day, n in connection.execute(text(_COUNTS)).all()
         }
     held: dict[tuple[int, int], int] = {}
     for appid in sorted({appid for appid, _ in target} | _games(client, collection)):
@@ -128,7 +129,7 @@ def mismatched_days(
     `before_run`."""
     rows = connection.execute(
         text(_MISMATCHED), {"collection": collection, "before_run": before_run}
-    )
+    ).all()
     return [(int(appid), int(day)) for appid, day in rows]
 
 
@@ -173,7 +174,7 @@ def repair(
         with engine.connect() as connection:
             target = {
                 int(rid)
-                for (rid,) in connection.execute(text(_DAY_IDS), {"appid": appid, "day": day})
+                for (rid,) in connection.execute(text(_DAY_IDS), {"appid": appid, "day": day}).all()
             }
         held = _day_ids(client, collection, appid, day)
         lacking, strays = sorted(target - held), sorted(held - target)

@@ -79,7 +79,7 @@ def stored_fingerprints(connection: Connection) -> dict[EstimateKey, str]:
         EstimateKey(r.bundle_id, r.outcome, Sample(r.sample), r.horizon, Method(r.method)): (
             r.fingerprint
         )
-        for r in connection.execute(_latest())
+        for r in connection.execute(_latest()).all()
     }
 
 
@@ -175,13 +175,13 @@ def latest_estimates(
     ]
     if bundle_id is not None:
         where.append(table.c.bundle_id == bundle_id)
-    return [_stored(r) for r in connection.execute(_latest(*where, as_of=as_of))]
+    return [_stored(r) for r in connection.execute(_latest(*where, as_of=as_of)).all()]
 
 
 def all_latest_estimates(connection: Connection) -> list[StoredEstimate]:
     """The latest row of every key stored: all outcomes, samples, methods and horizons (Phase 5's
     data bundle)."""
-    return [_stored(r) for r in connection.execute(_latest())]
+    return [_stored(r) for r in connection.execute(_latest()).all()]
 
 
 NOT_RUN = "synthetic control isn't run for this outcome or sample"
@@ -251,7 +251,7 @@ def _bucket_counts(connection: Connection, appid: int, window: tuple[date, date]
             "AND date_key BETWEEN :first AND :last GROUP BY playtime_bucket"
         ),
         {"appid": appid, "first": _date_key(first), "last": _date_key(last)},
-    )
+    ).all()
     return {r.playtime_bucket: (int(r.positive), int(r.total)) for r in rows}
 
 

@@ -20,7 +20,7 @@ services:
       start_period: 20s
 
   # Phase 3: the eval's collections and the `qdrant` tests (design D4). No API key locally; the
-  # version follows the free cluster's.
+  # version is the server's (deploy/qdrant/compose.yaml).
   qdrant:
     image: qdrant/qdrant:v1.19.2
     ports:

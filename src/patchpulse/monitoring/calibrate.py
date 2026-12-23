@@ -155,7 +155,7 @@ def render_calibration(calibration: Calibration) -> str:
     lines += [
         "",
         "The embedding statistic needs each week's e5 vectors from the review index, which holds "
-        "each game's 40,000 most recent reviews and its patch and launch windows (ADR-022): it is "
-        "measured on the weeks the index covers, the other statistics on every week.",
+        "the reviews of 20 words or more (ADR-022): it is measured on the weeks the index covers, "
+        "the other statistics on every week.",
     ]
     return "\n".join(lines) + "\n"

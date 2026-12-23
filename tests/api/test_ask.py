@@ -164,7 +164,7 @@ def test_an_answer_the_models_couldnt_give_is_not_cached(
 
 
 class DownQdrant:
-    """The free cluster not answering."""
+    """A Qdrant that doesn't answer."""
 
     def query_points(self, collection: str, **kwargs: Any) -> Any:
         raise TimeoutError("timed out")

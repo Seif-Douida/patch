@@ -203,7 +203,7 @@ def _stored(row: Any) -> StoredReport:
 
 def latest_reports(connection: Connection) -> dict[Key, StoredReport]:
     """Each (bundle, horizon)'s latest report."""
-    return {(r.bundle_id, r.horizon): _stored(r) for r in connection.execute(_latest())}
+    return {(r.bundle_id, r.horizon): _stored(r) for r in connection.execute(_latest()).all()}
 
 
 def write_report(

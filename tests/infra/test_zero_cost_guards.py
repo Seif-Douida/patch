@@ -259,7 +259,7 @@ def test_job_credentials_come_from_container_app_secrets(resources: list[dict[st
                 if re.search(r"PASSWORD|SALT|_KEY|QDRANT|GEMINI", variable["name"]):
                     assert "secretRef" in variable, f"{job['name']}: {variable['name']}"
                     assert "value" not in variable, f"{job['name']}: {variable['name']}"
-    # Phase 3 (design D5): the free cluster's URL is a secret too; with the key, it's the
+    # Phase 3 (design D5): the Qdrant server's URL is a secret too; with the key, it's the
     # cluster's only door.
     (nightly,) = [j for j in of_type(resources, "microsoft.app/jobs") if j["name"] == "pp-nightly"]
     (container,) = nightly["properties"]["template"]["containers"]

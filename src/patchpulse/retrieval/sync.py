@@ -3,34 +3,36 @@
 dbt rebuilds core.review_index, the reviews Qdrant should hold, every night; ops.qdrant_point,
 the mirror, records what this stage has written to the collection. `plan_sync` compares the two
 in one set-based query:
-- a review in the target but not in the mirror, or at another version (a new review, an edit, an
-  older review a new patch's window brings in), is embedded and upserted with its text and fields;
+- a review in the target but not in the mirror, or at another version (a new review, an edit), is
+  embedded and upserted with its text and fields;
 - one at the same version with another field fingerprint (re-scored aspects, a new champion) has
   its fields set without being embedded again (ADR-011);
-- one in the mirror but no longer in the target (out of its game's cap) is deleted.
+- one in the mirror but no longer in the target (its game isn't tracked any more, or an edit made
+  it too short) is deleted.
 The plan is the ids; each batch reads its rows from core.review_index (and, to embed, its texts
 from core.review_text), so a champion change's plan is a list of ids, not every row's fields.
 
 A field update sets the three fields that can change at the same version: aspects, their model
 version and the rules version. The others (game, day, creation time, language, thumbs, playtime,
-first run) come from the review version itself, so they change with an upsert, and new index rules
-build a new collection (design D2). Reviews given the same new values share one operation, as
-Qdrant rewrites a point's payload once per operation that touches it (design D5: batched by aspect
-set; measured on the 378k-point local collection, a champion change in ~7 minutes against ~22 one
-point at a time). The point's stored `fingerprint` therefore stays the one written with its last
-upsert; the mirror records the target's.
+first run) come from the review version itself, so they change with an upsert. Reviews given the
+same new values share one operation, as Qdrant rewrites a point's payload once per operation that
+touches it (design D5: batched by aspect set; measured on the 378k-point local collection, a
+champion change in ~7 minutes against ~22 one point at a time). The point's stored `fingerprint`
+therefore stays the one written with its last upsert; the mirror records the target's.
 
 `apply_sync` works through the plan in batches until the deadline: deletes, then upserts newest
 first, then field updates. Qdrant confirms each batch (`wait=True`) before its mirror rows are
 written, in one transaction, so a failure leaves the mirror behind Qdrant and never ahead: the next
 night's plan redoes what the mirror lacks, with the same ids, so a repeat is safe.
 
-`read_back` fills an empty mirror from the collection itself: the first night after the laptop's
-upload, which writes points but no mirror (design D4). Read back after field updates (a lost
-mirror), the stored fingerprints make the plan set fields again, which is harmless.
+`adopt` comes first: it looks in the collection for the reviews the mirror lacks and records the
+ones it finds, so nothing is embedded twice. They come from the laptop's upload, which writes
+points but no mirror (retrieval/load.py), from a lost mirror, or from a batch Qdrant wrote whose
+reply never arrived. The stored fingerprint may be older than the fields; the plan then sets them
+again, which is harmless.
 
-`check_pin` is what the nightly and the laptop's catch-up (retrieval/catchup.py) check before
-they write: the pin's rules and cleaning are the code's, and the encoder is the pinned one.
+`check_pin` is what the nightly and the laptop's upload check before they write: the pin's rules
+and cleaning are the code's, and the encoder is the pinned one.
 
 The nightly job runs this without pandas (the jobs image has none).
 """
@@ -64,7 +66,8 @@ BATCH = 256
 FIELD_BATCH = 2_048  # field updates: ~140 operations, ~2.2 s a request on the laptop
 # The fields that can change while a review's version stays the same.
 CHANGEABLE = ("aspects", "aspect_model_version", "rules_version")
-SCROLL_PAGE = 2_000
+ADOPT_PAGE = 2_000
+READ = 10_000  # rows of a plan read at a time: as fast as all at once, in less memory
 # Passages per ONNX run while upserting. ONNX Runtime keeps its arena at the largest run: in the
 # jobs image, 32 passages of up to 512 tokens took pp-nightly past its 2 GiB (20 Oct, exit 137);
 # 8 peaked at 995 MiB on the 256 longest index texts, as fast as 32.
@@ -99,7 +102,13 @@ INSERT INTO ops.qdrant_point (collection, review_id, [version], fingerprint, syn
 SELECT :collection, review_id, [version], fingerprint, :run_id
 FROM OPENJSON(:rows) WITH (review_id BIGINT, [version] DATETIME2(0), fingerprint CHAR(64))
 """
-_ANY = "SELECT TOP 1 1 FROM ops.qdrant_point WHERE collection = :collection"
+_UNKNOWN = """
+SELECT t.review_id FROM core.review_index AS t
+WHERE NOT EXISTS (
+    SELECT 1 FROM ops.qdrant_point AS m
+    WHERE m.collection = :collection AND m.review_id = t.review_id)
+ORDER BY t.created_ts DESC, t.review_id DESC
+"""
 
 
 class SyncError(RuntimeError):
@@ -107,9 +116,9 @@ class SyncError(RuntimeError):
 
 
 def check_pin(pin: RetrievalPin, encoder_dir: Path, pin_path: Path) -> None:
-    """Refuse to write under another pin than the code's: new index rules or a new cleaning build
-    a new collection, never rewrite this one (design D2), and another encoder's vectors would
-    differ from the collection's."""
+    """Refuse to write under another pin than the code's: another cleaning's or another encoder's
+    vectors would differ from the collection's, and need a new one (design D2). New index rules
+    need one only if they change what a point holds; r2 only added reviews, so it kept r1's."""
     if pin.rules_version != INDEX_RULES_VERSION:
         raise SyncError(
             f"{pin.collection} has rules version {pin.rules_version}, the code "
@@ -160,8 +169,10 @@ class SyncStats:
 def plan_sync(connection: Connection, *, collection: str) -> SyncPlan:
     """Compare core.review_index with the collection's mirror rows."""
     changes: dict[str, list[int]] = {"upsert": [], "update": [], "delete": []}
-    for change, review_id in connection.execute(text(_PLAN), {"collection": collection}):
-        changes[change].append(int(review_id))
+    result = connection.execute(text(_PLAN), {"collection": collection})
+    for part in result.partitions(READ):
+        for change, review_id in part:
+            changes[change].append(int(review_id))
     return SyncPlan(
         upserts=changes["upsert"],
         field_updates=changes["update"],
@@ -173,17 +184,12 @@ def _rows(connection: Connection, ids: Sequence[int]) -> list[dict[str, Any]]:
     """The target's rows for these ids, in their order."""
     found = {
         int(row["review_id"]): dict(row)
-        for row in connection.execute(text(_ROWS), {"ids": json.dumps(list(ids))}).mappings()
+        for row in connection.execute(text(_ROWS), {"ids": json.dumps(list(ids))}).mappings().all()
     }
     missing = [rid for rid in ids if rid not in found]
     if missing:
         raise SyncError(f"review(s) {missing[:5]} left core.review_index during the sync")
     return [found[rid] for rid in ids]
-
-
-def has_mirror(connection: Connection, collection: str) -> bool:
-    """Whether the mirror holds any row for the collection."""
-    return connection.execute(text(_ANY), {"collection": collection}).first() is not None
 
 
 def forget(connection: Connection, collection: str, ids: Sequence[int]) -> None:
@@ -221,7 +227,7 @@ def _points(
     ids = [int(row["review_id"]) for row in rows]
     found = {
         int(rid): str(body)
-        for rid, body in connection.execute(text(_TEXTS), {"ids": json.dumps(ids)})
+        for rid, body in connection.execute(text(_TEXTS), {"ids": json.dumps(ids)}).all()
     }
     missing = [rid for rid in ids if rid not in found]
     if missing:
@@ -251,15 +257,14 @@ def apply_sync(
     embedder: PassageEmbedder,
     *,
     collection: str,
-    run_id: int | None,
+    run_id: int,
     deadline: float,
     clock: Callable[[], float],
     batch: int = BATCH,
     field_batch: int = FIELD_BATCH,
 ) -> SyncStats:
     """Write the plan to the collection and the mirror, a batch at a time, until `deadline` (on
-    `clock`'s scale); what's left waits for the next night's plan. The mirror rows carry
-    `run_id`: None for the laptop's catch-up, which no night ran."""
+    `clock`'s scale); what's left waits for the next night's plan."""
     deleted = upserted = updated = 0
     for start in range(0, len(plan.deletes), batch):
         if clock() >= deadline:
@@ -305,37 +310,51 @@ def apply_sync(
     return stats
 
 
-def read_back(
-    client: QdrantClient, engine: Engine, collection: str, *, page: int = SCROLL_PAGE
+def adopt(
+    client: QdrantClient,
+    engine: Engine,
+    collection: str,
+    *,
+    deadline: float,
+    clock: Callable[[], float],
+    page: int = ADOPT_PAGE,
 ) -> int:
-    """Fill an empty mirror with the collection's ids, versions and fingerprints, in one
-    transaction (a failure leaves it empty for the next night). Returns the rows read back: 0 when
-    the mirror already holds rows for the collection."""
-    read = 0
-    with engine.begin() as connection:
-        if has_mirror(connection, collection):
-            return 0
-        offset: Any = None
-        while True:
-            records, offset = client.scroll(
-                collection,
-                limit=page,
-                offset=offset,
-                with_payload=["version", "fingerprint"],
-                with_vectors=False,
+    """Record in the mirror, at the version and fingerprint they're stored with, the points the
+    collection holds of the target's reviews the mirror lacks; newest first, a page at a time,
+    until `deadline`. Returns how many it recorded."""
+    with engine.connect() as connection:
+        unknown = [
+            int(rid)
+            for part in connection.scalars(text(_UNKNOWN), {"collection": collection}).partitions(
+                READ
             )
-            rows = []
-            for record in records:
-                stored = record.payload or {}
-                if "version" not in stored or "fingerprint" not in stored:
-                    raise SyncError(
-                        f"point {record.id} in {collection} has no version or fingerprint"
-                    )
-                rows.append({"review_id": record.id, **stored})
-            if rows:
+            for rid in part
+        ]
+    adopted = 0
+    for start in range(0, len(unknown), page):
+        if clock() >= deadline:
+            break
+        found = client.retrieve(
+            collection,
+            unknown[start : start + page],
+            with_payload=["version", "fingerprint"],
+            with_vectors=False,
+        )
+        rows = []
+        for record in found:
+            stored = record.payload or {}
+            if "version" not in stored or "fingerprint" not in stored:
+                raise SyncError(f"point {record.id} in {collection} has no version or fingerprint")
+            rows.append({"review_id": record.id, **stored})
+        if rows:
+            with engine.begin() as connection:
                 _record(connection, collection, rows, None)
-            read += len(rows)
-            if offset is None:
-                break
-    log.info("%s: %d points read back into the mirror", collection, read)
-    return read
+        adopted += len(rows)
+    if unknown:
+        log.info(
+            "%s: %d of the %d reviews the mirror lacks were already there",
+            collection,
+            adopted,
+            len(unknown),
+        )
+    return adopted

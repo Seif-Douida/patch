@@ -113,9 +113,10 @@ def test_repair_waits_until_the_sync_has_caught_up(
             pin_path=pin,
         )
 
-    ticks = iter([0.0])  # the budget runs out after the first batch of 256
+    ticks = iter([0.0, 0.0])  # one look for points already there, then one batch of 256
     behind = index(2, lambda: next(ticks, 100.0), deadline=50.0)
 
+    assert behind.adopted == 0
     assert (behind.sync.upserted, behind.sync.remaining) == (256, 43)
     assert behind.repaired == RepairStats(days=0, missing=0, extra=0)
     assert qdrant.retrieve(collection, [999]) != []

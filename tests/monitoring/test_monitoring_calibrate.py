@@ -157,8 +157,8 @@ def test_the_calibration_report_holds_no_text() -> None:
 
 
 def test_the_report_counts_the_weeks_each_statistic_was_measured_on() -> None:
-    # 18 Nov: the review index holds each game's recent reviews and its patch windows (ADR-022),
-    # so the embedding statistic is measured only on the weeks it covers; the others on all.
+    # The review index holds the longer reviews (ADR-022), so the embedding statistic is measured
+    # only on the weeks with enough of them; the others on all.
     calibration = Calibration(
         thresholds={"drift_language": 0.31, "drift_embedding": 0.6},
         weeks=90,

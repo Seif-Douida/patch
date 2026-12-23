@@ -1,16 +1,15 @@
 """`core.review_index` (plan Task 2, design D1, D5) under `dbt build` on the SQL Server container.
 
-It decides which reviews Qdrant holds: long enough (20 words, or 40 characters in Chinese,
-Japanese and Thai), and a game's 40,000 most recent plus every review within 30 days of a
-treatment patch. Each row carries the review's filter fields, its version and a fingerprint of the
-fields, which the nightly sync compares with what Qdrant holds. The first module's tests run in
-order: the first build, a re-score, then an edit, each followed by a build.
+It decides which reviews Qdrant holds: every review of a tracked game that's long enough (20
+words, or 40 characters in Chinese, Japanese and Thai). Each row carries the review's filter
+fields, its version and a fingerprint of the fields, which the nightly sync compares with what
+Qdrant holds. The first module's tests run in order: the first build, a re-score, then an edit,
+each followed by a build.
 """
 
 from __future__ import annotations
 
-import json
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -26,9 +25,8 @@ from patchpulse.db.engine import make_engine
 from patchpulse.db.migrate import upgrade_to_head
 from patchpulse.db.provision import WRITER_USER, provision_writer
 from patchpulse.ingest.games import Game, Role
-from patchpulse.ingest.load import upsert_classifications, upsert_games, upsert_news, upsert_reviews
-from patchpulse.ingest.models import NewsItem, ReviewRecord
-from patchpulse.ingest.patches import Classification, PatchType
+from patchpulse.ingest.load import upsert_games, upsert_reviews
+from patchpulse.ingest.models import ReviewRecord
 from patchpulse.labeling.taxonomy import ASPECTS
 from patchpulse.pipeline.dbt import DbtResult, run_dbt
 
@@ -95,32 +93,14 @@ def score(by: tuple[str, int], rid: int, updated: datetime, positives: set[str])
     }
 
 
-def patch(
-    gid: str, appid: int, published: datetime, kind: PatchType
-) -> tuple[NewsItem, Classification]:
-    item = NewsItem(
-        gid=gid,
-        appid=appid,
-        title=f"Update {gid}",
-        url=f"https://store.steampowered.com/news/{gid}",
-        contents="Patch notes",
-        published_at=published,
-        feedname="steam_community_announcements",
-        feedlabel="Community Announcements",
-    )
-    return item, Classification(patch_type=kind, rule="version_number")
-
-
 @dataclass
 class Database:
     admin: Engine
     writer: Settings
     target: Path
-    dbt_vars: dict[str, Any]
 
     def build(self) -> DbtResult:
-        args = ["build"] + (["--vars", json.dumps(self.dbt_vars)] if self.dbt_vars else [])
-        return run_dbt(args, settings=self.writer, target_path=self.target)
+        return run_dbt(["build"], settings=self.writer, target_path=self.target)
 
     def index(self) -> dict[int, Any]:
         with self.admin.connect() as connection:
@@ -141,9 +121,6 @@ def make_database(
     target: Path,
     *,
     reviews: list[ReviewRecord],
-    patches: Sequence[tuple[NewsItem, Classification]] = (),
-    dbt_vars: dict[str, Any] | None = None,
-    released: datetime | None = None,
     roles: Mapping[int, Role] | None = None,
 ) -> Database:
     admin_settings = new_database()
@@ -156,7 +133,6 @@ def make_database(
             genres=["Action"],
             role=(roles or {}).get(appid, Role.TRACKED),
             backfill_start=days_ago(400).date(),
-            release_date=released.date() if released and appid == GAME else None,
         )
         for appid in (GAME, OTHER_GAME)
     ]
@@ -164,12 +140,10 @@ def make_database(
         provision_writer(connection, password=WRITER_PASSWORD)
         upsert_games(connection, games, run_id=1)
         upsert_reviews(connection, reviews, run_id=1)
-        upsert_news(connection, [item for item, _ in patches], run_id=1)
-        upsert_classifications(connection, {item.gid: c for item, c in patches}, run_id=1)
     writer = admin_settings.model_copy(
         update={"db_user": WRITER_USER, "db_password": SecretStr(WRITER_PASSWORD)}
     )
-    return Database(admin, writer, target, dbt_vars or {})
+    return Database(admin, writer, target)
 
 
 # One database, built in steps: odd reviews and the aspect lifecycle.
@@ -237,7 +211,7 @@ def test_index_rules_handle_odd_reviews(lifecycle: Database) -> None:
     )
     assert row["first_seen_run_id"] == 1
     assert row["version"] == created.replace(tzinfo=None)
-    assert row["rules_version"] == "r1"
+    assert row["rules_version"] == "r2"
     assert len(row["fingerprint"]) == 64
     assert int(row["fingerprint"], 16) >= 0  # hex
 
@@ -289,52 +263,34 @@ def test_an_edit_changes_the_version_not_the_fingerprint(lifecycle: Database) ->
     assert after[NO_POSITIVE]["fingerprint"] == before[NO_POSITIVE]["fingerprint"]
 
 
-# Another database, with the cap at 3 reviews a game.
+# Other databases: which games, and how far back.
 
 
-def test_cap_keeps_the_most_recent_every_patch_window_and_the_launch(
+def test_a_review_is_indexed_however_old_and_however_many_there_are(
     new_database: Callable[[], Settings], tmp_path_factory: pytest.TempPathFactory
 ) -> None:
-    capped = make_database(
+    # Until r1 a game kept its 40,000 latest reviews and those around its patches and its launch.
+    ages = (0.5, 1, 30, 95, 200, 390)
+    every = make_database(
         new_database,
-        tmp_path_factory.mktemp("dbt-index-cap"),
+        tmp_path_factory.mktemp("dbt-index-all"),
         reviews=[
-            review(201, days_ago(1)),
-            review(202, days_ago(2)),
-            review(203, days_ago(3)),  # the same moment as 204: the higher id is the more recent
-            review(204, days_ago(3)),
-            review(205, days_ago(4)),
-            review(210, days_ago(80)),  # 20 days before the patch of day -60
-            review(211, days_ago(95)),  # 35 days before it; another game's patch that day
-            review(212, days_ago(30)),  # 30 days after it, the window's last day
-            review(214, days_ago(150)),  # on a hotfix's day: not a treatment patch
-            review(215, days_ago(0.5), "Too short"),  # newest, but not eligible: takes no slot
-            review(216, days_ago(290)),  # 10 days after the game's launch
-            review(217, days_ago(340)),  # 40 days before it
-            review(301, days_ago(1), appid=OTHER_GAME),
-            review(302, days_ago(200), appid=OTHER_GAME),
+            *(review(200 + i, days_ago(age)) for i, age in enumerate(ages)),
+            *(review(300 + i, days_ago(age), appid=OTHER_GAME) for i, age in enumerate(ages)),
+            review(400, days_ago(200), "Too short"),
         ],
-        patches=[
-            patch("p1", GAME, days_ago(60), PatchType.PATCH),
-            patch("p2", GAME, days_ago(150), PatchType.HOTFIX),
-            patch("p3", OTHER_GAME, days_ago(95), PatchType.MAJOR_UPDATE),
-        ],
-        dbt_vars={"index_cap_per_game": 3},
-        released=days_ago(300),
     )
 
-    result = capped.build()
+    result = every.build()
 
-    # Equal daily counts also make a flat volume history, which the mart's volume check survives.
     assert result.ok, result.failures
-    assert set(capped.index()) == {201, 202, 204, 210, 212, 216, 301, 302}
+    assert set(every.index()) == {*range(200, 206), *range(300, 306)}
 
 
 def test_only_tracked_games_are_indexed(
     new_database: Callable[[], Settings], tmp_path_factory: pytest.TempPathFactory
 ) -> None:
-    # Donor games (Phase 4's synthetic control) feed the marts, not the free cluster: each would
-    # take up to 40,000 points of its memory (the Phase 3 review).
+    # Donor games (Phase 4's synthetic control) feed the marts; nobody searches their reviews.
     games = make_database(
         new_database,
         tmp_path_factory.mktemp("dbt-index-roles"),

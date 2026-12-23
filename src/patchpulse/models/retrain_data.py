@@ -80,7 +80,7 @@ def _texts(connection: Connection, ids: Sequence[int]) -> dict[int, tuple[str, s
     unique = sorted(set(ids))
     for start in range(0, len(unique), _ID_BATCH):
         chunk = unique[start : start + _ID_BATCH]
-        for rid, language, body in connection.execute(statement, {"ids": chunk}):
+        for rid, language, body in connection.execute(statement, {"ids": chunk}).all():
             found[int(rid)] = (str(language), str(body))
     return found
 

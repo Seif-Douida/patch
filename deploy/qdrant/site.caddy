@@ -1,0 +1,10 @@
+# One more site for the VM's Caddy; setup.sh fills in the domain.
+# No access log: Caddy would write the api-key header into it.
+__DOMAIN__ {
+	# Snapshots, the dashboard and the cluster's own calls are for the VM only.
+	# A pattern, because `*` in a plain path stops at the next slash.
+	@closed path_regexp ^/(dashboard|snapshots|cluster|metrics)|^/collections/.+/(snapshots?|shards|cluster)(/|$)
+	respond @closed 404
+	reverse_proxy patchpulse-qdrant:6333
+	header -Server
+}

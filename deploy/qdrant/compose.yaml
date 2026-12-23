@@ -1,0 +1,45 @@
+# PatchPulse's Qdrant on the Oracle VM. It publishes no port: only the VM's Caddy reaches it, over
+# the `edge` network, and Caddy serves it over HTTPS (README.md). setup.sh writes the .env.
+name: patchpulse-qdrant
+
+services:
+  qdrant:
+    # The same version as CI and local runs. A snapshot restores on this minor version or the next.
+    image: qdrant/qdrant:v1.19.2-unprivileged
+    restart: unless-stopped
+    stop_grace_period: 120s # lets it finish writing
+    environment:
+      QDRANT__SERVICE__API_KEY: ${QDRANT_API_KEY:?run setup.sh first}
+      # Ask's restricted key is a token signed with the full key: a new full key replaces both.
+      QDRANT__SERVICE__JWT_RBAC: "true"
+      QDRANT__SERVICE__ENABLE_CORS: "false"
+      QDRANT__SERVICE__ENABLE_SNAPSHOT_URL_RECOVERY: "false" # it never fetches an address it's sent
+      QDRANT__TELEMETRY_DISABLED: "true"
+      QDRANT__STORAGE__OPTIMIZERS__MAX_OPTIMIZATION_THREADS: "1" # leaves the VM to its other projects
+    volumes:
+      - storage:/qdrant/storage
+      - snapshots:/qdrant/snapshots
+    healthcheck:
+      # The image has no curl: open the port with bash.
+      test: ["CMD-SHELL", "bash -c ':> /dev/tcp/127.0.0.1/6333' || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 30s
+    mem_limit: 4g
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    logging:
+      driver: json-file
+      options: { max-size: "10m", max-file: "3" }
+    networks:
+      edge:
+        aliases: [patchpulse-qdrant]
+
+networks:
+  edge:
+    external: true # made by the project that runs Caddy
+
+volumes:
+  storage:
+  snapshots:

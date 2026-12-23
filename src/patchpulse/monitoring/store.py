@@ -105,7 +105,7 @@ def read_metrics(
         .where(and_(*conditions))
         .order_by(eval_metric.c.id)
     )
-    return [MetricRow(*row) for row in connection.execute(statement)]
+    return [MetricRow(*row) for row in connection.execute(statement).all()]
 
 
 def last_window_end(connection: Connection, *, family: str, scope: str = "week") -> date | None:
@@ -161,7 +161,7 @@ def write_teacher_labels(
     # SQL Server has no row-value IN: select by id, match the rest of the key here.
     for start in range(0, len(ids), _ID_BATCH):
         chunk = ids[start : start + _ID_BATCH]
-        found = connection.execute(select(*columns).where(columns[0].in_(chunk)))
+        found = connection.execute(select(*columns).where(columns[0].in_(chunk))).all()
         stored |= {(int(r[0]), r[1], str(r[2]), str(r[3])) for r in found}
     new = [label for label in unique if _key(label) not in stored]
     if not new:
@@ -207,5 +207,5 @@ def read_teacher_labels(
             source=str(row.source),
             aspects=frozenset(code for code in ASPECTS if getattr(row, f"l_{code}")),
         )
-        for row in connection.execute(statement)
+        for row in connection.execute(statement).all()
     ]

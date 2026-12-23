@@ -1,9 +1,10 @@
-"""The free cluster's rows for the eval report (plan Task 17, design D7 and D9).
+"""The server's rows for the eval report (plan Task 17, design D7 and D9).
 
 `patchpulse-ml retrieval report --cloud` measures the uploaded collection from the laptop and adds
 one section to reports/retrieval/phase-3-eval.md, just before its limitations; the rest of the
-report, and the judgments it rests on, are left as they are. A later run replaces the section.
-- ANN recall@10 of the pinned encoder: dense search through the cluster's HNSW index against
+report, and the judgments it rests on, are left as they are. A later run replaces the section;
+the one on the first server, Qdrant Cloud's free cluster (20 Oct 2026), stays as history.
+- ANN recall@10 of the pinned encoder: dense search through the server's HNSW index against
   exact search, base filters, every frozen query, through the alias the job and the API use.
 - Each system's latency (BM25, dense, hybrid; base filters): one search request's round trip
   from the laptop, every query 3 times. The query is embedded beforehand: its cost is the
@@ -11,7 +12,7 @@ report, and the judgments it rests on, are left as they are. A later run replace
   every request, the p95 of each query's fastest try: on 20 Oct the laptop's requests carrying an
   8 KB vector stalled about half a second now and then (BM25's never did), which the second
   number leaves out.
-- Memory and data, from the cluster's telemetry: Qdrant's resident memory against the node's RAM,
+- Memory and data, from the server's telemetry: Qdrant's resident memory against the RAM it sees,
   and the collection's stored vectors and payloads against its disk.
 """
 
@@ -33,7 +34,7 @@ from patchpulse.retrieval.evaluate import ann_recall
 from patchpulse.retrieval.queries import Query
 from patchpulse.retrieval.search import QueryEmbedder, search
 
-SECTION = "## On the free cluster"
+SECTION = "## On the project's own server"
 LIMITATIONS = "## Limitations"
 SYSTEMS = (("BM25", "bm25"), ("Dense", "dense"), ("Hybrid", "hybrid"))
 REPEATS = 3
@@ -190,7 +191,7 @@ def render_cloud_section(rows: CloudRows) -> str:
     lines = [
         SECTION,
         "",
-        f"Measured on {rows.measured_on} on Qdrant Cloud's free cluster (Qdrant {rows.version}): "
+        f"Measured on {rows.measured_on} on the Oracle VM (Qdrant {rows.version}, deploy/qdrant/): "
         f"`{rows.collection}` behind the alias `{rows.alias}`, {rows.points:,} points, encoder "
         f"{rows.embedder} (`review-encoder` version {rows.registry_version}).",
         "",

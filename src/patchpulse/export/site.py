@@ -455,7 +455,7 @@ def _aspect_days(connection: Connection) -> list[AspectDayRow]:
             "n_neg_scored, n_pos_scored FROM mart.daily_aspect_share "
             "WHERE n_neg_scored + n_pos_scored > 0"
         )
-    ):
+    ).all():
         day = grouped.setdefault(
             (r.game_key, r.date_key),
             {
@@ -515,7 +515,9 @@ def build_site_export(
 
     games = [
         GameRow(r.appid, r.name, r.genres, r.role)
-        for r in connection.execute(text("SELECT appid, name, genres, role FROM core.dim_game"))
+        for r in connection.execute(
+            text("SELECT appid, name, genres, role FROM core.dim_game")
+        ).all()
     ]
     days = [
         DayRow(
@@ -534,7 +536,7 @@ def build_site_export(
                 "SELECT appid, [date], n_reviews, n_positive, pos_share, pos_lo90, pos_hi90, "
                 "discount_pct, is_sale FROM mart.daily_game_sentiment"
             )
-        )
+        ).all()
     ]
     patches = [
         PatchRow(
@@ -551,7 +553,7 @@ def build_site_export(
                 "SELECT patch_id, game_key, published_at, title, url, patch_type, "
                 "is_treatment_candidate FROM core.fact_patch"
             )
-        )
+        ).all()
     ]
     aspects = None if aspect_model is None else Aspects(aspect_model, _aspect_days(connection))
     return shape_site_export(

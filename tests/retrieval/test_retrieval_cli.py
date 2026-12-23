@@ -7,32 +7,33 @@ import os
 import re
 from collections.abc import Callable, Sequence
 from dataclasses import replace
-from datetime import datetime
 from pathlib import Path
 
 import pandas as pd
 import pytest
 from qdrant_client import QdrantClient
-from review_index import create_index_tables, index_row, sync, write_target, write_texts
-from sqlalchemy import Engine
 from tiny_encoder import write_tiny_embedder
 
 from patchpulse.models.cli import main
 from patchpulse.retrieval import cli, load, queries, runs
 from patchpulse.retrieval.benchmark import EmbedderSpeed
-from patchpulse.retrieval.embedders import CANDIDATES, OnnxEmbedder
+from patchpulse.retrieval.embedders import CANDIDATES
 from patchpulse.retrieval.pin import pin_for, write_pin
-from patchpulse.retrieval.qdrant import ensure_collection
+from patchpulse.retrieval.rules import INDEX_RULES_VERSION
 
 SPEED = Path("reports/retrieval/embedder-speed.json")
 SECRET_TEXT = "a review nobody may publish " * 5
+QDRANT_TEST_URL = os.environ.get("PP_TEST_QDRANT_URL", "http://localhost:6333")
 
 
 @pytest.fixture
 def workspace(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Path:
     for name in list(os.environ):
-        if name.startswith(("PP_", "MLFLOW_")):
+        # PP_TEST_* says which Qdrant the tests use: without it they'd write to whatever listens
+        # on port 6333.
+        if name.startswith(("PP_", "MLFLOW_")) and not name.startswith("PP_TEST_"):
             monkeypatch.delenv(name)
+    monkeypatch.setenv("PP_QDRANT_LOCAL_URL", QDRANT_TEST_URL)
     monkeypatch.chdir(tmp_path)
     local = tmp_path / "data" / "local"
     local.mkdir(parents=True)
@@ -131,9 +132,17 @@ def write_index(workspace: Path) -> None:
             "aspects": ["", "performance"],
             "aspect_model_version": [None, "s0-1"],
             "fingerprint": ["a" * 64, "b" * 64],
-            "rules_version": ["r1", "r1"],
+            "rules_version": [INDEX_RULES_VERSION] * 2,
         }
     ).to_parquet(workspace / "data" / "local" / "index.parquet")
+
+
+def add_review(workspace: Path, rid: int) -> None:
+    """One more review in the pulled snapshot, a copy of its first."""
+    for name in ("reviews", "index"):
+        path = workspace / "data" / "local" / f"{name}.parquet"
+        frame = pd.read_parquet(path)
+        pd.concat([frame, frame.head(1).assign(review_id=rid)], ignore_index=True).to_parquet(path)
 
 
 @pytest.mark.qdrant
@@ -156,104 +165,69 @@ def test_load_command_builds_the_local_collections(
 
 
 @pytest.mark.qdrant
-def test_load_command_uploads_the_pinned_encoder_to_the_cloud(
+def test_load_command_sends_the_server_what_it_lacks(
     workspace: Path,
     monkeypatch: pytest.MonkeyPatch,
     qdrant: QdrantClient,
     new_collection: Callable[[], str],
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    # The local container stands in for the free cluster (design D4: the laptop uploads, then
-    # points the alias at the collection).
+    # The local container stands in for the Qdrant on the VM. The laptop embeds and sends, from
+    # the pulled snapshot; the nights keep the collection from there.
     write_index(workspace)
     tiny = workspace / "build" / "encoders" / "e5-small-int8"
     write_tiny_embedder(tiny, replace(CANDIDATES["e5-small"], dims=4, max_tokens=16))
     monkeypatch.setattr(cli, "embedder_dir", lambda name: tiny)
-    assert main(["retrieval", "embed", "--model", "e5-small"]) == 0
     collection, alias = new_collection(), f"pp_test_alias_{workspace.name[-8:]}"
     pin = pin_for(tiny, 1).model_copy(update={"collection": collection, "alias": alias})
     write_pin(pin)
 
-    assert main(["retrieval", "load", "--target", "cloud"]) == 2  # no cluster configured
+    assert main(["retrieval", "load", "--target", "cloud"]) == 2  # no server configured
     assert "PP_QDRANT_URL" in capsys.readouterr().err
-    monkeypatch.setenv(
-        "PP_QDRANT_URL", os.environ.get("PP_TEST_QDRANT_URL", "http://localhost:6333")
-    )
+    monkeypatch.setenv("PP_QDRANT_URL", QDRANT_TEST_URL)
     monkeypatch.setenv(
         "PP_QDRANT_API_KEY", os.environ.get("PP_TEST_QDRANT_API_KEY") or "unused-locally"
     )
     assert main(["retrieval", "load", "--target", "cloud", "--models", "minilm-l12"]) == 2
     assert "pinned" in capsys.readouterr().err
 
-    assert main(["retrieval", "load", "--target", "cloud"]) == 0
+    assert main(["retrieval", "load", "--target", "cloud"]) == 0  # an empty server: everything
 
+    assert "2 reviews sent, 0 already there" in capsys.readouterr().out
     assert qdrant.count(collection, exact=True).count == 2
     assert {(a.alias_name, a.collection_name) for a in qdrant.get_aliases().aliases} >= {
         (alias, collection)
     }
-    assert main(["retrieval", "load", "--target", "cloud"]) == 0  # resumes: nothing to send
-    # Another build than the pinned one is refused before anything is sent.
+    # A night has since edited 1 and re-scored 2, and 3 is new: only 3 goes up. What the nights
+    # wrote is never replaced by the older snapshot.
+    qdrant.set_payload(collection, {"version": "2026-10-09T00:00:00", "text": "edited"}, [1])
+    qdrant.set_payload(collection, {"aspects": ["content"]}, [2])
+    add_review(workspace, 3)
+
+    assert main(["retrieval", "load", "--target", "cloud"]) == 0
+
+    captured = capsys.readouterr()
+    assert "1 review sent, 2 already there" in captured.out
+    assert "nobody may publish" not in captured.out + captured.err
+    held = {int(p.id): p.payload or {} for p in qdrant.scroll(collection, limit=10)[0]}
+    assert (held[1]["text"], held[2]["aspects"]) == ("edited", ["content"])
+    assert sorted(held) == [1, 2, 3]
+    # An older version is replaced: the review was edited after it was sent.
+    qdrant.set_payload(collection, {"version": "2026-09-01T00:00:00"}, [2])
+    assert main(["retrieval", "load", "--target", "cloud"]) == 0
+    assert "1 review sent, 2 already there" in capsys.readouterr().out
+    assert main(["retrieval", "load", "--target", "cloud"]) == 0
+    assert "0 reviews sent, 3 already there" in capsys.readouterr().out
+
+    # Refused before anything is sent: a snapshot pulled under other index rules, and another
+    # build than the pinned one.
+    index = workspace / "data" / "local" / "index.parquet"
+    pd.read_parquet(index).assign(rules_version="r0").to_parquet(index)
+    assert main(["retrieval", "load", "--target", "cloud"]) == 1
+    assert "pull again" in capsys.readouterr().err
     write_pin(pin.model_copy(update={"embedder_json_sha256": "f" * 64}))
     assert main(["retrieval", "load", "--target", "cloud"]) == 1
-    assert "isn't the pinned encoder" in capsys.readouterr().err
-
-
-@pytest.mark.integration
-@pytest.mark.qdrant
-def test_catch_up_command_asks_then_syncs_from_the_laptop(
-    migrated_engine: Engine,
-    workspace: Path,
-    monkeypatch: pytest.MonkeyPatch,
-    qdrant: QdrantClient,
-    new_collection: Callable[[], str],
-    capsys: pytest.CaptureFixture[str],
-) -> None:
-    # The local containers stand in for Azure SQL and the free cluster (runbook A, 1 Nov): the
-    # nights have synced one review, three are behind.
-    from patchpulse.db import engine as db_engine
-
-    tiny = workspace / "build" / "encoders" / "e5-small-int8"
-    write_tiny_embedder(tiny, replace(CANDIDATES["e5-small"], dims=4, max_tokens=16))
-    monkeypatch.setattr(cli, "embedder_dir", lambda name: tiny)
-    collection = new_collection()
-    pin = pin_for(tiny, 1).model_copy(update={"collection": collection})
-    write_pin(pin)
-    ensure_collection(qdrant, collection, 4)
-    create_index_tables(migrated_engine)
-    old = index_row(100, created=datetime(2026, 9, 1))
-    write_target(migrated_engine, [old])
-    write_texts(migrated_engine, {100: SECRET_TEXT})
-    sync(migrated_engine, qdrant, collection, OnnxEmbedder(tiny), run_id=1)
-    behind = [index_row(rid, created=datetime(2026, 10, rid)) for rid in range(1, 4)]
-    write_target(migrated_engine, [old, *behind])
-    write_texts(migrated_engine, dict.fromkeys(range(1, 4), SECRET_TEXT))
-    monkeypatch.setattr(db_engine, "make_entra_engine", lambda host, database: migrated_engine)
-
-    assert main(["retrieval", "catch-up", "--yes"]) == 2
-    assert "PP_QDRANT_URL" in capsys.readouterr().err
-    monkeypatch.setenv(
-        "PP_QDRANT_URL", os.environ.get("PP_TEST_QDRANT_URL", "http://localhost:6333")
-    )
-    monkeypatch.setenv(
-        "PP_QDRANT_API_KEY", os.environ.get("PP_TEST_QDRANT_API_KEY") or "unused-locally"
-    )
-    assert main(["retrieval", "catch-up", "--yes"]) == 2
-    assert "PP_PULL_HOST" in capsys.readouterr().err
-    monkeypatch.setenv("PP_PULL_HOST", "sql.invalid")
-    assert main(["retrieval", "catch-up"]) == 2  # asks before waking Azure SQL
-    assert "--yes" in capsys.readouterr().err
-    # Another build than the pinned one is refused before anything is read or sent.
-    write_pin(pin.model_copy(update={"embedder_json_sha256": "f" * 64}))
-    assert main(["retrieval", "catch-up", "--yes"]) == 1
     assert "isn't the one config/retrieval.yaml pins" in capsys.readouterr().err
-    write_pin(pin)
-
-    assert main(["retrieval", "catch-up", "--yes", "--minutes", "5"]) == 0
-
-    assert qdrant.count(collection, exact=True).count == 4
-    captured = capsys.readouterr()
-    assert f"{collection}: caught up" in captured.out
-    assert "nobody may publish" not in captured.out + captured.err
 
 
 def frozen_queries(workspace: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
@@ -741,7 +715,7 @@ def test_cloud_rows_extend_the_report_and_change_nothing_else(
     qdrant: QdrantClient,
     new_collection: Callable[[], str],
 ) -> None:
-    # The local container stands in for the free cluster. No judgments exist here: the cloud rows
+    # The local container stands in for the server. No judgments exist here: the cloud rows
     # never read them.
     frozen_queries(workspace, monkeypatch)
     assert main(["retrieval", "queries", "freeze"]) == 0
@@ -752,9 +726,7 @@ def test_cloud_rows_extend_the_report_and_change_nothing_else(
     assert main(["retrieval", "embed", "--model", "e5-small"]) == 0
     collection, alias = new_collection(), f"pp_test_alias_{workspace.name[-8:]}"
     write_pin(pin_for(tiny, 1).model_copy(update={"collection": collection, "alias": alias}))
-    monkeypatch.setenv(
-        "PP_QDRANT_URL", os.environ.get("PP_TEST_QDRANT_URL", "http://localhost:6333")
-    )
+    monkeypatch.setenv("PP_QDRANT_URL", QDRANT_TEST_URL)
     monkeypatch.setenv(
         "PP_QDRANT_API_KEY", os.environ.get("PP_TEST_QDRANT_API_KEY") or "unused-locally"
     )
@@ -767,7 +739,7 @@ def test_cloud_rows_extend_the_report_and_change_nothing_else(
     assert main(["retrieval", "report", "--cloud"]) == 0
 
     text = report.read_text(encoding="utf-8")
-    assert text.startswith(REPORT_HEAD + "## On the free cluster\n")
+    assert text.startswith(REPORT_HEAD + "## On the project's own server\n")
     assert text.endswith("\n" + REPORT_TAIL)
     section = text[len(REPORT_HEAD) : -len(REPORT_TAIL)]
     for expected in (
@@ -783,6 +755,6 @@ def test_cloud_rows_extend_the_report_and_change_nothing_else(
     # Measured again, the section is replaced, not added.
     assert main(["retrieval", "report", "--cloud"]) == 0
     again = report.read_text(encoding="utf-8")
-    assert again.count("## On the free cluster") == 1
+    assert again.count("## On the project's own server") == 1
     assert again.startswith(REPORT_HEAD)
     assert again.endswith("\n" + REPORT_TAIL)

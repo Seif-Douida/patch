@@ -34,7 +34,7 @@ def provision_writer(connection: Connection, *, password: str) -> None:
 
     # A schema a later migration adds (app, 0005) gets its grant on the next provisioning:
     # pp-migrate provisions after every upgrade.
-    present = {row[0] for row in connection.execute(text("SELECT name FROM sys.schemas"))}
+    present = {row[0] for row in connection.execute(text("SELECT name FROM sys.schemas")).all()}
     for schema in (s for s in _LOADED_BY_PIPELINE if s in present):
         connection.exec_driver_sql(
             f"GRANT SELECT, INSERT, UPDATE, DELETE ON SCHEMA::[{schema}] TO [{WRITER_USER}]"

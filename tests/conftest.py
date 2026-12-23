@@ -136,8 +136,7 @@ def migrated_engine(new_database: Callable[[], Settings]) -> Iterator[Engine]:
 @pytest.fixture(scope="session")
 def qdrant() -> Iterator[QdrantClient]:
     """A client on the local Qdrant (compose locally, a container in CI), without an API key.
-    PP_TEST_QDRANT_URL and PP_TEST_QDRANT_API_KEY point it elsewhere: Phase 3 ran the Qdrant
-    tests once against the free cluster before the upload."""
+    PP_TEST_QDRANT_URL and PP_TEST_QDRANT_API_KEY point it elsewhere."""
     from qdrant_client import QdrantClient
 
     client = QdrantClient(
