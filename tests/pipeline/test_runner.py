@@ -607,7 +607,7 @@ def with_qdrant(settings: Settings, encoder_dir: Path, url: str = "https://qdran
 def outcome(*, difference: int = 0, target: int = 1000) -> IndexOutcome:
     return IndexOutcome(
         collection="reviews_v1",
-        read_back=0,
+        adopted=0,
         repaired=RepairStats(days=0, missing=0, extra=0),
         sync=SyncStats(upserted=12, updated=3, deleted=1, remaining=0),
         reconciliation=Reconciliation(

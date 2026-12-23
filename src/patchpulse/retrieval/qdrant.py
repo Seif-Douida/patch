@@ -8,8 +8,10 @@ sent with its own language's options, so matching across languages is the dense 
 
 from __future__ import annotations
 
+import gzip
 from dataclasses import dataclass
 
+import httpx
 from pydantic import SecretStr
 from qdrant_client import QdrantClient, models
 
@@ -20,11 +22,12 @@ BM25_MODEL = "qdrant/bm25"
 # once stopwords go (2,000 eligible reviews of the 12 Oct snapshot), so about 50 with repeats.
 BM25_AVG_LEN = 50.0
 TIMEOUT_S = 30
+GZIP_FROM = 10_000  # bytes: uploads, not searches
 # More days than a game can have in the index, so a facet is never cut short.
 FACET_LIMIT = 100_000
 # The largest segment Qdrant builds, in its KB (1 KB per 256 float32 dimensions): ~40,000 reviews
-# of 384 dimensions. A merge rebuilds one segment in memory, and merging into a 140k one took the
-# free cluster from 64% to 89% of its 1 GB (5 Nov 2026); set on the live collection that day.
+# of 384 dimensions. A merge rebuilds one segment in memory: into a 140k one, it took about 250 MB
+# more (5 Nov 2026).
 MAX_SEGMENT_KB = 60_000
 
 # Indexed payload fields (design D2); the text, version and fingerprint are stored, not indexed.
@@ -100,14 +103,37 @@ class CollectionSpec:
     optimizers: models.OptimizersConfigDiff
 
 
-def make_client(url: str, api_key: SecretStr | str | None, *, grpc: bool = False) -> QdrantClient:
-    """A REST client with a 30 s timeout, or with `grpc` one that sends what it can over gRPC
-    (port 6334): the laptop's upload, where a vector is 1.5 KB of float32 instead of 8.4 KB of
-    JSON. The key stays inside the client: never in its repr or in the errors it raises."""
+class _GzipTransport(httpx.HTTPTransport):
+    """Compresses large request bodies, which Qdrant accepts. A batch of 256 reviews is 0.6 MB
+    instead of the 1.3 MB of its JSON; the home connection is what bounds the laptop's upload."""
+
+    def handle_request(self, request: httpx.Request) -> httpx.Response:
+        body = request.read()
+        if len(body) >= GZIP_FROM:
+            headers = httpx.Headers(request.headers)
+            del headers["content-length"]
+            headers["content-encoding"] = "gzip"
+            request = httpx.Request(
+                request.method,
+                request.url,
+                headers=headers,
+                content=gzip.compress(body, compresslevel=1),
+                extensions=request.extensions,
+            )
+        return super().handle_request(request)
+
+
+def make_client(url: str, api_key: SecretStr | str | None) -> QdrantClient:
+    """A client with a 30 s timeout that compresses what it uploads. The key stays inside the
+    client: never in its repr or in the errors it raises."""
     key = api_key.get_secret_value() if isinstance(api_key, SecretStr) else api_key
-    # No version check on creation: it's an extra request, and Task 17 matches versions instead.
+    # No version check on creation: it's an extra request, and a test matches the versions.
     return QdrantClient(
-        url=url, api_key=key, timeout=TIMEOUT_S, prefer_grpc=grpc, check_compatibility=False
+        url=url,
+        api_key=key,
+        timeout=TIMEOUT_S,
+        check_compatibility=False,
+        transport=_GzipTransport(),
     )
 
 
@@ -115,9 +141,9 @@ def collection_config(dense_dim: int) -> CollectionSpec:
     """Full dense vectors on disk with an int8 copy in RAM, BM25 with IDF, payload on disk, and
     segments capped at MAX_SEGMENT_KB.
 
-    The BM25 index and the HNSW graph are on disk too, read through the page cache: design D9's
-    fallback for the free cluster's 1 GB, taken during the upload (plan Task 17) when Qdrant's
-    memory at a third of the points projected past 70% at rest and near the limit while indexing.
+    The BM25 index and the HNSW graph are on disk too, read through the page cache. That was
+    design D9's fallback for the first cluster's 1 GB; about a million reviews then rest at around
+    1.2 GB.
     """
     return CollectionSpec(
         vectors={

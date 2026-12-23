@@ -6,5 +6,5 @@ alias: reviews
 embedder: e5-small
 registry_version: 1
 embedder_json_sha256: ac37fb90391f1eda7a3468094a373506c2fd8293c079911f04470bd3a022c7f0
-rules_version: r1
+rules_version: r2
 cleaning_version: c1

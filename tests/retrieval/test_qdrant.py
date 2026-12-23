@@ -7,12 +7,14 @@ import os
 from collections.abc import Callable
 from typing import Any
 
+import httpx
 import numpy as np
 import pytest
 from qdrant_client import QdrantClient, models
 
 from patchpulse.retrieval.points import to_point
 from patchpulse.retrieval.qdrant import (
+    DENSE,
     PAYLOAD_INDEXES,
     STEAM_BM25,
     CollectionMismatchError,
@@ -104,7 +106,7 @@ def test_collection_matches_the_design(
     assert params.sparse_vectors["bm25"].modifier == models.Modifier.IDF
     assert params.on_disk_payload is True
     assert (info.config.hnsw_config.m, info.config.hnsw_config.ef_construct) == (16, 100)
-    # D9's fallback for a tight 1 GB (plan Task 17): the BM25 index and the HNSW graph on disk.
+    # The BM25 index and the HNSW graph on disk: chosen for the first cluster's 1 GB.
     sparse_index = params.sparse_vectors["bm25"].index
     assert sparse_index is not None
     assert sparse_index.on_disk is True
@@ -205,30 +207,45 @@ def test_server_side_bm25_follows_the_language_options(
 
 
 @pytest.mark.qdrant
-def test_a_grpc_client_uploads_with_server_side_bm25(
-    qdrant: QdrantClient, new_collection: Callable[[], str]
+def test_uploads_are_compressed_and_the_vectors_arrive_exact(
+    qdrant: QdrantClient, new_collection: Callable[[], str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    # The laptop's upload goes over gRPC (plan Task 17): a vector is 1.5 KB of float32 instead of
-    # 8.4 KB of JSON text, and the upload is bound by the home connection.
+    # The home connection is what bounds the laptop's upload: 256 points were 2.5 MB of JSON.
+    sent: list[tuple[str | None, int]] = []
+    send = httpx.HTTPTransport.handle_request
+
+    def recording(self: httpx.HTTPTransport, request: httpx.Request) -> httpx.Response:
+        sent.append((request.headers.get("content-encoding"), len(request.read())))
+        return send(self, request)
+
+    monkeypatch.setattr(httpx.HTTPTransport, "handle_request", recording)
     name = new_collection()
     url = os.environ.get("PP_TEST_QDRANT_URL", "http://localhost:6333")
-    client = make_client(url, os.environ.get("PP_TEST_QDRANT_API_KEY") or None, grpc=True)
+    client = make_client(url, os.environ.get("PP_TEST_QDRANT_API_KEY") or None)
+    vectors = np.random.default_rng(7).normal(size=(256, 384)).astype(np.float32)
+    vectors /= np.linalg.norm(vectors, axis=1, keepdims=True)
+    points = [
+        to_point({**ROW, "review_id": rid}, "the servers are down again", vectors[rid - 1])
+        for rid in range(1, 257)
+    ]
     try:
-        ensure_collection(client, name, 4)
-        client.upsert(
-            name,
-            [
-                to_point({**ROW, "review_id": rid}, text, np.full(4, 0.5, dtype=np.float32))
-                for rid, text in ((1, "the servers are down again"), (2, "great story"))
-            ],
-            wait=True,
-        )
+        ensure_collection(client, name, 384)
+        assert {encoding for encoding, _ in sent} == {None}  # small requests go as they are
+        client.upsert(name, points, wait=True)
     finally:
         client.close()
 
+    assert sent[-1][0] == "gzip"
+    assert sent[-1][1] / 256 < 2_600  # bytes a review; 8,456 before
+    stored = qdrant.retrieve(name, list(range(1, 257)), with_vectors=[DENSE])
+    for point in stored:
+        assert isinstance(point.vector, dict)
+        # Cosine collections store a unit vector: what comes back is what went, to the last bit
+        # or the one next to it.
+        back = np.asarray(point.vector[DENSE], dtype=np.float32)
+        np.testing.assert_allclose(back, vectors[int(point.id) - 1], atol=1e-7)
     hits = qdrant.query_points(name, query=bm25("server", "english"), using="bm25", limit=5)
-    assert [int(hit.id) for hit in hits.points] == [1]
-    assert qdrant.count(name, exact=True).count == 2
+    assert len(hits.points) == 5
 
 
 @pytest.mark.qdrant

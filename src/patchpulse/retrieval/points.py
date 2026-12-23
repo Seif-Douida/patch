@@ -74,14 +74,13 @@ def fields(row: Mapping[str, Any]) -> dict[str, Any]:
 
 
 def to_point(row: Mapping[str, Any], text: str, vector: NDArray[np.float32]) -> models.PointStruct:
-    """`text` is the cleaned text, the one the vector was embedded from. The BM25 options go as a
-    plain mapping: qdrant-client's gRPC conversion (the laptop's upload) takes only that, and REST
-    sends the same JSON either way."""
+    """`text` is the cleaned text, the one the vector was embedded from. Each number of the vector
+    is sent with the fewest digits that give the same float32: 5.1 KB of JSON instead of 8.5."""
     options = bm25_options(str(row["language"])).model_dump(mode="json", exclude_none=True)
     return models.PointStruct(
         id=int(row["review_id"]),
         vector={
-            DENSE: [float(x) for x in vector],
+            DENSE: [float(str(x)) for x in np.asarray(vector, dtype=np.float32)],
             SPARSE: models.Document(text=text, model=BM25_MODEL, options=options),
         },
         payload=payload(row, text),

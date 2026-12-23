@@ -2,12 +2,13 @@
 
 `plan_sync` compares the target with ops.qdrant_point, the mirror of what the stage has written;
 `apply_sync` writes the changes to Qdrant, and to the mirror after each batch Qdrant confirms,
-within a time budget; `read_back` fills an empty mirror from the collection (the first night after
+within a time budget; `adopt` records the points the collection already holds (the night after
 the laptop's upload).
 """
 
 from __future__ import annotations
 
+import time
 from collections.abc import Callable
 from dataclasses import replace
 from datetime import datetime, timedelta
@@ -32,7 +33,7 @@ from tiny_encoder import write_tiny_embedder
 from patchpulse.db import tables
 from patchpulse.retrieval.embedders import CANDIDATES, OnnxEmbedder
 from patchpulse.retrieval.qdrant import DENSE, ensure_collection
-from patchpulse.retrieval.sync import EMBED_CHUNK, SyncStats, plan_sync, read_back
+from patchpulse.retrieval.sync import EMBED_CHUNK, SyncStats, adopt, plan_sync
 
 pytestmark = pytest.mark.integration
 
@@ -205,33 +206,69 @@ def test_upserts_embed_in_chunks_that_fit_the_nightly_memory(
 
 
 @pytest.mark.qdrant
-def test_read_back_fills_an_empty_mirror(
+def test_adopt_records_the_points_the_laptop_sent(
     engine: Engine,
     qdrant: QdrantClient,
     new_collection: Callable[[], str],
     embedder: OnnxEmbedder,
 ) -> None:
-    # The laptop's upload writes points but no mirror; the first night reads them back.
+    # The laptop's upload writes points but no mirror: the night records them, so nothing is
+    # embedded twice. Here 1 to 7 are in the collection, and the mirror knows only 1 and 2.
     collection = new_collection()
     ensure_collection(qdrant, collection, DIM)
-    rows = [index_row(rid, created=days_ago(rid), aspects="content") for rid in range(1, 8)]
+    rows = [index_row(rid, created=days_ago(rid), aspects="content") for rid in range(1, 10)]
+    write_target(engine, rows[:7])
+    write_texts(engine, {int(row["review_id"]): "good game" for row in rows})
+    sync(engine, qdrant, collection, embedder, run_id=1)
+    with engine.begin() as connection:
+        connection.execute(tables.qdrant_point.delete().where(tables.qdrant_point.c.review_id > 2))
+    # Since then 6 was edited and 7 re-scored; 8 and 9 are new. Another collection's rows count
+    # for nothing here.
+    rows[5] = index_row(6, created=days_ago(6), version=days_ago(1), aspects="content")
+    rows[6] = index_row(7, created=days_ago(7), aspects="performance")
+    write_target(engine, rows)
+    write_mirror(engine, "reviews_v2", rows)
+
+    def look(page: int = 2) -> int:
+        return adopt(
+            qdrant, engine, collection, deadline=float("inf"), clock=time.monotonic, page=page
+        )
+
+    assert look() == 5
+
+    # The two the mirror knew keep their run; no run wrote the others.
+    assert {rid: m[2] for rid, m in mirror(engine, collection).items()} == {
+        1: 1, 2: 1, 3: None, 4: None, 5: None, 6: None, 7: None,
+    }  # fmt: skip
+    with engine.connect() as connection:
+        plan = plan_sync(connection, collection=collection)
+    assert (plan.upserts, plan.field_updates, plan.deletes) == ([6, 8, 9], [7], [])
+    assert look() == 0  # 8 and 9 aren't there
+
+
+@pytest.mark.qdrant
+def test_adopt_stops_at_the_deadline(
+    engine: Engine,
+    qdrant: QdrantClient,
+    new_collection: Callable[[], str],
+    embedder: OnnxEmbedder,
+) -> None:
+    collection = new_collection()
+    ensure_collection(qdrant, collection, DIM)
+    rows = [index_row(rid, created=days_ago(rid)) for rid in range(1, 6)]
     write_target(engine, rows)
     write_texts(engine, {int(row["review_id"]): "good game" for row in rows})
     sync(engine, qdrant, collection, embedder, run_id=1)
     with engine.begin() as connection:
         connection.execute(tables.qdrant_point.delete())
-    # Another collection's rows don't make this collection's mirror non-empty.
-    write_mirror(engine, "reviews_v2", rows[:1])
+    ticks = iter([0.0, 0.0])
 
-    assert read_back(qdrant, engine, collection, page=3) == 7
+    adopted = adopt(
+        qdrant, engine, collection, page=2, deadline=50.0, clock=lambda: next(ticks, 100.0)
+    )
 
-    # Read back, no run wrote these points: synced_run_id stays empty.
-    assert mirror(engine, collection) == {
-        int(row["review_id"]): (row["version"], row["fingerprint"], None) for row in rows
-    }
-    assert read_back(qdrant, engine, collection) == 0  # only ever into an empty mirror
-    with engine.connect() as connection:
-        assert plan_sync(connection, collection=collection).size == 0
+    assert adopted == 4
+    assert set(mirror(engine, collection)) == {1, 2, 3, 4}  # the newest first
 
 
 class Recording(Delegating):

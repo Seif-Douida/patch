@@ -3,13 +3,11 @@
 -- table with ops.qdrant_point, its record of what Qdrant holds (design D5): a new version is
 -- embedded again, a new fingerprint only updates the fields, and a review that left is deleted.
 --
--- A table rebuilt each night rather than incremental: the per-game cap moves membership whenever
--- new reviews arrive, so an incremental model would need its own deletions.
+-- Every review of a tracked game that's long enough, whatever its age. A donor game's stay out: it
+-- feeds the marts and the causal module, and nobody searches it.
 --
--- Tracked games only (role tracked or both): a donor game feeds the marts and the causal module,
--- and would take up to its cap of the free cluster's memory for searches nobody runs.
+-- A table rebuilt each night rather than incremental: an edit or a new score can change any row.
 {%- set char_languages = "'" ~ var('index_char_languages') | join("', '") ~ "'" %}
-{%- set window = var('index_patch_window_days') %}
 
 with eligible as (
     select
@@ -32,47 +30,6 @@ with eligible as (
         or (
             f.language_key not in ({{ char_languages }})
             and f.text_len_words >= {{ var('index_min_words') }}
-        )
-),
-
--- The days the windows are centred on: each treatment-candidate patch, and the game's launch,
--- when the reviews that shaped its reputation were written.
-window_days as (
-    select
-        game_key,
-        cast(published_at as date) as anchor_day
-    from {{ ref('fact_patch') }}
-    where is_treatment_candidate = 1
-    union
-    select
-        game_key,
-        release_date
-    from {{ ref('dim_game') }}
-    where release_date is not null
-),
-
-ranked as (
-    select
-        e.*,
-        row_number() over (
-            partition by e.game_key order by e.created_at desc, e.review_id desc
-        ) as recency_rank
-    from eligible as e
-),
-
-kept as (
-    select r.*
-    from ranked as r
-    where
-        r.recency_rank <= {{ var('index_cap_per_game') }}
-        or exists (
-            select 1
-            from window_days as w
-            where
-                w.game_key = r.game_key
-                and cast(r.created_at as date)
-                between dateadd(day, -{{ window }}, w.anchor_day)
-                and dateadd(day, {{ window }}, w.anchor_day)
         )
 ),
 
@@ -107,7 +64,7 @@ fields as (
         -- positive label still names the model that said so; null while unscored.
         cast(s.model_version as nvarchar(64)) as aspect_model_version,
         cast('{{ var("index_rules_version") }}' as nvarchar(8)) as rules_version
-    from kept as k
+    from eligible as k
     left join aspects as a on a.review_id = k.review_id
     outer apply (
         select top 1 sc.model_version

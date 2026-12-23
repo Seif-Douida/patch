@@ -85,7 +85,7 @@ flowchart LR
 ```
 
 - **Static first.** The dashboard and the patch reports are static files, rebuilt after each night. Ask works from a data bundle the night publishes, so a visitor never wakes the database.
-- **$0 a month.** Everything runs on free tiers: Azure SQL's free offer, Container Apps that scale to zero, a free Static Web App, Qdrant Cloud's free cluster, Gemini's free tier, Langfuse Hobby and DagsHub. A kill switch checks usage and spend every 15 minutes, and stops the app at 80% of the free compute grant or at the first cent of spend. A guard test fails any infrastructure change that breaks a free-tier limit or adds a resource type.
+- **$0 a month.** Everything runs on free tiers: Azure SQL's free offer, Container Apps that scale to zero, a free Static Web App, Qdrant on an Always Free Oracle VM, Gemini's free tier, Langfuse Hobby and DagsHub. A kill switch checks usage and spend every 15 minutes, and stops the app at 80% of the free compute grant or at the first cent of spend. A guard test fails any infrastructure change that breaks a free-tier limit or adds a resource type.
 - **CI/CD on GitHub Actions:**
   - 1,718 tests on every pull request: 1,602 Python tests (pytest), 284 of them against SQL Server and Qdrant containers, and 116 dashboard tests (Vitest);
   - the eval gate;

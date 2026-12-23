@@ -97,10 +97,28 @@ def test_a_new_version_is_reembedded_and_others_reused(
     stats = embed_index_set(edited, embedder, cache)
 
     assert (stats.embedded, stats.reused) == (1, 2)
+    assert cache.versions() == {
+        1: int(VERSION.timestamp()),
+        2: int((VERSION + pd.Timedelta(days=1)).timestamp()),
+        3: int(VERSION.timestamp()),
+    }
     loaded_ids, versions, vectors = cache.load()
     assert list(loaded_ids) == [1, 2, 3]
     assert versions[1] == int((VERSION + pd.Timedelta(days=1)).timestamp())
     np.testing.assert_allclose(vectors[1], embedder.embed_passages(["great story"])[0], atol=1e-6)
+
+
+def test_only_the_wanted_vectors_are_loaded(tmp_path: Path, embedder: OnnxEmbedder) -> None:
+    # A million vectors are 1.5 GB: an upload loads the ones it sends.
+    cache = EmbeddingCache.for_embedder(tmp_path, embedder)
+    embed_index_set(snapshot(list(range(1, 11))), embedder, cache, chunk_size=3)
+    every = cache.load()
+
+    ids, versions, vectors = cache.load(np.array([9, 2, 44], dtype=np.int64))
+
+    assert (list(ids), len(versions)) == ([2, 9], 2)
+    np.testing.assert_array_equal(vectors, every[2][[1, 8]])
+    assert cache.load(np.array([44], dtype=np.int64))[2].shape == (0, 4)
 
 
 def test_another_model_or_cleaning_never_reuses_vectors(

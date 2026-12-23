@@ -9,14 +9,11 @@
                          a stop resumes at the next 10,000.
     retrieval load       Load each candidate's collection (`eval_<name>`) on the local Qdrant
                          (`--target local`) from the embedding cache; resumable and idempotent.
-                         `--target cloud`: upload the pinned encoder's vectors to the free
-                         cluster (PP_QDRANT_URL, PP_QDRANT_API_KEY) as the pin's collection,
-                         check the count, then point the pin's alias at it.
-    retrieval catch-up --yes [--minutes 120]  After a large backlog (runbook A): the nightly's
-                         sync from this machine, against Azure SQL (signed in as for `pull`)
-                         and the free cluster over gRPC, embedding on every CPU thread; in
-                         5-minute chunks, each only while no night runs and the cluster is
-                         calm (retrieval/catchup.py). Stops when caught up or at --minutes.
+                         `--target cloud`: send the server (PP_QDRANT_URL, PP_QDRANT_API_KEY)
+                         the pulled reviews it lacks: the first upload, or a large backlog
+                         (runbook A). Embeds them first with the pinned encoder, on all CPU
+                         threads; a stop resumes. Never wakes Azure SQL. The pin's alias then
+                         points at the collection.
     retrieval queries check   Check data/retrieval/queries.csv and count its queries.
     retrieval queries freeze  Check it and record its SHA-256 (queries.sha256); runs and the report
                               refuse queries that aren't frozen or changed since.
@@ -31,7 +28,7 @@
                          and the judge agreement (reports/retrieval/phase-3-eval.md and
                          embedder-choice.json), logged to the MLflow experiment `retrieval`.
                          Needs the local Qdrant; refuses a failed agreement unless
-                         --accept-failed-agreement. `--cloud`: measure the free cluster (ANN
+                         --accept-failed-agreement. `--cloud`: measure the server (ANN
                          recall, latency per system, memory and data) and add those rows to the
                          report, which is otherwise left as it is.
     retrieval encoder register  Register the chosen embedder's int8 build as a version of
@@ -98,10 +95,6 @@ RUNS_DIR = Path("data/retrieval/runs")
 BATCHES_DIR = "retrieval_batches"  # under the data dir (data/local)
 REJUDGE_DIR = "retrieval_rejudge"  # judged again after a guidelines revision (D7, data/local)
 PILOT_DIR = "retrieval_pilot"  # the relevance pilot, judged and shown to Seif (data/local)
-CATCH_UP_COST = (
-    "`catch-up` keeps Azure SQL awake while it runs, and until it pauses after: about 50 of the "
-    "month's 100,000 free vCore-s a minute. Run it again with --yes to go ahead."
-)
 
 
 def embedder_dir(name: str) -> Path:
@@ -123,20 +116,13 @@ def register(commands: argparse._SubParsersAction[argparse.ArgumentParser]) -> N
         "embed", help="embed the index set with one candidate (hours; resumable)"
     )
     embed.add_argument("--model", required=True, choices=list(CANDIDATES))
-    load = retrieval.add_parser("load", help="load the candidates' collections on Qdrant")
+    load = retrieval.add_parser(
+        "load", help="load the candidates' collections locally, or send the server what it lacks"
+    )
     load.add_argument("--target", required=True, choices=["local", "cloud"])
     load.add_argument(
         "--models",
         help="comma-separated candidate names (local: all by default; cloud: the pinned one only)",
-    )
-    catch_up = retrieval.add_parser(
-        "catch-up", help="sync the free cluster from this machine after a large backlog"
-    )
-    catch_up.add_argument(
-        "--minutes", type=int, default=120, help="stop after this long (default 120)"
-    )
-    catch_up.add_argument(
-        "--yes", action="store_true", help="go ahead: it keeps Azure SQL awake while it runs"
     )
     queries = retrieval.add_parser("queries", help="the eval's queries").add_subparsers(
         dest="queries_command", required=True
@@ -175,7 +161,7 @@ def register(commands: argparse._SubParsersAction[argparse.ArgumentParser]) -> N
     report.add_argument(
         "--cloud",
         action="store_true",
-        help="measure the free cluster and add its rows to the report (judgments not re-read)",
+        help="measure the server and add its rows to the report (judgments not re-read)",
     )
     report.add_argument(
         "--accept-failed-agreement",
@@ -209,8 +195,6 @@ def run(args: argparse.Namespace, settings: LabSettings) -> int:
         return _embed(settings, args.model)
     if args.retrieval_command == "load" and args.target == "cloud":
         return _load_cloud(settings, args.models)
-    if args.retrieval_command == "catch-up":
-        return _catch_up(settings, minutes=args.minutes, yes=args.yes)
     models = getattr(args, "models", None) or ",".join(CANDIDATES)
     names = [name.strip() for name in models.split(",") if name.strip()]
     unknown = [name for name in names if name not in CANDIDATES]
@@ -261,7 +245,7 @@ def _embed(settings: LabSettings, name: str) -> int:
     embedder = OnnxEmbedder(embedder_dir(name))  # every CPU thread
     cache = EmbeddingCache.for_embedder(settings.data_dir, embedder)
     stats = embed_index_set(snapshot, embedder, cache)
-    cached = set(cache.load()[0].tolist())
+    cached = cache.versions()
     held = sum(int(rid) in cached for rid in snapshot.index["review_id"])
     log.info(
         "%s: %d vectors for the %d reviews of the index set (%d embedded, %d reused, %.0f s) in %s",
@@ -302,135 +286,61 @@ def _load(settings: LabSettings, names: list[str]) -> int:
 
 
 def _load_cloud(settings: LabSettings, models: str | None) -> int:
-    """The pinned encoder's collection on the free cluster (design D4), then its alias."""
-    from patchpulse.models.artifact import sha256_file
-    from patchpulse.retrieval.embedders import MANIFEST_FILE
-    from patchpulse.retrieval.load import publish_alias, upload_collection
-    from patchpulse.retrieval.pin import PIN_PATH, read_pin
-    from patchpulse.retrieval.qdrant import make_client
-
-    key = settings.qdrant_api_key.get_secret_value() if settings.qdrant_api_key else ""
-    if not settings.qdrant_url or not key:
-        print("patchpulse-ml: set PP_QDRANT_URL and PP_QDRANT_API_KEY in .env", file=sys.stderr)
-        return 2
-    if not PIN_PATH.is_file():
-        print(
-            "patchpulse-ml: no pin: run `patchpulse-ml retrieval encoder register`", file=sys.stderr
-        )
-        return 2
-    pin = read_pin()
-    if models is not None and [m.strip() for m in models.split(",")] != [pin.embedder]:
-        print(
-            f"patchpulse-ml: the cloud gets only the pinned encoder ({pin.embedder})",
-            file=sys.stderr,
-        )
-        return 2
-    model_dir = embedder_dir(pin.embedder)
-    if sha256_file(model_dir / MANIFEST_FILE) != pin.embedder_json_sha256:
-        print(
-            f"patchpulse-ml: {model_dir.as_posix()} isn't the pinned encoder "
-            f"({PIN_PATH.as_posix()}): its vectors would differ from the nightly job's",
-            file=sys.stderr,
-        )
-        return 1
-    snapshot = load_snapshot(settings.data_dir)
-    # gRPC: the upload is bound by the home connection, and JSON vectors are 5.6 times larger.
-    client = make_client(settings.qdrant_url, settings.qdrant_api_key, grpc=True)
-    try:
-        upload_collection(
-            client, snapshot, model_dir, data_dir=settings.data_dir, collection=pin.collection
-        )
-        points = client.count(pin.collection, exact=True).count
-        if points != len(snapshot.index):
-            log.error(
-                "%s holds %d points for an index set of %d; the alias wasn't moved",
-                pin.collection,
-                points,
-                len(snapshot.index),
-            )
-            return 1
-        publish_alias(client, pin.alias, pin.collection)
-    finally:
-        client.close()
-    print(f"{pin.collection}: {points} points; alias {pin.alias} points at it")
-    return 0
-
-
-def _catch_up(settings: LabSettings, *, minutes: int, yes: bool) -> int:
-    """The nightly's sync from this machine (runbook A): Azure SQL as the person signed in to
-    `az` (like `pull`), the free cluster over gRPC, the pinned encoder on every CPU thread."""
-    import time
-
-    from patchpulse.db.engine import make_entra_engine
-    from patchpulse.models.snapshot import explain_pull_error
-    from patchpulse.retrieval.catchup import CloudCluster, catch_up
+    """Send the server's collection the pulled reviews it lacks, then point the alias at it."""
+    from patchpulse.retrieval.load import lacking, publish_alias, upload_collection
     from patchpulse.retrieval.pin import PIN_PATH, read_pin
     from patchpulse.retrieval.qdrant import make_client
     from patchpulse.retrieval.sync import SyncError, check_pin
 
+    def refuse(message: str, code: int = 1) -> int:
+        print(f"patchpulse-ml: {message}", file=sys.stderr)
+        return code
+
     key = settings.qdrant_api_key.get_secret_value() if settings.qdrant_api_key else ""
     if not settings.qdrant_url or not key:
-        print("patchpulse-ml: set PP_QDRANT_URL and PP_QDRANT_API_KEY in .env", file=sys.stderr)
-        return 2
-    if settings.pull_host is None:
-        print("patchpulse-ml: set PP_PULL_HOST (the Azure SQL server) in .env", file=sys.stderr)
-        return 2
-    if not yes:
-        print(f"patchpulse-ml: {CATCH_UP_COST}", file=sys.stderr)
-        return 2
+        return refuse("set PP_QDRANT_URL and PP_QDRANT_API_KEY in .env", 2)
     if not PIN_PATH.is_file():
-        print(
-            "patchpulse-ml: no pin: run `patchpulse-ml retrieval encoder register`", file=sys.stderr
-        )
-        return 2
+        return refuse("no pin: run `patchpulse-ml retrieval encoder register`", 2)
     pin = read_pin()
+    if models is not None and [m.strip() for m in models.split(",")] != [pin.embedder]:
+        return refuse(f"the server gets only the pinned encoder ({pin.embedder})", 2)
     model_dir = embedder_dir(pin.embedder)
     try:
         check_pin(pin, model_dir, PIN_PATH)
     except SyncError as error:
-        print(f"patchpulse-ml: {error}", file=sys.stderr)
-        return 1
-    engine = make_entra_engine(settings.pull_host, settings.pull_database)
-    # gRPC: the home connection is the limit, and JSON vectors are 5.6 times larger.
-    client = make_client(settings.qdrant_url, settings.qdrant_api_key, grpc=True)
-    try:
-        if not client.collection_exists(pin.collection):
-            print(
-                f"patchpulse-ml: {pin.collection} isn't on the cluster (runbook B)", file=sys.stderr
-            )
-            return 1
-        outcome = catch_up(
-            client,
-            engine,
-            OnnxEmbedder(model_dir),
-            CloudCluster(client, settings.qdrant_url, settings.qdrant_api_key, pin.collection),
-            collection=pin.collection,
-            deadline=time.monotonic() + minutes * 60,
-            clock=time.monotonic,
-            sleep=time.sleep,
+        return refuse(str(error))
+    snapshot = load_snapshot(settings.data_dir)
+    rules = set(snapshot.index["rules_version"])
+    if rules != {pin.rules_version}:
+        return refuse(
+            f"the pulled index set follows rules {', '.join(sorted(rules)) or 'none'}, the pin "
+            f"{pin.rules_version}: pull again after a night on the new rules"
         )
-    except SyncError as error:
-        print(f"patchpulse-ml: {error}", file=sys.stderr)
-        return 1
-    except Exception as error:
-        fix = explain_pull_error(error)
-        if fix is None:
-            raise
-        print(f"patchpulse-ml: {fix}", file=sys.stderr)
-        return 1
+    client = make_client(settings.qdrant_url, settings.qdrant_api_key)
+    try:
+        stats = upload_collection(
+            client,
+            snapshot,
+            OnnxEmbedder(model_dir),  # every CPU thread
+            data_dir=settings.data_dir,
+            collection=pin.collection,
+        )
+        left = len(lacking(client, pin.collection, snapshot.index)) if stats.upserted else 0
+        if left:
+            log.error("%s still lacks %d reviews; the alias wasn't moved", pin.collection, left)
+            return 1
+        publish_alias(client, pin.alias, pin.collection)
     finally:
         client.close()
-        engine.dispose()
     print(
-        f"{pin.collection}: {outcome.stopped.value}; {outcome.upserted} upserted, "
-        f"{outcome.updated} updated, {outcome.deleted} deleted in {outcome.chunks} chunk(s); "
-        f"{outcome.remaining} left"
+        f"{pin.collection}: {stats.upserted} review{'' if stats.upserted == 1 else 's'} sent, "
+        f"{stats.skipped} already there; alias {pin.alias} points at it"
     )
-    return 0 if outcome.stopped.ok else 1
+    return 0
 
 
 def _report_cloud(settings: LabSettings) -> int:
-    """The free cluster's rows, added to the committed report (judgments untouched)."""
+    """The server's rows, added to the committed report (judgments untouched)."""
     from patchpulse.models.artifact import sha256_file
     from patchpulse.retrieval.cloud import (
         extend_report,

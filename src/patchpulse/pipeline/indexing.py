@@ -1,7 +1,7 @@
 """The nightly `index` stage's work (plan Task 15, design D5); the runner wraps it.
 
 In order:
-1. read the collection back into an empty mirror (the first night after the laptop's upload);
+1. record in the mirror the points the collection already holds (the laptop's upload);
 2. plan the sync and apply it until the runner's deadline (PP_INDEX_BUDGET_MINUTES, within the
    night);
 3. once the sync has caught up, repair the game-days the previous night's reconciliation found
@@ -46,10 +46,10 @@ from patchpulse.retrieval.search import search
 from patchpulse.retrieval.sync import (
     SyncError,
     SyncStats,
+    adopt,
     apply_sync,
     check_pin,
     plan_sync,
-    read_back,
 )
 
 log = logging.getLogger("patchpulse.pipeline.indexing")
@@ -69,7 +69,7 @@ class QdrantUnreachableError(ConnectionError):
 @dataclass(frozen=True)
 class IndexOutcome:
     collection: str
-    read_back: int  # mirror rows read back from the collection (the first night only)
+    adopted: int  # points already there that the mirror lacked (the laptop's upload)
     repaired: RepairStats
     sync: SyncStats
     reconciliation: Reconciliation
@@ -84,7 +84,7 @@ class IndexOutcome:
         """The stage's record for ops.pipeline_run.stages: counts only."""
         return {
             "collection": self.collection,
-            "read_back": self.read_back,
+            "adopted": self.adopted,
             "repaired": asdict(self.repaired),
             **asdict(self.sync),
             **asdict(self.reconciliation),
@@ -159,8 +159,8 @@ def _index(
     started = time.perf_counter()
     if not client.collection_exists(collection):
         raise SyncError(f"collection {collection} doesn't exist: the laptop uploads it (D4)")
-    read = read_back(client, engine, collection)
-    step("read_back", started)
+    adopted = adopt(client, engine, collection, deadline=deadline, clock=clock)
+    step("adopt", started)
 
     started = time.perf_counter()
     with engine.connect() as connection:
@@ -205,7 +205,7 @@ def _index(
     step("health", started)
     return IndexOutcome(
         collection=collection,
-        read_back=read,
+        adopted=adopted,
         repaired=repaired,
         sync=stats,
         reconciliation=reconciliation,
