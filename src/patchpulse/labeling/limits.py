@@ -21,6 +21,7 @@ from collections import deque
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
+from datetime import time as time_of_day
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
@@ -33,6 +34,12 @@ WINDOW = timedelta(seconds=60)
 # here, likely a scanner holding it); a second try 50 ms later always went through.
 REPLACE_ATTEMPTS = 10
 REPLACE_WAIT = 0.1  # seconds
+
+
+def until_reset(now: datetime) -> timedelta:
+    """How long until Google resets the daily quotas: midnight in Los Angeles."""
+    tomorrow = now.astimezone(PACIFIC).date() + timedelta(days=1)
+    return datetime.combine(tomorrow, time_of_day(), PACIFIC).astimezone(UTC) - now
 
 
 class QuotaExhaustedError(RuntimeError):

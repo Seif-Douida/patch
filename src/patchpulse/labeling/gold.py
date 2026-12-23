@@ -20,6 +20,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
+from patchpulse.labeling.taxonomy import ASPECTS
 from patchpulse.labeling.taxonomy import (  # re-exported: older callers import them from here
     format_aspects as format_aspects,
 )
@@ -286,8 +287,9 @@ def import_labels(
     return GoldLabels(labels=labels, annotator=annotator, guidelines_version=guidelines_version)
 
 
-def read_labels(path: Path) -> dict[int, frozenset[str]]:
+def read_labels(path: Path, known: Sequence[str] = ASPECTS) -> dict[int, frozenset[str]]:
     rows = pd.read_csv(path, dtype=str, keep_default_na=False)
     return {
-        int(i): parse_aspects(a) for i, a in zip(rows["review_id"], rows["aspects"], strict=True)
+        int(i): parse_aspects(a, known)
+        for i, a in zip(rows["review_id"], rows["aspects"], strict=True)
     }

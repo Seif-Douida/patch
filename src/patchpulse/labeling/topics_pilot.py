@@ -80,7 +80,7 @@ RETRIED = ("enjoyment", "community")  # the third round's
 THIRD_CUTOFF = 0.45  # of the other 13, from the second round
 MAX_LOSS = 0.02  # what the new prompt may cost the other 13
 
-_KEYWORDS = {
+KEYWORDS = {
     "access_drm": re.compile(
         r"\bpsn\b|\bdrm\b|denuvo|\blaunchers?\b|\beula\b|anti[- ]?cheat|secure boot|"
         r"region[- ]?lock|delisted|\b(?:psn|ea|ubisoft|rockstar|sony|microsoft) account",
@@ -99,7 +99,7 @@ _KEYWORDS = {
 }
 
 # The escapes are Russian: "server" and "friends", with any ending.
-_WORDS = {
+WORDS = {
     "online_servers": re.compile(
         r"\bservers?\b|\bmatch-?making\b|\bnetcode\b|\bdisconnect|\bcheaters?\b|\bhackers?\b|"
         r"\bping\b|\bcross-?play\b|\balways[- ]online\b|\bserveurs?\b|\bservidor|"
@@ -116,16 +116,16 @@ _WORDS = {
 
 
 def mentions(group: str, text: str) -> bool:
-    return _WORDS[group].search(text) is not None
+    return WORDS[group].search(text) is not None
 
 
 def maybe_mentions(group: str, texts: pd.Series[str]) -> pd.Series[bool]:
     """A quick first pass with Arrow's engine: the same words anywhere, even inside others."""
-    return texts.str.contains(_WORDS[group].pattern.replace(r"\b", ""), case=False)
+    return texts.str.contains(WORDS[group].pattern.replace(r"\b", ""), case=False)
 
 
 def keyword_groups(text: str) -> set[str]:
-    return {group for group, pattern in _KEYWORDS.items() if pattern.search(text)}
+    return {group for group, pattern in KEYWORDS.items() if pattern.search(text)}
 
 
 def _draw(pool: pd.DataFrame, n: int, rng: np.random.Generator) -> list[int]:
@@ -147,7 +147,7 @@ def draw_pilot(snapshot: Snapshot, *, exclude_ids: Iterable[int], seed: int) -> 
     ]
     rng = np.random.default_rng(seed)
     groups = dict.fromkeys(_draw(usable, RANDOM_REVIEWS, rng), "random")
-    for group, pattern in _KEYWORDS.items():
+    for group, pattern in KEYWORDS.items():
         left = usable[~usable["review_id"].isin(set(groups))]
         # Python's regex engine: pandas' own (Arrow) knows no word boundary outside ASCII.
         matches = left[[pattern.search(str(text)) is not None for text in left["text"]]]
@@ -159,7 +159,7 @@ def draw_pilot(snapshot: Snapshot, *, exclude_ids: Iterable[int], seed: int) -> 
 
 def draw_second(snapshot: Snapshot, *, exclude_ids: Iterable[int], seed: int) -> pd.DataFrame:
     """The second round's reviews, as `draw_pilot` gives them: two groups of words, then random."""
-    return _draw_words(snapshot, tuple(_WORDS), exclude_ids=exclude_ids, seed=seed)
+    return _draw_words(snapshot, tuple(WORDS), exclude_ids=exclude_ids, seed=seed)
 
 
 def draw_third(snapshot: Snapshot, *, exclude_ids: Iterable[int], seed: int) -> pd.DataFrame:

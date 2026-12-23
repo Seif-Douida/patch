@@ -61,13 +61,16 @@ class AgreementReport:
 
 
 def agreement(
-    claude: Mapping[int, frozenset[str]], seif: Mapping[int, frozenset[str]], ids: Sequence[int]
+    claude: Mapping[int, frozenset[str]],
+    seif: Mapping[int, frozenset[str]],
+    ids: Sequence[int],
+    topics: Sequence[str] = ASPECTS,
 ) -> AgreementReport:
     missing = [i for i in ids if i not in claude or i not in seif]
     if missing:
         raise ValueError(f"{len(missing)} audited reviews lack a label from one annotator")
     rows = []
-    for code in ASPECTS:
+    for code in topics:
         a = [code in claude[i] for i in ids]
         b = [code in seif[i] for i in ids]
         rows.append(

@@ -81,16 +81,18 @@ class AuditSession:
         *,
         notes_path: Path,
         clock: Callable[[], datetime] = lambda: datetime.now(UTC),
+        topics: Sequence[str] = ASPECTS,
     ) -> None:
         self.queue = [int(i) for i in queue_ids]
         self.labels_path = labels_path
         self.notes_path = notes_path
         self._clock = clock
+        self.topics = tuple(topics)
 
     def labels(self) -> dict[int, frozenset[str]]:
         rows = _latest_rows(self.labels_path)
         return {
-            int(i): parse_aspects(a)
+            int(i): parse_aspects(a, self.topics)
             for i, a in zip(rows["review_id"], rows["aspects"], strict=True)
         }
 
@@ -107,11 +109,12 @@ class AuditSession:
     ) -> None:
         if review_id not in self.queue:
             raise ValueError(f"review {review_id} is not in this session")
-        unknown = sorted(aspects - set(ASPECTS))
+        unknown = sorted(aspects - set(self.topics))
         if unknown:
             raise ValueError(f"unknown aspect code(s) {unknown}")
         at = self._clock().isoformat()
-        append_synced(self.labels_path, _COLUMNS, [review_id, format_aspects(aspects), unsure, at])
+        cell = format_aspects(aspects, self.topics)
+        append_synced(self.labels_path, _COLUMNS, [review_id, cell, unsure, at])
         if note.strip():
             append_synced(
                 self.notes_path, ["review_id", "note", "noted_at"], [review_id, note.strip(), at]

@@ -17,6 +17,8 @@ from patchpulse.models.metrics import (
     micro_f1,
     paired_bootstrap_ci,
     prf,
+    stratified_bootstrap_ci,
+    weighted_f1,
 )
 
 
@@ -149,3 +151,37 @@ def test_paired_bootstrap_separates_a_clearly_better_model() -> None:
     low, _ = paired_bootstrap_ci(perfect, worse, truth.shape[0], seed=3)
 
     assert low > 0.0
+
+
+def test_weighted_f1_equals_the_plain_one_with_equal_weights() -> None:
+    rng = np.random.default_rng(2)
+    truth, predicted = rng.random((200, 3)) < 0.3, rng.random((200, 3)) < 0.3
+
+    assert weighted_f1(truth, predicted, np.full(200, 2.5)) == pytest.approx(
+        prf(truth, predicted).f1
+    )
+
+
+def test_weighted_f1_counts_a_review_as_often_as_it_weighs() -> None:
+    truth = np.array([[1], [1], [0]], dtype=bool)
+    predicted = np.array([[1], [0], [1]], dtype=bool)
+
+    scores = weighted_f1(truth, predicted, np.array([3.0, 1.0, 2.0]))
+
+    assert scores == pytest.approx([2 * 3 / (2 * 3 + 2 + 1)])
+    repeated = np.repeat(np.arange(3), [3, 1, 2])
+    assert scores == pytest.approx(prf(truth[repeated], predicted[repeated]).f1)
+
+
+def test_the_stratified_bootstrap_keeps_every_group_its_size() -> None:
+    strata = np.array(["a"] * 5 + ["b"] * 40)
+    sizes: set[tuple[int, int]] = set()
+
+    def metric(rows: NDArray[np.intp]) -> float:
+        sizes.add((int((strata[rows] == "a").sum()), int((strata[rows] == "b").sum())))
+        return float(rows.mean())
+
+    low, high = stratified_bootstrap_ci(metric, strata, samples=200, seed=1)
+
+    assert sizes == {(5, 40)}
+    assert low < 22 < high

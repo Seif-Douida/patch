@@ -1,13 +1,15 @@
-"""Seif's labeling app (design D3): the blind audit, then the blind re-label two weeks later;
-Phase 3's blind relevance audit (design D7); and Phase 6's blind judge audit (design D5).
+"""Seif's labeling app (design D3): topics v2's blind audit; the first blind audit, then the blind
+re-label two weeks later; Phase 3's blind relevance audit (design D7); and Phase 6's blind judge
+audit (design D5).
 
 Run it with:
 
     uv run --group lab streamlit run src/patchpulse/labeling/app.py
 
-One review at a time: keys 1-0 toggle the aspects, U marks the answer as unsure, Enter saves and
-moves on. Every answer is on disk the moment it's saved (`audit.AuditSession`). The app shows game,
-language, thumbs and text only: never the split, the patch proximity, or anyone else's labels.
+One review at a time: keys 1-0 toggle the aspects (then A, S, D, F and G, with 15 topics), U marks
+the answer as unsure, Enter saves and moves on. Every answer is on disk the moment it's saved
+(`audit.AuditSession`). The app shows game, language, thumbs and text only: never the split, the
+patch proximity, or anyone else's labels.
 
 The relevance audit shows one query and one review at a time: keys 0, 1 and 2 pick the grade, U
 marks it unsure, Enter saves and moves on (`retrieval.audit.RelevanceAuditSession`). It never shows
@@ -41,7 +43,7 @@ from patchpulse.labeling.audit import (
     scroll_hint,
 )
 from patchpulse.labeling.gold import AUDIT_FILE
-from patchpulse.labeling.taxonomy import ASPECTS
+from patchpulse.labeling.topics_v2 import TOPIC_NAMES, TOPICS
 from patchpulse.retrieval.audit import (
     AUDIT_PATH,
     GRADES_PATH,
@@ -51,10 +53,15 @@ from patchpulse.retrieval.audit import (
 )
 
 GUIDELINES = Path("docs/labeling-guidelines.md")
+GUIDELINES_V2 = Path("docs/labeling-guidelines-v5.md")
+V2_DIR = "v2"  # in data/gold: topics v2's test set
 RELEVANCE_GUIDELINES = Path("docs/relevance-guidelines.md")
 QUERIES = Path("data/retrieval/queries.csv")
 RELABEL_SEED = 20261024
+AUDIT_V2 = "Audit in 15 topics (150 reviews)"
+SHORTCUTS = "1234567890asdfg"  # Streamlit keeps C and R for itself
 MODES = (
+    AUDIT_V2,
     "Audit (150 reviews)",
     "Re-label (30 reviews, 14+ days later)",
     "Relevance audit (300 pairs)",
@@ -71,7 +78,11 @@ JUDGE_QUESTIONS = {
 def _session(mode: str) -> AuditSession:
     settings = get_lab_settings()
     notes = settings.data_dir / NOTES_FILE
-    if mode == MODES[0]:
+    if mode == AUDIT_V2:
+        folder = settings.gold_dir / V2_DIR
+        queue = [int(i) for i in pd.read_csv(folder / AUDIT_FILE)["review_id"]]
+        return AuditSession(queue, folder / SEIF_LABELS_FILE, notes_path=notes, topics=TOPICS)
+    if mode == MODES[1]:
         queue = [int(i) for i in pd.read_csv(settings.gold_dir / AUDIT_FILE)["review_id"]]
         return AuditSession(queue, settings.gold_dir / SEIF_LABELS_FILE, notes_path=notes)
     queue = relabel_selection(
@@ -193,10 +204,10 @@ def _judge_audit() -> None:
 def main() -> None:
     st.set_page_config(page_title="PatchPulse labeling", layout="centered")
     mode = st.sidebar.radio("Session", MODES)
-    if mode == MODES[2]:
+    if mode == MODES[3]:
         _relevance_audit()
         return
-    if mode == MODES[3]:
+    if mode == MODES[4]:
         _judge_audit()
         return
     try:
@@ -206,9 +217,10 @@ def main() -> None:
         return
     done, total = session.progress()
     st.sidebar.progress(done / total if total else 1.0, text=f"{done} of {total} labeled")
-    if GUIDELINES.exists():
+    guidelines = GUIDELINES_V2 if mode == AUDIT_V2 else GUIDELINES
+    if guidelines.exists():
         with st.sidebar.expander("Guidelines", expanded=False):
-            st.markdown(GUIDELINES.read_text(encoding="utf-8"))
+            st.markdown(guidelines.read_text(encoding="utf-8"))
 
     review_id = session.next_item()
     if review_id is None:
@@ -225,12 +237,12 @@ def main() -> None:
     st.container(height=230, border=True).markdown(as_plain_text(review.text))
 
     selected: set[str] = st.session_state.setdefault(f"selected-{review_id}", set())
-    columns = st.columns(2)
-    for position, code in enumerate(ASPECTS, start=1):
-        key = str(position % 10)
+    columns = st.columns(3 if mode == AUDIT_V2 else 2)
+    for position, (code, key) in enumerate(zip(session.topics, SHORTCUTS, strict=False)):
         mark = "☑" if code in selected else "☐"
-        if columns[(position - 1) % 2].button(
-            f"{mark} {code}",
+        name = TOPIC_NAMES[code] if mode == AUDIT_V2 else code
+        if columns[position % len(columns)].button(
+            f"{mark} {name}",
             key=f"{review_id}-{code}",
             shortcut=key,
             width="stretch",
