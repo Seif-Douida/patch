@@ -43,7 +43,7 @@ from patchpulse.labeling.audit import (
     scroll_hint,
 )
 from patchpulse.labeling.gold import AUDIT_FILE
-from patchpulse.labeling.topics_v2 import TOPIC_NAMES, TOPICS
+from patchpulse.labeling.taxonomy import ASPECT_NAMES, ASPECTS, V1_ASPECTS
 from patchpulse.retrieval.audit import (
     AUDIT_PATH,
     GRADES_PATH,
@@ -81,14 +81,18 @@ def _session(mode: str) -> AuditSession:
     if mode == AUDIT_V2:
         folder = settings.gold_dir / V2_DIR
         queue = [int(i) for i in pd.read_csv(folder / AUDIT_FILE)["review_id"]]
-        return AuditSession(queue, folder / SEIF_LABELS_FILE, notes_path=notes, topics=TOPICS)
+        return AuditSession(queue, folder / SEIF_LABELS_FILE, notes_path=notes, topics=ASPECTS)
     if mode == MODES[1]:
         queue = [int(i) for i in pd.read_csv(settings.gold_dir / AUDIT_FILE)["review_id"]]
-        return AuditSession(queue, settings.gold_dir / SEIF_LABELS_FILE, notes_path=notes)
+        return AuditSession(
+            queue, settings.gold_dir / SEIF_LABELS_FILE, notes_path=notes, topics=V1_ASPECTS
+        )
     queue = relabel_selection(
         settings.gold_dir / SEIF_LABELS_FILE, today=datetime.now(UTC).date(), seed=RELABEL_SEED
     )
-    return AuditSession(queue, settings.gold_dir / SEIF_RELABEL_FILE, notes_path=notes)
+    return AuditSession(
+        queue, settings.gold_dir / SEIF_RELABEL_FILE, notes_path=notes, topics=V1_ASPECTS
+    )
 
 
 def _relevance_audit() -> None:
@@ -240,7 +244,7 @@ def main() -> None:
     columns = st.columns(3 if mode == AUDIT_V2 else 2)
     for position, (code, key) in enumerate(zip(session.topics, SHORTCUTS, strict=False)):
         mark = "☑" if code in selected else "☐"
-        name = TOPIC_NAMES[code] if mode == AUDIT_V2 else code
+        name = ASPECT_NAMES[code] if mode == AUDIT_V2 else code
         if columns[position % len(columns)].button(
             f"{mark} {name}",
             key=f"{review_id}-{code}",

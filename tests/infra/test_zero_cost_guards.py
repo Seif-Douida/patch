@@ -522,7 +522,7 @@ def retrain_job(resources: list[dict[str, Any]]) -> dict[str, Any]:
 def test_the_retrain_job_is_manual_capped_and_never_retried(
     resources: list[dict[str, Any]],
 ) -> None:
-    # Phase 7 (design D5): retrain.yml starts it; S0 trains in under a minute, so 45 min is plenty
+    # Phase 7 (design D5): retrain.yml starts it; six S0 trainings fit well inside 45 min
     # (the spec's 60 would pass cost-guard's 2,700 s cap on every execution).
     job = retrain_job(resources)
     config = job["properties"]["configuration"]

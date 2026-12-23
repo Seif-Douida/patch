@@ -56,7 +56,7 @@ from numpy.typing import NDArray
 from patchpulse.labeling.bakeoff import BAKEOFF_SEED, aspect_matrix, macro_f1_scorer
 from patchpulse.labeling.decision_labeller import YES_CUTOFF
 from patchpulse.labeling.gold import _equal_allocation
-from patchpulse.labeling.taxonomy import ASPECTS, parse_aspects
+from patchpulse.labeling.taxonomy import V1_ASPECTS, parse_aspects
 from patchpulse.labeling.topics_v2 import HALVES, JOINED, PILOT_ASKED, TOPICS, labels_at
 from patchpulse.models.metrics import macro_f1, paired_bootstrap_ci, prf
 from patchpulse.models.snapshot import Snapshot
@@ -546,9 +546,9 @@ def decision_2_test(
         old_macro=macro_f1(truth, old),
         low=low,
         high=high,
-        new_f1={c: float(v) for c, v in zip(ASPECTS, new_scores.f1, strict=True)},
-        old_f1={c: float(v) for c, v in zip(ASPECTS, old_scores.f1, strict=True)},
-        support={c: int(v) for c, v in zip(ASPECTS, new_scores.support, strict=True)},
+        new_f1={c: float(v) for c, v in zip(V1_ASPECTS, new_scores.f1, strict=True)},
+        old_f1={c: float(v) for c, v in zip(V1_ASPECTS, old_scores.f1, strict=True)},
+        support={c: int(v) for c, v in zip(V1_ASPECTS, new_scores.support, strict=True)},
         blocked=len(set(ids) - set(new_test)),
     )
 
@@ -580,6 +580,6 @@ def render_decision_2(result: Decision2Result) -> str:
     ]
     lines += [
         f"| {c} | {result.support[c]} | {result.new_f1[c]:.2f} | {result.old_f1[c]:.2f} |"
-        for c in ASPECTS
+        for c in V1_ASPECTS
     ]
     return "\n".join([*lines, ""])

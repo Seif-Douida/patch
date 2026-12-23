@@ -1,4 +1,4 @@
-"""`patchpulse-ml trainset`: draw, ask and export on a small invented lab."""
+"""`patchpulse-ml trainset`: every step from the draw to the registered champion, on a small lab."""
 
 from __future__ import annotations
 
@@ -9,8 +9,10 @@ from datetime import date, timedelta
 from pathlib import Path
 
 import httpx2
+import numpy as np
 import pandas as pd
 import pytest
+from toy_reviews import SMALL_S0, toy_reviews
 
 from patchpulse.labeling import silver_v2
 from patchpulse.labeling.gold import CLAUDE_LABELS_FILE, SAMPLE_FILE
@@ -18,9 +20,12 @@ from patchpulse.labeling.gold_v2 import RARE
 from patchpulse.labeling.silver_v2 import Sizes
 from patchpulse.labeling.topics_v2 import TOPICS, prompt_d4
 from patchpulse.models import testset_cli, topics_cli, trainset_cli
+from patchpulse.models.artifact import read_artifact, record_metrics
+from patchpulse.models.champion import PIN_FILE, read_pin
 from patchpulse.models.cli import main
-from patchpulse.models.s0 import S0Params
+from patchpulse.models.s0 import save_s0, train_s0
 from patchpulse.models.snapshot import Snapshot
+from patchpulse.models.training import MODELS_DIR
 
 REPO = Path(__file__).resolve().parents[2]
 SECRET = "SECRET-TEXT"
@@ -187,7 +192,7 @@ def test_train_then_report(
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    monkeypatch.setattr(trainset_cli, "PARAMS", S0Params(hash_bits=12))
+    monkeypatch.setattr(trainset_cli, "PARAMS", SMALL_S0)
     monkeypatch.setattr(trainset_cli, "JOBS", 1)
     assert main(["trainset", "train"]) == 2
     assert "trainset export" in capsys.readouterr().err
@@ -212,12 +217,42 @@ def test_train_then_report(
     main(["testset", "ask"])
     assert main(["trainset", "report"]) == 0
 
+    (model_dir,) = (tmp_path / MODELS_DIR).iterdir()
+    metrics = read_artifact(model_dir).metrics
+    assert set(metrics) > {"test_macro_f1", "test_macro_f1_low", "test_f1_online_servers"}
     report = (tmp_path / trainset_cli.REPORT).read_text("utf-8")
     assert report.count("\n| ") == len(TOPICS) + 1
     assert "| Online and servers | 10 | 10.0% |" in report
     assert "20 training reviews held out" in report
     assert "no person has checked them" in report
     assert SECRET not in report + out + capsys.readouterr().out
+
+
+def test_register_pins_a_scored_model_only(
+    lab: list[str],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    monkeypatch.setenv("MLFLOW_TRACKING_URI", f"sqlite:///{(tmp_path / 'mlflow.db').as_posix()}")
+    assert main(["trainset", "register"]) == 2
+    assert "trainset train" in capsys.readouterr().err
+    texts, labels = toy_reviews(200, seed=21)
+    for version in ("20261222T000000Z", "20261223T000000Z"):
+        save_s0(
+            train_s0(texts, labels, params=SMALL_S0),
+            MODELS_DIR / f"s0-{version}",
+            thresholds=np.full(len(TOPICS), 0.5),
+            version=version,
+        )
+    assert main(["trainset", "register"]) == 2
+    assert "trainset report" in capsys.readouterr().err
+    assert not PIN_FILE.exists()
+
+    record_metrics(MODELS_DIR / "s0-20261223T000000Z", {"test_macro_f1": 0.6})
+    assert main(["trainset", "register"]) == 0
+
+    assert read_pin().model_version == "20261223T000000Z"  # the newest
 
 
 def test_no_test_review_is_ever_trained_on(

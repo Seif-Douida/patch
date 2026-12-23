@@ -19,6 +19,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
+from patchpulse.labeling.taxonomy import ASPECTS
 from patchpulse.models.artifact import Scorer
 from patchpulse.models.snapshot import Snapshot
 from patchpulse.monitoring.alerts import ALERTS_FILE
@@ -60,14 +61,14 @@ def weekly_samples(
         sunday = monday + timedelta(days=6)
         week = reviews[(created >= monday) & (created <= sunday)]
         texts = [str(t) for t in week["text"]]
-        probs = scorer.predict_proba(texts) if texts else np.zeros((0, 10))
+        probs = scorer.predict_proba(texts) if texts else np.zeros((0, len(ASPECTS)))
         yield (
             (monday, sunday),
             WeekSample(
                 review_ids=[int(i) for i in week["review_id"]],
                 languages=[str(lang) for lang in week["language"]],
                 lengths=[len(t) for t in texts],
-                labels=scorer.labels(probs) if texts else np.zeros((0, 10), dtype=bool),
+                labels=scorer.labels(probs) if texts else probs.astype(bool),
                 probs=probs,
             ),
         )

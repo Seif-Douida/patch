@@ -6,6 +6,7 @@ Seif's blind re-label of 30 of his 150, reported next to it with no pass rule (A
 from __future__ import annotations
 
 import os
+from collections.abc import Sequence
 from pathlib import Path
 
 import pandas as pd
@@ -13,7 +14,7 @@ import pytest
 
 from patchpulse.labeling.agreement import agreement, render_agreement, self_agreement
 from patchpulse.labeling.gold import format_aspects
-from patchpulse.labeling.taxonomy import ASPECTS
+from patchpulse.labeling.taxonomy import ASPECTS, V1_ASPECTS
 from patchpulse.models.cli import main
 
 IDS = list(range(1, 151))
@@ -25,9 +26,9 @@ def labels(positive: dict[str, set[int]]) -> dict[int, frozenset[str]]:
     return {i: frozenset(code for code, ids in positive.items() if i in ids) for i in IDS}
 
 
-def common() -> dict[str, set[int]]:
+def common(codes: Sequence[str] = ASPECTS) -> dict[str, set[int]]:
     """Every aspect assessable: 30 positives each, on overlapping blocks of reviews."""
-    return {code: set(range(1 + 10 * n, 31 + 10 * n)) for n, code in enumerate(ASPECTS)}
+    return {code: set(range(1 + 8 * n, 31 + 8 * n)) for n, code in enumerate(codes)}
 
 
 def disagree(base: dict[str, set[int]], code: str, flips: int) -> dict[str, set[int]]:
@@ -79,13 +80,13 @@ def test_low_macro_kappa_fails() -> None:
 
 def test_rare_aspect_is_reported_too_rare_and_left_out_of_the_macro() -> None:
     claude = common()
-    claude["platform_policy"] = {1, 2, 3}
+    claude["access_drm"] = {1, 2, 3}
     seif = {k: set(v) for k, v in claude.items()}
-    seif["platform_policy"] = {4, 5}  # total disagreement, but on 3 and 2 positives
+    seif["access_drm"] = {4, 5}  # total disagreement, but on 3 and 2 positives
 
     report = agreement(labels(claude), labels(seif), IDS)
 
-    row = next(r for r in report.aspects if r.code == "platform_policy")
+    row = next(r for r in report.aspects if r.code == "access_drm")
     assert not row.assessable
     assert report.passed
     assert report.macro_kappa == 1.0  # the rare aspect isn't averaged in
@@ -103,24 +104,24 @@ def test_report_contains_no_ids_or_text() -> None:
 
 
 def audit_answers() -> dict[int, frozenset[str]]:
-    """Seif's first answers on the 30: performance on 10, content on 15, story on 2."""
+    """Seif's first answers on the 30: performance on 10, content on 15, controls on 2."""
     answers: dict[int, frozenset[str]] = {}
     for n, review_id in enumerate(RELABELED, start=1):
         codes = {"performance"} if n <= 10 else set()
         if 6 <= n <= 20:
             codes.add("content")
         if n in (25, 26):
-            codes.add("story_world")
+            codes.add("ux_controls")
         answers[review_id] = frozenset(codes)
     return answers
 
 
 def relabel_answers() -> dict[int, frozenset[str]]:
-    """Two weeks later: content moves from review 20 to 21, and story is dropped on 26."""
+    """Two weeks later: content moves from review 20 to 21, and controls are dropped on 26."""
     answers = dict(audit_answers())
     answers[RELABELED[19]] = answers[RELABELED[19]] - {"content"}
     answers[RELABELED[20]] = answers[RELABELED[20]] | {"content"}
-    answers[RELABELED[25]] = answers[RELABELED[25]] - {"story_world"}
+    answers[RELABELED[25]] = answers[RELABELED[25]] - {"ux_controls"}
     return answers
 
 
@@ -133,10 +134,10 @@ def test_seifs_relabel_is_compared_with_his_audit_aspect_by_aspect() -> None:
     content = rows["content"]
     assert (content.positives_first, content.positives_second) == (15, 15)
     assert content.kappa == pytest.approx(0.8667, abs=1e-4)  # 28 of 30 agree, chance 0.5
-    assert rows["story_world"].kappa == pytest.approx(0.6512, abs=1e-4)
+    assert rows["ux_controls"].kappa == pytest.approx(0.6512, abs=1e-4)
     assert rows["monetization"].kappa is None  # no positives either time: undefined
-    # 297 of 300 review-aspect pairs agree; 27 positives against 26.
-    assert reliability.pooled_kappa == pytest.approx(0.9379, abs=1e-4)
+    # 447 of 450 review-aspect pairs agree; 27 positives against 26.
+    assert reliability.pooled_kappa == pytest.approx(0.9399, abs=1e-4)
     assert (reliability.n_reviews, reliability.identical) == (30, 27)
 
 
@@ -176,7 +177,10 @@ def test_the_report_marks_the_relabel_pending_until_it_is_done() -> None:
 
 def write_labels(path: Path, answers: dict[int, frozenset[str]]) -> None:
     pd.DataFrame(
-        {"review_id": list(answers), "aspects": [format_aspects(a) for a in answers.values()]}
+        {
+            "review_id": list(answers),
+            "aspects": [format_aspects(a, V1_ASPECTS) for a in answers.values()],
+        }
     ).to_csv(path, index=False)
 
 
@@ -190,7 +194,7 @@ def test_gold_agreement_reads_the_relabel(
     monkeypatch.chdir(tmp_path)
     gold = tmp_path / "data" / "gold"
     gold.mkdir(parents=True)
-    audited = {**labels(common()), **audit_answers()}
+    audited = {**labels(common(V1_ASPECTS)), **audit_answers()}
     pd.DataFrame({"review_id": list(audited)}).to_csv(gold / "audit.csv", index=False)
     write_labels(gold / "labels_claude.csv", audited)
     write_labels(gold / "labels_seif.csv", audited)

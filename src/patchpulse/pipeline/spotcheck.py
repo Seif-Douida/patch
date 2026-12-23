@@ -1,20 +1,16 @@
 """The nightly teacher spot-check (Phase 7 design D3, spec §14 "Online accuracy proxy").
 
-Each night 200 reviews first seen in that run are labeled, and the labels stored in
+Each night `SPOTCHECK_SIZE` reviews first seen in that run are labeled, and the labels stored in
 `raw.teacher_label` (source `spotcheck`) under the labeller's model id and prompt hash.
 
-- **The labeller is Gemini Decision 1 alone** (ADR-025: it passed its gold-set test on 7 Dec), named
-  by `spotcheck.labeller` in `config/models.yaml`: ten yes/no questions a review, no backup, so a
-  week's labels come from one labeller.
-- **Without that key, Gemma 4 31B** (prompt v1, the silver set's batching and validation): the
-  friend's server first (ADR-020, amended 19 Nov), and from its first failed request Google's copy
-  for the rest of the night. The two copies are one labeller, `GEMMA_FAMILY`, since they tied on
-  gold dev.
+The labeller is `spotcheck.labeller` in `config/models.yaml`: Gemini Decision 2, asked exactly as it
+was for the champion's training labels (prompt d4 and its cut-offs, `labeling/topics_v2.py`), one
+request a review. It has no backup, so a week's labels come from one labeller.
 
 Each week the champion's labels are compared with the teacher's on that week's spot-check reviews
-(the online accuracy proxy), against the same comparison on the silver holdout (the reference).
-The labels also train the next challenger: a fixed fifth of reviews, by a hash of the id, is held
-out for deciding promotions (Task 10).
+(the online accuracy proxy), against the same comparison on the training set's holdout (the
+reference). The labels also train the next challenger: a fixed fifth of reviews, by a hash of the
+id, is held out for deciding promotions (Task 10).
 
 The text is read from SQL into memory for the request and never stored or logged.
 """
@@ -28,7 +24,6 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from pathlib import Path
-from typing import TYPE_CHECKING
 
 import httpx2
 import numpy as np
@@ -36,47 +31,34 @@ from numpy.typing import NDArray
 from sqlalchemy import Connection, Engine, bindparam, text
 
 from patchpulse.config import Settings
-from patchpulse.labeling.limits import QuotaExhaustedError, RequestLimiter
-from patchpulse.labeling.llm import TeacherUnavailableError
-from patchpulse.labeling.taxonomy import ASPECTS
-from patchpulse.labeling.teacher import (
-    Batch,
-    BatchLabeller,
-    ReviewIn,
-    TeacherLabel,
-    TextLabeller,
-    TextModel,
-    make_batches,
+from patchpulse.labeling.decisions import (
+    Decider,
+    DecisionClient,
+    DecisionError,
+    DecisionUnavailableError,
+    refusal_code,
 )
+from patchpulse.labeling.limits import QuotaExhaustedError, RequestLimiter
+from patchpulse.labeling.taxonomy import ASPECTS
+from patchpulse.labeling.teacher import ReviewIn
 from patchpulse.labeling.teachers import TeacherModels, load_model_config
+from patchpulse.labeling.topics_v2 import prompt_d4, teacher_labels, teacher_rule_hash
 from patchpulse.models.metrics import assessable_macro_f1, bootstrap_ci, prf
 from patchpulse.monitoring.alerts import AlertRule, Outcome
 from patchpulse.monitoring.reference import Reference, reference_matches
 from patchpulse.monitoring.store import MetricRow, StoredTeacherLabel, write_teacher_labels
 
-if TYPE_CHECKING:
-    from patchpulse.labeling.decisions import DecisionClient
-
 log = logging.getLogger("patchpulse.pipeline.spotcheck")
 
-SPOTCHECK_SIZE = 200
-SERVER_MODEL = "selfhosted-gemma-4-31b"  # config/models.yaml: the friend's server (gemma-31b)
-GOOGLE_MODEL = "gemma-4-31b"  # config/models.yaml: Google's gemma-4-31b-it, the backup
-DECISION_MODEL = "gemini-decision-1"  # config/models.yaml: the labeller since ADR-025
-# One labeller, two copies: the server's and Google's stored model ids (ADR-020: tied on gold dev).
-GEMMA_FAMILY = "gemma-4-31b"
-_GEMMA_IDS = ("gemma-31b", "gemma-4-31b-it")
-# A server that's off costs 10 s, not the 5 minutes a busy GPU may take (offline labeling's
-# timeout); a 20-review batch takes ~12 s (ADR-020).
-SERVER_TIMEOUT = httpx2.Timeout(90.0, connect=10.0)
+# What the free quota's 50,000 tokens a minute answer in five and a half minutes, at about 2,700
+# tokens a request (PP_SPOTCHECK_BUDGET_MINUTES is 6).
+SPOTCHECK_SIZE = 100
 SPOTCHECK_SOURCE = "spotcheck"
 HOLDOUT_SHARE = 0.2
 SPOTCHECK_ATTEMPTS = 2  # the second only waits out a per-minute limit; errors raise at once
-# An outage (an overloaded Gemma's 503, a timeout) pauses and tries the same batch again, up to
-# this many tries in all, while the pause ends before the deadline (the first night, 19 Nov: one
-# 503 ended the spot-check with 0 of 200 labeled). Only the last teacher in line waits: one with a
-# backup behind it hands over at its first outage (night 62, 19 Nov: a hanging server's tries
-# spent the 4-minute budget, and Google's copy never started).
+# An outage (an overloaded model's 503, a timeout) pauses and asks about the same review again, up
+# to this many tries in all, while the pause ends before the deadline (the first night, 19 Nov: one
+# 503 ended the spot-check with nothing labeled).
 SPOTCHECK_OUTAGE_TRIES = 3
 SPOTCHECK_OUTAGE_PAUSE_S = 20.0
 AGREEMENT_SEED = 20261117
@@ -111,7 +93,7 @@ JOIN raw.review_aspect_score AS s
  AND s.timestamp_updated = t.timestamp_updated
  AND s.model_version = :model
 WHERE t.source = 'spotcheck' AND t.created_at >= :start AND t.created_at < :stop
-  AND t.model IN :models
+  AND t.model = :labeller
 ORDER BY t.recommendation_id
 """  # noqa: S608 (column names from the taxonomy, values bound)
 _TIMES = "SELECT MIN(created_at), MAX(created_at) FROM raw.teacher_label WHERE source = 'spotcheck'"
@@ -119,15 +101,26 @@ _TIMES = "SELECT MIN(created_at), MAX(created_at) FROM raw.teacher_label WHERE s
 
 @dataclass(frozen=True)
 class SpotcheckTeacher:
-    labeller: BatchLabeller  # its prompt hash is stored beside each label
+    client: Decider
     model_id: str  # what its labels are stored under (`raw.teacher_label.model`)
+
+    def topics(self, review: ReviewIn) -> frozenset[str] | None:
+        """The review's topics, or None when Google refused it: it's never guessed. An outage or a
+        spent quota is raised."""
+        prompt = prompt_d4()
+        try:
+            answer = self.client.decide(prompt.input_for(review), prompt.questions)
+        except DecisionError as error:  # never Google's message: it could quote the review
+            log.warning("review %d skipped: refused (%s)", review.review_id, refusal_code(error))
+            return None
+        return teacher_labels(answer.noul)
 
 
 @dataclass(frozen=True)
 class SpotcheckOutcome:
     drawn: int
     labeled: int
-    failed_batches: int
+    refused: int
     stopped: str | None  # deadline, outage, quota
 
 
@@ -160,91 +153,7 @@ def new_reviews(
     ]
 
 
-def make_spotcheck_client(
-    settings: Settings,
-    http: httpx2.Client,
-    *,
-    state_path: Path,
-    clock: Callable[[], datetime],
-    sleep: Callable[[float], None] = time.sleep,
-) -> TextModel:
-    """Google's Gemma 4 31B with its limiter, the backup teacher. The online judge's copy counts
-    its own day apart, so each uses the model's whole free quota (Phase 2 split it between two
-    runs)."""
-    from patchpulse.labeling.gemini import GeminiClient
-
-    if settings.gemini_api_key is None:
-        raise ValueError("the spot-check needs PP_GEMINI_API_KEY")
-    config = load_model_config().candidates[GOOGLE_MODEL].model_copy(update={"use_fraction": 1.0})
-    limiter = RequestLimiter(config, state_path=state_path, clock=clock, sleep=sleep)
-    return GeminiClient(
-        settings.gemini_api_key.get_secret_value(),
-        http,
-        limiter,
-        config,
-        sleep=sleep,
-        max_attempts=SPOTCHECK_ATTEMPTS,
-        # A timeout or an outage raises at once (final review C1: two tries of a stalled request
-        # cost the night four minutes past the stage's budget); `run_spotcheck` decides whether
-        # there's time to pause and try again.
-        retry_errors=False,
-    )
-
-
-def make_decision_client(
-    settings: Settings,
-    http: httpx2.Client,
-    *,
-    state_path: Path,
-    clock: Callable[[], datetime],
-    sleep: Callable[[float], None] = time.sleep,
-    model: str = DECISION_MODEL,
-) -> DecisionClient:
-    """Gemini Decision 1 with its limiter, as `make_spotcheck_client` builds Google's Gemma: the
-    whole free quota, a second attempt only to wait out a per-minute limit."""
-    from patchpulse.labeling.decisions import DecisionClient
-
-    if settings.gemini_api_key is None:
-        raise ValueError("the spot-check needs PP_GEMINI_API_KEY")
-    config = load_model_config().candidates[model].model_copy(update={"use_fraction": 1.0})
-    limiter = RequestLimiter(config, state_path=state_path, clock=clock, sleep=sleep)
-    return DecisionClient(
-        settings.gemini_api_key.get_secret_value(),
-        http,
-        limiter,
-        config,
-        sleep=sleep,
-        max_attempts=SPOTCHECK_ATTEMPTS,
-        retry_errors=False,
-    )
-
-
-def make_server_client(
-    settings: Settings,
-    http: httpx2.Client,
-    *,
-    model: str = SERVER_MODEL,
-    sleep: Callable[[float], None] = time.sleep,
-) -> TextModel:
-    """The friend's server (ADR-020): one attempt and a short connect timeout. Its caller decides
-    what an outage means: the spot-check pauses or hands the night to Google, the online judge's
-    router moves on and rests it."""
-    from patchpulse.labeling.openai_compat import OpenAICompatClient
-
-    if settings.llm_server_url is None or settings.llm_server_key is None:
-        raise ValueError("the friend's server needs PP_LLM_SERVER_URL and PP_LLM_SERVER_KEY")
-    return OpenAICompatClient(
-        settings.llm_server_key.get_secret_value(),
-        settings.llm_server_url,
-        http,
-        load_model_config().candidates[model],
-        sleep=sleep,
-        max_attempts=1,
-        timeout=SERVER_TIMEOUT,
-    )
-
-
-def spotcheck_teachers(
+def make_teacher(
     settings: Settings,
     http: httpx2.Client,
     *,
@@ -252,55 +161,45 @@ def spotcheck_teachers(
     clock: Callable[[], datetime],
     sleep: Callable[[float], None] = time.sleep,
     models: TeacherModels | None = None,
-) -> tuple[SpotcheckTeacher, SpotcheckTeacher | None]:
-    """The configured Decisions labeller alone (ADR-025). Without a `spotcheck` key naming one:
-    the friend's server, and Google's copy as its backup; either alone when the other's settings
-    are missing."""
-    from patchpulse.labeling.decision_labeller import DecisionLabeller
-
+) -> SpotcheckTeacher:
+    """The configured labeller with its limiter on the whole free quota: nothing else asks this
+    model at night. A timeout or an outage raises at once (final review C1: two tries of a stalled
+    request cost a night four minutes past the stage's budget); `run_spotcheck` decides whether
+    there's time to pause and try again."""
+    if settings.gemini_api_key is None:
+        raise ValueError("the spot-check needs PP_GEMINI_API_KEY")
     models = models or load_model_config()
-    candidates = models.candidates
-    chosen = models.spotcheck.labeller if models.spotcheck else None
-    if chosen is not None and candidates[chosen].provider == "decisions":
-        decider = make_decision_client(
-            settings, http, state_path=state_path, clock=clock, sleep=sleep, model=chosen
-        )
-        return SpotcheckTeacher(DecisionLabeller(decider), candidates[chosen].id), None
-    found: list[SpotcheckTeacher] = []
-    if settings.llm_server_url is not None and settings.llm_server_key is not None:
-        client = make_server_client(settings, http, sleep=sleep)
-        found.append(SpotcheckTeacher(TextLabeller(client), candidates[SERVER_MODEL].id))
-    else:
-        log.warning("spot-check: no PP_LLM_SERVER_URL or PP_LLM_SERVER_KEY; Google's copy alone")
-    if settings.gemini_api_key is not None:
-        google = make_spotcheck_client(
-            settings, http, state_path=state_path, clock=clock, sleep=sleep
-        )
-        found.append(SpotcheckTeacher(TextLabeller(google), candidates[GOOGLE_MODEL].id))
-    if not found:
-        raise ValueError(
-            "the spot-check needs PP_LLM_SERVER_URL and PP_LLM_SERVER_KEY, or PP_GEMINI_API_KEY"
-        )
-    return found[0], found[1] if len(found) > 1 else None
+    labeller = _labeller(models)
+    config = models.candidates[labeller].model_copy(update={"use_fraction": 1.0})
+    limiter = RequestLimiter(config, state_path=state_path, clock=clock, sleep=sleep)
+    client = DecisionClient(
+        settings.gemini_api_key.get_secret_value(),
+        http,
+        limiter,
+        config,
+        sleep=sleep,
+        max_attempts=SPOTCHECK_ATTEMPTS,
+        retry_errors=False,
+    )
+    return SpotcheckTeacher(client, config.id)
 
 
-def _label_through_outages(
+def _topics_through_outages(
     teacher: SpotcheckTeacher,
-    batch: Batch,
+    review: ReviewIn,
     *,
-    tries: int,
     deadline: float,
     clock: Callable[[], float],
     sleep: Callable[[float], None],
-) -> list[TeacherLabel]:
-    """The batch's labels. An outage pauses and tries the batch again, `tries` tries in all, and
-    only while the pause ends before the deadline; then it's raised."""
+) -> frozenset[str] | None:
+    """The review's topics. An outage pauses and asks again, `SPOTCHECK_OUTAGE_TRIES` tries in all,
+    and only while the pause ends before the deadline; then it's raised."""
     tried = 1
     while True:
         try:
-            return teacher.labeller.label(batch, stop=lambda: clock() >= deadline)
-        except TeacherUnavailableError as error:
-            if tried >= tries or clock() + SPOTCHECK_OUTAGE_PAUSE_S >= deadline:
+            return teacher.topics(review)
+        except DecisionUnavailableError as error:
+            if tried >= SPOTCHECK_OUTAGE_TRIES or clock() + SPOTCHECK_OUTAGE_PAUSE_S >= deadline:
                 raise
             tried += 1
             log.warning(
@@ -308,18 +207,10 @@ def _label_through_outages(
                 teacher.model_id,
                 error,
                 tried,
-                tries,
+                SPOTCHECK_OUTAGE_TRIES,
                 SPOTCHECK_OUTAGE_PAUSE_S,
             )
             sleep(SPOTCHECK_OUTAGE_PAUSE_S)
-
-
-def _stop(error: Exception) -> tuple[str, str]:
-    """The outcome's `stopped`, and the log's reason: the teacher's message for an outage (never
-    review text; the server's address and key are scrubbed by its client)."""
-    if isinstance(error, QuotaExhaustedError):
-        return "quota", ""
-    return "outage", f": {error}"
 
 
 def run_spotcheck(
@@ -331,70 +222,49 @@ def run_spotcheck(
     clock: Callable[[], float],
     n: int = SPOTCHECK_SIZE,
     sleep: Callable[[float], None] = time.sleep,
-    backup: SpotcheckTeacher | None = None,
 ) -> SpotcheckOutcome:
-    """Label tonight's draw with `teacher`; at its first outage (or out of quota), `backup` labels
-    the rest of the night, while there's time. The last teacher in line waits out an outage
-    (`SPOTCHECK_OUTAGE_TRIES`)."""
+    """Label tonight's draw, storing each answer as it comes: a stop keeps every one."""
     with engine.connect() as connection:
         drawn = new_reviews(connection, run_id=run_id, n=n, seed=run_id)
-    versions = {review.review_id: updated for review, updated in drawn}
-    labeled = failed = 0
+    prompt_hash = teacher_rule_hash()
+    labeled = refused = 0
     stopped: str | None = None
     reason = ""
-    for batch in make_batches([review for review, _ in drawn]):
+    for review, updated in drawn:
         if clock() >= deadline:
             stopped = "deadline"
             break
-        labels: list[TeacherLabel] | None = None
-        while labels is None:
-            try:
-                labels = _label_through_outages(
-                    teacher,
-                    batch,
-                    tries=SPOTCHECK_OUTAGE_TRIES if backup is None else 1,
-                    deadline=deadline,
-                    clock=clock,
-                    sleep=sleep,
-                )
-            except (QuotaExhaustedError, TeacherUnavailableError) as error:
-                if backup is None or clock() >= deadline:
-                    stopped, reason = _stop(error)
-                    break
-                log.warning(
-                    "spot-check: %s is unavailable (%s); %s labels the rest of the night",
-                    teacher.model_id,
-                    error,
-                    backup.model_id,
-                )
-                teacher, backup = backup, None
-        if labels is None:
-            break
-        if len(labels) < len(batch.review_ids):
-            failed += 1
-        stored = [
-            StoredTeacherLabel(
-                recommendation_id=label.review_id,
-                timestamp_updated=versions[label.review_id],
-                model=teacher.model_id,
-                prompt_hash=teacher.labeller.prompt_hash(),
-                source=SPOTCHECK_SOURCE,
-                aspects=label.aspects,
+        try:
+            topics = _topics_through_outages(
+                teacher, review, deadline=deadline, clock=clock, sleep=sleep
             )
-            for label in labels
-        ]
+        except QuotaExhaustedError:
+            stopped = "quota"
+            break
+        except DecisionUnavailableError as error:  # its message never holds review text
+            stopped, reason = "outage", f": {error}"
+            break
+        if topics is None:
+            refused += 1
+            continue
+        label = StoredTeacherLabel(
+            recommendation_id=review.review_id,
+            timestamp_updated=updated,
+            model=teacher.model_id,
+            prompt_hash=prompt_hash,
+            source=SPOTCHECK_SOURCE,
+            aspects=topics,
+        )
         with engine.begin() as connection:
-            labeled += write_teacher_labels(connection, stored, run_id=run_id)
+            labeled += write_teacher_labels(connection, [label], run_id=run_id)
     log.info(
-        "spot-check: %d drawn, %d labeled, %d batches incomplete%s",
+        "spot-check: %d drawn, %d labeled, %d refused%s",
         len(drawn),
         labeled,
-        failed,
+        refused,
         f", stopped ({stopped}{reason})" if stopped else "",
     )
-    return SpotcheckOutcome(
-        drawn=len(drawn), labeled=labeled, failed_batches=failed, stopped=stopped
-    )
+    return SpotcheckOutcome(drawn=len(drawn), labeled=labeled, refused=refused, stopped=stopped)
 
 
 def _matrix(rows: Sequence[Sequence[object]], start: int) -> NDArray[np.bool_]:
@@ -404,21 +274,15 @@ def _matrix(rows: Sequence[Sequence[object]], start: int) -> NDArray[np.bool_]:
     ).reshape(len(rows), k)
 
 
-def labeller_family(model_id: str) -> str:
-    """The labeller a stored model id belongs to: Gemma's two copies are one, `GEMMA_FAMILY`."""
-    return GEMMA_FAMILY if model_id in _GEMMA_IDS else model_id
-
-
-def family_ids(family: str) -> tuple[str, ...]:
-    """The model ids a labeller's labels are stored under."""
-    return _GEMMA_IDS if family == GEMMA_FAMILY else (family,)
+def _labeller(models: TeacherModels) -> str:
+    if models.spotcheck is None:
+        raise ValueError("config/models.yaml names no spot-check labeller")
+    return models.spotcheck.labeller
 
 
 def current_labeller(models: TeacherModels) -> str:
-    """The spot-check's labeller family: the configured one, or Gemma without a `spotcheck` key."""
-    if models.spotcheck is None:
-        return GEMMA_FAMILY
-    return labeller_family(models.candidates[models.spotcheck.labeller].id)
+    """The model id tonight's spot-check labels are stored under."""
+    return models.candidates[_labeller(models)].id
 
 
 def weekly_agreement(
@@ -426,16 +290,15 @@ def weekly_agreement(
 ) -> list[MetricRow]:
     """The champion's labels against `labeller`'s on the window's spot-check labels, so a week
     never mixes two labellers; `scored_as` is the name the champion's scores are stored under
-    (`scoring.scores_version`). A `labeller.<family>` row (no value, `n` labels) says whose."""
+    (`scoring.scores_version`). A `labeller.<model id>` row (no value, `n` labels) says whose."""
     start, end = window
-    statement = text(_PAIRS).bindparams(bindparam("models", expanding=True))
     rows = connection.execute(
-        statement,
+        text(_PAIRS),
         {
             "model": scored_as,
             "start": datetime.combine(start, datetime.min.time()),
             "stop": datetime.combine(end + timedelta(days=1), datetime.min.time()),
-            "models": list(family_ids(labeller)),
+            "labeller": labeller,
         },
     ).all()
     if not rows:
@@ -495,10 +358,9 @@ def teacher_outcomes(
     drop = rules["agreement_dropped"].threshold
     macro = next((r for r in rows if r.metric == "macro_f1"), None)
     if not reference_matches(reference, labeller):
-        measured = reference.teacher_model or GEMMA_FAMILY
         body = (
-            f"agreement: the reference was measured against {measured}, "
-            f"this week's labels are {labeller}"
+            f"agreement: reference labeller {reference.teacher_model}, "
+            f"this week's labeller {labeller}"
         )
         outcomes.append(Outcome("agreement_dropped", None, body))
     elif macro is None or macro.hi is None or drop is None:
@@ -536,8 +398,8 @@ def run_live_spotcheck(
     clock: Callable[[], float],
     deadline: float,
 ) -> SpotcheckOutcome:
-    """The nightly stage: the configured labeller (`spotcheck_teachers`), its day count in a
-    temporary file (the job's file system is gone by morning)."""
+    """The nightly stage: the configured labeller, its day count in a temporary file (the job's
+    file system is gone by morning)."""
     import tempfile
     from datetime import UTC
 
@@ -545,10 +407,6 @@ def run_live_spotcheck(
         return datetime.now(UTC)
 
     with httpx2.Client() as http, tempfile.TemporaryDirectory() as scratch:
-        first, backup = spotcheck_teachers(
-            settings, http, state_path=Path(scratch) / "gemini-requests.json", clock=now
-        )
-        return run_spotcheck(
-            engine, run_id=run_id, teacher=first, backup=backup,
-            deadline=deadline, clock=clock,
-        )  # fmt: skip
+        state = Path(scratch) / "gemini-requests.json"
+        teacher = make_teacher(settings, http, state_path=state, clock=now)
+        return run_spotcheck(engine, run_id=run_id, teacher=teacher, deadline=deadline, clock=clock)

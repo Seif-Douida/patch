@@ -1,9 +1,10 @@
-"""The classification suite (Phase 6 design D11): the champion aspect student on gold test, in CI.
+"""The classification suite (Phase 6 design D11): the champion student on the test set, in CI.
 
-Gold test is Phase 2's 450 test reviews with Claude's audited labels. Their raw text goes through
-the scorer's `predict_proba` and `labels`, as the nightly scoring stage and Phase 2's report do,
-and macro-F1 is computed overall and per language the same way, so the real champion scores
-Phase 2's 0.614. The text travels only inside the encrypted eval bundle.
+The test set is `data/gold/v2/`: Claude's audited labels, and the weights that make its reviews
+stand for ordinary ones. Their raw text goes through the scorer's `predict_proba` and `labels`, as
+in the nightly scoring stage, and macro-F1 is weighted as in the model's own report
+(`models/weighted_scores.py`), overall and per language, so the champion scores here what its
+model.json records. The text travels only inside the encrypted eval bundle.
 """
 
 from __future__ import annotations
@@ -17,13 +18,13 @@ import numpy as np
 import pandas as pd
 from numpy.typing import NDArray
 
-from patchpulse.labeling.gold import format_aspects, parse_aspects, read_labels
-from patchpulse.labeling.taxonomy import ASPECTS
+from patchpulse.labeling.gold import CLAUDE_LABELS_FILE, SAMPLE_FILE
+from patchpulse.labeling.taxonomy import ASPECTS, parse_aspects
 from patchpulse.models.artifact import load_scorer
-from patchpulse.models.metrics import macro_f1
+from patchpulse.models.metrics import weighted_f1
 from patchpulse.models.snapshot import Snapshot
 
-GOLD_COLUMNS = ("review_id", "text", "language", "aspects")
+GOLD_COLUMNS = ("review_id", "text", "language", "aspects", "weight")
 LANGUAGES = ("english", "french")
 
 
@@ -35,28 +36,23 @@ class AspectScorer(Protocol):
     def labels(self, probs: NDArray[np.float64]) -> NDArray[np.bool_]: ...
 
 
-def export_gold_test(sample_csv: Path, labels_csv: Path, snapshot: Snapshot) -> pd.DataFrame:
-    """Gold test's reviews by id: raw text, language and labels (`a|b` or `none`)."""
-    sample = pd.read_csv(sample_csv)
-    test = sample[sample["split"] == "test"]
-    languages = dict(zip(test["review_id"].astype(int), test["language"].astype(str), strict=True))
-    ids = sorted(languages)
-    labels = read_labels(labels_csv)
-    texts = snapshot.reviews.set_index("review_id")["text"]
-    missing = [rid for rid in ids if rid not in labels or rid not in texts.index]
-    if missing:
-        raise ValueError(
-            f"{len(missing)} gold test reviews have no label or text, e.g. {missing[:3]}"
-        )
-    return pd.DataFrame(
-        {
-            "review_id": ids,
-            "text": [str(texts[rid]) for rid in ids],
-            "language": [languages[rid] for rid in ids],
-            "aspects": [format_aspects(labels[rid]) for rid in ids],
-        },
-        columns=list(GOLD_COLUMNS),
+def export_gold_test(test_dir: Path, snapshot: Snapshot) -> pd.DataFrame:
+    """The test set's reviews by id: raw text, language, labels (`a|b` or `none`) and weight."""
+    sample = pd.read_csv(test_dir / SAMPLE_FILE)[["review_id", "language", "weight"]]
+    labels = pd.read_csv(test_dir / CLAUDE_LABELS_FILE)[["review_id", "aspects"]]
+    texts = snapshot.reviews[["review_id", "text"]]
+    test = (
+        sample.merge(labels, on="review_id", how="left")
+        .merge(texts, on="review_id", how="left")
+        .sort_values("review_id", ignore_index=True)
     )
+    incomplete = test[test[["aspects", "text"]].isna().any(axis=1)]
+    if len(incomplete):
+        raise ValueError(
+            f"{len(incomplete)} test reviews have no label or text, e.g. "
+            f"{incomplete['review_id'].head(3).tolist()}"
+        )
+    return test[list(GOLD_COLUMNS)]
 
 
 @dataclass(frozen=True)
@@ -72,14 +68,18 @@ def score_classification(scorer: AspectScorer, gold: pd.DataFrame) -> Classifica
         [[code in parse_aspects(cell) for code in ASPECTS] for cell in gold["aspects"]], dtype=bool
     )
     predicted = np.asarray(scorer.labels(scorer.predict_proba([str(t) for t in gold["text"]])))
+    weights = gold["weight"].to_numpy(dtype=np.float64)
     languages = np.asarray(gold["language"].astype(str))
+
+    def macro_f1(rows: NDArray[np.bool_]) -> float:
+        return float(weighted_f1(truth[rows], predicted[rows], weights[rows]).mean())
+
     by_language = {
-        language: macro_f1(truth[rows], predicted[rows]) if (rows := languages == language).any()
-        else None
+        language: macro_f1(rows) if (rows := languages == language).any() else None
         for language in LANGUAGES
-    }  # fmt: skip
+    }
     return ClassificationScores(
-        macro_f1=macro_f1(truth, predicted),
+        macro_f1=macro_f1(np.ones(len(gold), dtype=bool)),
         english=by_language["english"],
         french=by_language["french"],
         n=len(gold),
@@ -87,5 +87,5 @@ def score_classification(scorer: AspectScorer, gold: pd.DataFrame) -> Classifica
 
 
 def run_classification(model_dir: Path, gold: pd.DataFrame) -> ClassificationScores:
-    """The student in `model_dir` on gold test."""
+    """The student in `model_dir` on the test set."""
     return score_classification(load_scorer(model_dir), gold)

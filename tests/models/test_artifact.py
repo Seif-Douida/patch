@@ -12,7 +12,7 @@ from typing import Any
 
 import numpy as np
 import pytest
-from toy_reviews import toy_reviews
+from toy_reviews import SMALL_S0, toy_reviews
 
 from patchpulse.labeling.taxonomy import ASPECTS, TAXONOMY_VERSION
 from patchpulse.models.artifact import (
@@ -22,30 +22,32 @@ from patchpulse.models.artifact import (
     read_artifact,
     record_metrics,
 )
-from patchpulse.models.s0 import S0_FILE, S0Params, save_s0, train_s0
+from patchpulse.models.s0 import S0_FILE, S0Model, save_s0, train_s0
 from patchpulse.models.text import CLEANING_VERSION
+
+CUTS = np.linspace(0.3, 0.7, len(ASPECTS))
+
+
+@pytest.fixture(scope="module")
+def model() -> S0Model:
+    return train_s0(*toy_reviews(200, seed=4), params=SMALL_S0)
 
 
 @pytest.fixture
-def saved(tmp_path: Path) -> Path:
-    texts, labels = toy_reviews(200, seed=4)
-    model = train_s0(texts, labels, params=S0Params())
-    save_s0(model, tmp_path, thresholds=np.linspace(0.3, 0.7, 10), version="20261012T200000Z")
+def saved(model: S0Model, tmp_path: Path) -> Path:
+    save_s0(model, tmp_path, thresholds=CUTS, version="20261012T200000Z")
     return tmp_path
 
 
-def test_artifact_round_trip_gives_identical_probabilities(tmp_path: Path) -> None:
-    texts, labels = toy_reviews(200, seed=4)
+def test_artifact_round_trip_gives_identical_probabilities(model: S0Model, tmp_path: Path) -> None:
     unseen, _ = toy_reviews(30, seed=5)
-    model = train_s0(texts, labels, params=S0Params())
-    cuts = np.linspace(0.3, 0.7, 10)
 
-    written = save_s0(model, tmp_path, thresholds=cuts, version="20261012T200000Z")
+    written = save_s0(model, tmp_path, thresholds=CUTS, version="20261012T200000Z")
     scorer = load_scorer(tmp_path)
     probs = scorer.predict_proba(unseen)
 
     assert np.array_equal(probs, model.predict_proba(unseen))
-    assert np.array_equal(scorer.labels(probs), probs >= cuts)
+    assert np.array_equal(scorer.labels(probs), probs >= CUTS)
     assert read_artifact(tmp_path) == written
     assert written.family == "s0"
     assert written.taxonomy_version == TAXONOMY_VERSION
@@ -79,7 +81,7 @@ def remove(model_dir: Path) -> None:
         (edit_record(lambda r: r.update(taxonomy_version="v0")), "taxonomy"),
         (edit_record(lambda r: r.update(cleaning_version="c0")), "cleaning"),
         (edit_record(lambda r: r.update(aspects=list(reversed(ASPECTS)))), "aspects"),
-        (edit_record(lambda r: r["thresholds"].pop("off_topic")), "thresholds"),
+        (edit_record(lambda r: r["thresholds"].pop("enjoyment")), "thresholds"),
         (edit_record(lambda r: r.update(family="s9")), "family"),
         (edit_record(lambda r: r["files"].update({"../elsewhere.joblib": "0" * 64})), "file name"),
         (corrupt, "checksum"),

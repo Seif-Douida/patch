@@ -199,11 +199,10 @@ resource nightly 'Microsoft.App/jobs@2025-07-01' = {
               value: '3'
             }
             {
-              // Phase 7 (design D3): the teacher spot-check, 10 requests to Gemma 4 31B on the
-              // friend's server (~2 min), or on Google's free tier when it's down (tokens-bound,
-              // ~3.5 min; ADR-020, amended 19 Nov). 0 turns it off.
+              // Phase 7 (design D3): the teacher spot-check, 100 requests to Gemini Decision 2
+              // on its free tier (tokens-bound, ~5.5 min). 0 turns it off.
               name: 'PP_SPOTCHECK_BUDGET_MINUTES'
-              value: '4'
+              value: '6'
             }
             {
               // Phase 7 (design D4): the online evals judge tonight's reports. 0 turns it off.
@@ -329,8 +328,9 @@ resource migrate 'Microsoft.App/jobs@2025-07-01' = {
 }
 
 // Phase 7 (design D5): retrain.yml starts it to train a challenger S0, compare it with the
-// champion baked into the image and register it on DagsHub. S0 trains in under a minute; the
-// 45 min cap is cost-guard's, which counts its executions with the other jobs'.
+// champion baked into the image and register it on DagsHub. It trains S0 six times, five of them
+// to tune the cuts, at a few minutes each at most; the 45 min cap is cost-guard's, which counts its
+// executions with the other jobs'.
 resource retrain 'Microsoft.App/jobs@2025-07-01' = {
   name: 'pp-retrain'
   location: location

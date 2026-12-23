@@ -102,6 +102,7 @@ def test_calibrate_skips_small_weeks_and_counts_them() -> None:
         teacher_agreement_macro_f1=0.7,
         sample_ids=[],
         n=1,
+        teacher_model="gemini-decision-2",
     )
     samples = weekly_samples(
         Snap(snapshot_reviews()),  # type: ignore[arg-type]

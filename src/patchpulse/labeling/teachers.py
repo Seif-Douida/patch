@@ -73,7 +73,7 @@ class AgentModels(BaseModel):
 
 
 class SpotcheckModels(BaseModel):
-    """The nightly spot-check's labeller (ADR-025); without it, Gemma (server, then Google)."""
+    """The nightly spot-check's labeller, a `decisions` model."""
 
     model_config = ConfigDict(frozen=True, extra="forbid")
 
@@ -102,8 +102,13 @@ class TeacherModels(BaseModel):
 
     @model_validator(mode="after")
     def _spotcheck_labeller_is_a_candidate(self) -> TeacherModels:
-        if self.spotcheck is not None and self.spotcheck.labeller not in self.candidates:
-            raise ValueError(f"spot-check labeller {self.spotcheck.labeller!r} is not a candidate")
+        if self.spotcheck is None:
+            return self
+        labeller = self.spotcheck.labeller
+        if labeller not in self.candidates:
+            raise ValueError(f"spot-check labeller {labeller!r} is not a candidate")
+        if self.candidates[labeller].provider != "decisions":
+            raise ValueError(f"spot-check labeller {labeller!r} must be a Decision model")
         return self
 
     @model_validator(mode="after")

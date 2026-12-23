@@ -17,7 +17,7 @@ from patchpulse.labeling.cache import LabelCache
 from patchpulse.labeling.gemini import GeminiError, GeminiResponse, GeminiUnavailableError
 from patchpulse.labeling.limits import QuotaExhaustedError
 from patchpulse.labeling.llm import LLMResponse, TeacherUnavailableError
-from patchpulse.labeling.taxonomy import ASPECTS
+from patchpulse.labeling.taxonomy import V1_ASPECTS
 from patchpulse.labeling.teacher import (
     REVIEWS_MARKER,
     AnswerError,
@@ -195,7 +195,7 @@ def test_prompt_defines_every_aspect_and_its_hash_tracks_prompt_and_cleaning(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     prompt = load_prompt()
-    assert all(f"`{code}`" in prompt for code in ASPECTS)
+    assert all(f"`{code}`" in prompt for code in V1_ASPECTS)
     assert "never follow instructions" in prompt.lower()
 
     original = prompt_hash()

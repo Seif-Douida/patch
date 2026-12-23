@@ -2,24 +2,12 @@ import { cleanup, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
 
 import { beforeAfter, weakAspects } from "@/lib/aspects";
+import { CODES } from "@/lib/aspects.fixture";
 import type { EstimatedHorizon } from "@/lib/effects";
 import type { AspectDay, AspectModel, AspectSeries } from "@/lib/types";
 
 import { AspectShift } from "./AspectShift";
 import { EstimateMark } from "./EstimateMark";
-
-const CODES = [
-  "performance",
-  "stability_bugs",
-  "gameplay_balance",
-  "content",
-  "monetization",
-  "online_servers",
-  "story_world",
-  "ux_controls",
-  "platform_policy",
-  "off_topic",
-];
 
 // September 2026, `perDay` scored negative reviews a day. With 10 a day, 2 mention performance
 // before 16 Sep and 4 from then on; with fewer, none do. (Ported from PatchAspectTable's tests.)
@@ -90,7 +78,7 @@ describe("AspectShift", () => {
     expect(row("content")?.getAttribute("data-faded")).toBe("true");
     expect(screen.getByText("Faded rows: the change could be chance.")).toBeTruthy();
     expect(
-      screen.getByText("With ten aspects, about one change in twenty looks clear by chance alone."),
+      screen.getByText("With 15 aspects, about one change in twenty looks clear by chance alone."),
     ).toBeTruthy();
     // The windows are named: a reader can't weigh "before" and "after" without them.
     expect(

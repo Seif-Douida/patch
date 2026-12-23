@@ -14,9 +14,9 @@ import type {
   SiteIndex,
 } from "./types";
 
-// Schema 4 only adds fields (the reports), so this site reads 3 and 4: the live data may still be
-// at 3 for a night after a deploy. Schema 2 (before the patch estimates) is no longer read.
-export const SUPPORTED_SCHEMAS: readonly number[] = [3, 4];
+// Schema 5 only adds a field (the reviews that mention no aspect), so this site reads 4 and 5: the
+// live data stays at 4 until the night the new aspects are published.
+export const SUPPORTED_SCHEMAS: readonly number[] = [4, 5];
 
 const DATA_DIR = path.resolve(process.cwd(), process.env.SITE_DATA_DIR ?? "fixtures");
 

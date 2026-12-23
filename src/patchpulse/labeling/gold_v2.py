@@ -35,17 +35,16 @@ from patchpulse.labeling.agreement import (
     AgreementReport,
 )
 from patchpulse.labeling.gold import EN, FR, _equal_allocation
+from patchpulse.labeling.taxonomy import ASPECT_NAMES
 from patchpulse.labeling.topics_pilot import KEYWORDS, WORDS
-from patchpulse.labeling.topics_v2 import TOPIC_NAMES, TOPICS
-from patchpulse.models.metrics import stratified_bootstrap_ci, weighted_f1
+from patchpulse.labeling.topics_v2 import TOPICS
 from patchpulse.models.snapshot import Snapshot
+from patchpulse.models.weighted_scores import AspectScores, score_aspects
 
 # The rarest words first: a review with several goes to the first.
 RARE: tuple[str, ...] = ("access_drm", "online_servers", "mods", "community")
 RARE_WORDS = {code: (KEYWORDS | WORDS)[code] for code in RARE}
 NEITHER = "neither"
-REPORT_SEED = 20261226
-REPORT_SAMPLES = 2000
 
 NOT_AUDITED = (
     "## No person has checked these labels",
@@ -244,38 +243,14 @@ def _matrix(labels: Labels, ids: Sequence[int]) -> NDArray[np.bool_]:
     return np.array([[code in labels.get(i, frozenset()) for code in TOPICS] for i in ids])
 
 
-@dataclass(frozen=True)
-class TopicScores:
-    """Per topic, in `TOPICS` order, weighted back to ordinary reviews."""
-
-    support: NDArray[np.int64]  # test reviews Claude gave the topic
-    share: NDArray[np.float64]  # of ordinary reviews
-    f1: NDArray[np.float64]
-    low: NDArray[np.float64]  # the 95% interval, resampled within each group
-    high: NDArray[np.float64]
-
-
-def score_topics(sample: pd.DataFrame, claude: Labels, given: Labels) -> TopicScores:
+def score_topics(sample: pd.DataFrame, claude: Labels, given: Labels) -> AspectScores:
     """How well the `given` labels match Claude's on the test set."""
     ids = [int(i) for i in sample["review_id"]]
-    weights = sample["weight"].to_numpy(dtype=np.float64)
-    truth, other = _matrix(claude, ids), _matrix(given, ids)
-
-    def interval(column: int) -> tuple[float, float]:
-        def one(rows: NDArray[np.intp]) -> float:
-            picked = truth[rows, column, None], other[rows, column, None]
-            return float(weighted_f1(*picked, weights[rows])[0])
-
-        groups = sample["group"].to_numpy()
-        return stratified_bootstrap_ci(one, groups, samples=REPORT_SAMPLES, seed=REPORT_SEED)
-
-    ends = np.array([interval(column) for column in range(len(TOPICS))])
-    return TopicScores(
-        support=truth.sum(axis=0),
-        share=weights @ truth / weights.sum(),
-        f1=weighted_f1(truth, other, weights),
-        low=ends[:, 0],
-        high=ends[:, 1],
+    return score_aspects(
+        _matrix(claude, ids),
+        _matrix(given, ids),
+        weights=sample["weight"].to_numpy(dtype=np.float64),
+        groups=sample["group"].to_numpy(dtype=str),
     )
 
 
@@ -327,13 +302,13 @@ def render_test_set(
         "|---|---|---|---|---|",
     ]
     lines += [
-        f"| {TOPIC_NAMES[code]} | {scores.support[n]} | {scores.share[n]:.1%} | "
+        f"| {ASPECT_NAMES[code]} | {scores.support[n]} | {scores.share[n]:.1%} | "
         f"{scores.f1[n]:.2f} | {scores.low[n]:.2f} to {scores.high[n]:.2f} |"
         for n, code in enumerate(TOPICS)
     ]
     lines += [
         "",
-        f"Mean F1 over the {len(TOPICS)} topics: {scores.f1.mean():.2f}. Ordinary reviews that "
+        f"Mean F1 over the {len(TOPICS)} topics: {scores.macro_f1:.2f}. Ordinary reviews that "
         f"name none of the topics: {no_topic_share(sample, claude):.0%}.",
         "",
     ]
@@ -359,7 +334,7 @@ def _audit_lines(report: AgreementReport) -> list[str]:
         "| Topic | Claude | Seif | Kappa | Verdict |",
         "|---|---|---|---|---|",
         *(
-            f"| {TOPIC_NAMES[r.code]} | {r.positives_claude} | {r.positives_seif} | "
+            f"| {ASPECT_NAMES[r.code]} | {r.positives_claude} | {r.positives_seif} | "
             f"{kappa(r.kappa)} | {verdicts[r.passes]} |"
             for r in report.aspects
         ),

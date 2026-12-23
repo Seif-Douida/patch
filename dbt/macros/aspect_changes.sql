@@ -4,6 +4,13 @@
     run that wrote them, and each build stamps its rows with the latest such run.
 -#}
 
+{#-
+    A row of raw.review_aspect_score given in the current taxonomy: a column only its aspects have is
+    filled (patchpulse.labeling.taxonomy.NEW_ASPECT, migration 0009). A review scored only under an
+    earlier taxonomy counts as not scored.
+-#}
+{% macro in_current_taxonomy(score) %}{{ score }}.p_enjoyment is not null{% endmacro %}
+
 {#- The reviews whose aspects changed after `run_id` (a SQL expression). -#}
 {% macro aspect_changed_reviews(run_id) %}
     select review_id

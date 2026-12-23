@@ -69,7 +69,10 @@ fields as (
     outer apply (
         select top 1 sc.model_version
         from {{ source('raw', 'review_aspect_score') }} as sc
-        where sc.recommendation_id = k.review_id and sc.timestamp_updated = k.updated_at
+        where
+            sc.recommendation_id = k.review_id
+            and sc.timestamp_updated = k.updated_at
+            and {{ in_current_taxonomy('sc') }}
         order by sc.scored_run_id desc, sc.scored_at desc, sc.model_version desc
     ) as s
 )

@@ -4,9 +4,10 @@ call recorded in the run's trace and re-executable for V2."""
 from __future__ import annotations
 
 import json
+from dataclasses import replace
 from datetime import date, timedelta
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import pytest
 from agent_fixtures import (
@@ -22,11 +23,11 @@ from statsmodels.stats.proportion import confint_proportions_2indep, proportion_
 
 from patchpulse.agent.bundle import AspectRow, BucketRow, DayRow, GameData
 from patchpulse.agent.llm_cache import ReplayCache
-from patchpulse.agent.search import SNIPPET_CHARS
+from patchpulse.agent.search import SNIPPET_CHARS, ReviewSearch
 from patchpulse.agent.tools import Tools, Trace
 from patchpulse.causal.decompose import decompose
 from patchpulse.causal.store import NOT_RUN, StoredEstimate, serve
-from patchpulse.labeling.taxonomy import ASPECTS
+from patchpulse.labeling.taxonomy import ASPECTS, NO_REASON
 
 D1, D2, D3 = date(2026, 10, 1), date(2026, 10, 2), date(2026, 10, 3)
 
@@ -127,7 +128,10 @@ def test_aspect_breakdown_two_proportion_intervals() -> None:
             pos_scored=0,
         )  # fmt: skip
 
-    game = tiny_game(aspects=(row(D1, 2, 25), row(D2, 4, 12), row(D3, 2, 8)))
+    no_reason = AspectRow(
+        D2, NO_REASON, neg_mentions=3, neg_scored=12, pos_mentions=0, pos_scored=0
+    )
+    game = tiny_game(aspects=(row(D1, 2, 25), row(D2, 4, 12), row(D3, 2, 8), no_reason))
     tools = Tools(make_bundle(game), Trace())
 
     result = tools.aspect_breakdown(GAME, (D2, D3), (D1, D1))
@@ -149,6 +153,8 @@ def test_aspect_breakdown_two_proportion_intervals() -> None:
     assert (positive["window_share"], positive["change"], positive["lo90"]) == (None, None, None)
     assert list(result["aspects"]) == list(ASPECTS)  # every aspect, unmentioned ones at zero
     assert result["aspects"]["content"]["negative"]["window_scored"] == 0
+    # The reviews that mention no aspect come beside the aspects, not among them.
+    assert result["no_reason"]["negative"]["window_share"] == 25.0
     json_able(result)
 
 
@@ -362,6 +368,36 @@ def test_search_hits_come_through_the_external_calls() -> None:
     assert len(result["hits"][0]["snippet"]) <= SNIPPET_CHARS < len(long_text)
     assert trace.retrieved[101] == long_text
     assert "mode" not in trace.calls[0].args  # the prompt shows the call as production makes it
+
+
+def test_data_in_an_earlier_list_of_topics_is_not_filtered_or_counted_by_topic(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Between a change of topics and the night that rebuilds the site, the bundle and the index
+    still have the old ones."""
+    asked: list[object] = []
+
+    def find(*_: object, **filters: object) -> list[object]:
+        asked.append(filters["aspect"])
+        return []
+
+    monkeypatch.setattr("patchpulse.agent.tools.find_reviews", find)
+    window = (D1, D1)
+
+    def tools(*codes: str) -> Tools:
+        rows = tuple(AspectRow(D1, code, 1, 10, 1, 10) for code in codes)
+        bundle = replace(make_bundle(), games=(tiny_game(aspects=rows),))
+        return Tools(bundle, Trace(), search=cast(ReviewSearch, object()))
+
+    old, new = tools("performance", "gameplay_balance", NO_REASON), tools(*ASPECTS, NO_REASON)
+
+    found = old.search_reviews(GAME, "crashes", window, aspect="performance")
+    assert found["aspect_filter"] == "not applied: the index still has an earlier list of topics"
+    assert "earlier list of topics" in old.aspect_breakdown(GAME, window, window)["error"]
+    assert "aspect_filter" not in old.search_reviews(GAME, "crashes", window)
+    assert "aspect_filter" not in new.search_reviews(GAME, "crashes", window, aspect="performance")
+    assert "error" not in new.aspect_breakdown(GAME, window, window)
+    assert asked == [None, None, "performance"]
 
 
 def test_patch_notes_come_through_the_external_calls() -> None:

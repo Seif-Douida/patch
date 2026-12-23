@@ -25,7 +25,7 @@ from numpy.typing import NDArray
 
 from patchpulse.labeling.cache import LabelCache, Usage
 from patchpulse.labeling.llm import LLMResponse
-from patchpulse.labeling.taxonomy import ASPECTS
+from patchpulse.labeling.taxonomy import V1_ASPECTS
 from patchpulse.labeling.teacher import (
     PROMPT_VERSION,
     ReviewIn,
@@ -121,7 +121,7 @@ class _Meter:
 
 
 def aspect_matrix(labels: Sequence[frozenset[str]]) -> NDArray[np.bool_]:
-    return np.array([[code in row for code in ASPECTS] for row in labels], dtype=bool)
+    return np.array([[code in row for code in V1_ASPECTS] for row in labels], dtype=bool)
 
 
 def macro_f1_scorer(truth: NDArray[np.bool_], predicted: NDArray[np.bool_]) -> IndexMetric:
@@ -178,8 +178,8 @@ def run_bakeoff(
             CandidateResult(
                 name=name,
                 model_id=config.id,
-                f1={c: float(v) for c, v in zip(ASPECTS, scores.f1, strict=True)},
-                support={c: int(v) for c, v in zip(ASPECTS, scores.support, strict=True)},
+                f1={c: float(v) for c, v in zip(V1_ASPECTS, scores.f1, strict=True)},
+                support={c: int(v) for c, v in zip(V1_ASPECTS, scores.support, strict=True)},
                 macro_f1=macro_f1(truth, predicted),
                 macro_f1_ci=bootstrap_ci(
                     macro_f1_scorer(truth, predicted), len(ids), samples=samples, seed=seed
@@ -188,8 +188,8 @@ def run_bakeoff(
                 calls=usage.calls if usage else 0,
                 labeled=len(labels),
                 missing=len(ids) - len(labels),
-                precision={c: float(v) for c, v in zip(ASPECTS, scores.precision, strict=True)},
-                recall={c: float(v) for c, v in zip(ASPECTS, scores.recall, strict=True)},
+                precision={c: float(v) for c, v in zip(V1_ASPECTS, scores.precision, strict=True)},
+                recall={c: float(v) for c, v in zip(V1_ASPECTS, scores.recall, strict=True)},
                 stopped_for_quota=run.stopped_for_quota,
                 stopped_for_outage=run.stopped_for_outage,
             )
@@ -240,7 +240,7 @@ def render_report(result: BakeoffResult, winner: str) -> str:
         "",
         f"Prompt {result.prompt_version} (hash `{result.prompt_hash[:12]}`), cleaning "
         f"{CLEANING_VERSION}. Truth: Claude's gold labels. Macro-F1 averages all "
-        f"{len(ASPECTS)} aspects; an aspect with no gold positives in dev scores 0 for every "
+        f"{len(V1_ASPECTS)} aspects; an aspect with no gold positives in dev scores 0 for every "
         "candidate.",
         "",
         "Rule fixed before the run (plan Task 9): the best macro-F1 wins, unless its paired 95% "
@@ -264,7 +264,7 @@ def render_report(result: BakeoffResult, winner: str) -> str:
         "|---|---|" + "---|" * len(names),
     ]
     support = result.candidates[0].support if result.candidates else {}
-    for code in ASPECTS:
+    for code in V1_ASPECTS:
         cells = " | ".join(f"{c.f1.get(code, 0.0):.2f}" for c in result.candidates)
         lines.append(f"| {code} | {support.get(code, 0)} | {cells} |")
     if result.paired:

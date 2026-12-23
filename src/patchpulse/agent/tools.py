@@ -35,7 +35,7 @@ from patchpulse.causal.decompose import BUCKETS, PARTS, decompose
 from patchpulse.causal.its import POSITIVE_SHARE
 from patchpulse.causal.store import StoredEstimate, serve
 from patchpulse.ingest.http import SteamError, SteamHttp
-from patchpulse.labeling.taxonomy import ASPECTS
+from patchpulse.labeling.taxonomy import ASPECTS, NO_REASON
 
 Z90 = 1.6449  # the marts' Wilson macro
 PLACES = 2
@@ -164,6 +164,10 @@ class Tools:
         self._search_mode: SearchMode = search_mode
         self._games = {g.appid: g for g in bundle.games}
         self._patches = {p.patch_id: (g, p) for g in bundle.games for p in g.patches}
+        # After a change of topics, the bundle and the search index keep the earlier ones until a
+        # night has rebuilt both.
+        topics = {a.aspect for g in bundle.games for a in g.aspects}
+        self._earlier_topics = not topics <= {*ASPECTS, NO_REASON}
         self._runners: dict[str, Callable[[dict[str, Any]], Result]] = {
             "get_game_overview": self._overview,
             "list_patches": self._list_patches,
@@ -297,6 +301,7 @@ class Tools:
     def _search_reviews(self, args: dict[str, Any]) -> Result:
         game = self._game(args["appid"])
         window = _window(args["window"])
+        dropped = args["aspect"] is not None and self._earlier_topics
 
         def live() -> list[dict[str, Any]]:
             if self._search is None:
@@ -309,7 +314,7 @@ class Tools:
                     window=window,
                     as_of_run_id=self.bundle.data_version,
                     voted_up=args["voted_up"],
-                    aspect=args["aspect"],
+                    aspect=None if dropped else args["aspect"],
                     language=args["language"],
                     min_playtime=args["min_playtime"],
                     k=args["k"],
@@ -338,6 +343,11 @@ class Tools:
                 }
                 for h in hits
             ],
+            **(
+                {"aspect_filter": "not applied: the index still has an earlier list of topics"}
+                if dropped
+                else {}
+            ),
         }
 
     def _patch_notes(self, args: dict[str, Any]) -> Result:
@@ -460,6 +470,8 @@ class Tools:
         }
 
     def _aspects(self, args: dict[str, Any]) -> Result:
+        if self._earlier_topics:
+            raise ToolError("tonight's data still has an earlier list of topics")
         game = self._game(args["appid"])
         window, baseline = _window(args["window"]), _window(args["baseline_window"])
         sums: dict[tuple[str, str, str], list[int]] = defaultdict(lambda: [0, 0])
@@ -498,6 +510,7 @@ class Tools:
                 code: {"negative": side(code, "negative"), "positive": side(code, "positive")}
                 for code in ASPECTS
             },
+            NO_REASON: {p: side(NO_REASON, p) for p in ("negative", "positive")},
         }
 
     def _served(self, args: dict[str, Any]) -> tuple[str, list[StoredEstimate]]:

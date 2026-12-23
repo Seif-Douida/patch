@@ -2,7 +2,7 @@
 
 A model directory holds `model.json` and the files it lists:
 
-    {"family": "s0", "version": "20261012T200000Z", "taxonomy_version": "v1",
+    {"family": "s0", "version": "20261012T200000Z", "taxonomy_version": "v2",
      "cleaning_version": "c1", "aspects": [...], "thresholds": {"performance": 0.31, ...},
      "files": {"s0.joblib": "<sha256>"}, "metrics": {"test_macro_f1": 0.61, ...}}
 

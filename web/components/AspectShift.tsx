@@ -135,7 +135,7 @@ export function AspectShift({
       </ul>
       <p className="chart-note">Faded rows: the change could be chance.</p>
       <p className="chart-note">
-        With ten aspects, about one change in twenty looks clear by chance alone.
+        {`With ${aspects.length} aspects, about one change in twenty looks clear by chance alone.`}
       </p>
       {aspects.some((aspect) => weak.has(aspect.code)) && <p className="chart-note">{WEAK_NOTE}</p>}
       <details className="table-view">

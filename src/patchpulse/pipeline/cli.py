@@ -6,6 +6,8 @@
                      which sends the site data and the run's outcome to GitHub (ADR-018).
     history          Download the tracked games' missing review history and nothing else, as
                      pp_writer: a new game's, started by hand on pp-nightly between two nights.
+    score            Score reviews with the champion (PP_MODEL_DIR) and nothing else, as pp_writer:
+                     a new model's first pass over the history, started by hand like `history`.
     create-local-db  Local and CI only: create PP_DB_NAME on the SQL Server container.
     retrain          Train a challenger S0 on the silver and spot-check labels, compare it with
                      the champion (PP_MODEL_DIR) by config/retrain.yaml's rule, log both to MLflow
@@ -47,6 +49,7 @@ from patchpulse.pipeline.runner import (
     Publisher,
     run_history,
     run_nightly,
+    run_score,
 )
 from patchpulse.publish.github import GitHubPublisher, usable_private_key
 
@@ -173,6 +176,17 @@ def _history(settings: Settings, games_file: Path) -> int:
     return 0
 
 
+def _score(settings: Settings) -> int:
+    engine = make_engine(settings)
+    connect_with_resume_retry(engine).close()  # wake a paused database first
+    try:
+        run_score(settings, engine=engine)
+    except PipelineError as error:
+        log.error("%s", error)
+        return 1
+    return 0
+
+
 def _retrain(settings: Settings) -> int:
     """pp-retrain (Phase 7 design D5): 0 with either decision, 1 when the run fails."""
     # Lazy: MLflow and the trainer are the `retrain` group, which the nightly doesn't need.
@@ -282,6 +296,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     missing.add_argument(
         "--games-file", type=Path, default=GAMES_FILE, help=f"default: {GAMES_FILE}"
     )
+    commands.add_parser("score", help="score reviews with the champion only (pp_writer)")
     commands.add_parser("create-local-db", help="local/CI only: create PP_DB_NAME on the container")
     commands.add_parser(
         "retrain", help="train a challenger S0 and decide its promotion (pp-retrain, pp_writer)"
@@ -324,6 +339,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             return _nightly(settings, args.export_dir, args.games_file, args.publish)
         if args.command == "history":
             return _history(settings, args.games_file)
+        if args.command == "score":
+            return _score(settings)
         if args.command == "retrain":
             return _retrain(settings)
         return _create_local_db(settings)

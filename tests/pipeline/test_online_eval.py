@@ -48,7 +48,7 @@ def figure(claim_id: str) -> Claim:
             "value": 2.0,
             "unit": "pp",
             "evidence": EvidenceRef(
-                call_id="r.1", json_path="aspects.platform_policy.negative.change"
+                call_id="r.1", json_path="aspects.developer_trust.negative.change"
             ),
         }
     )
@@ -260,8 +260,7 @@ def test_the_online_judge_asks_the_server_first_then_google(tmp_path: Any) -> No
     from pydantic import SecretStr
 
     from patchpulse.config import Settings
-    from patchpulse.pipeline.online_eval import online_judge_router
-    from patchpulse.pipeline.spotcheck import SERVER_TIMEOUT
+    from patchpulse.pipeline.online_eval import SERVER_TIMEOUT, online_judge_router
 
     settings = Settings.model_construct(
         gemini_api_key=SecretStr("k-test"),

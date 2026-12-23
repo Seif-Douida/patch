@@ -12,10 +12,10 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import UTC, date, datetime
 
-from sqlalchemy import Connection, and_, func, insert, select
+from sqlalchemy import ColumnElement, Connection, and_, func, insert, select
 
 from patchpulse.db.tables import eval_metric, teacher_label
-from patchpulse.labeling.taxonomy import ASPECTS
+from patchpulse.labeling.taxonomy import ASPECTS, NEW_ASPECT
 
 _ID_BATCH = 1_000  # SQL Server allows about 2,100 parameters a statement
 VERIFIER_REPORTS = 10  # the verifier alert, and the Monitoring page, pool the last 10 reports
@@ -189,15 +189,14 @@ def write_teacher_labels(
 def read_teacher_labels(
     connection: Connection, *, source: str | None = None, since: datetime | None = None
 ) -> list[StoredTeacherLabel]:
-    """`since` keeps labels created at or after it (naive UTC)."""
-    conditions = []
+    """The labels in the current taxonomy; `since` keeps those created at or after it (naive
+    UTC). The ones made under version 1 stay in the table and are never mixed in."""
+    conditions: list[ColumnElement[bool]] = [teacher_label.c[f"l_{NEW_ASPECT}"].is_not(None)]
     if source is not None:
         conditions.append(teacher_label.c.source == source)
     if since is not None:
         conditions.append(teacher_label.c.created_at >= since)
-    statement = (
-        select(teacher_label).where(and_(*conditions)) if conditions else select(teacher_label)
-    )
+    statement = select(teacher_label).where(and_(*conditions))
     return [
         StoredTeacherLabel(
             recommendation_id=int(row.recommendation_id),

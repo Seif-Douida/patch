@@ -21,7 +21,7 @@ from patchpulse.labeling.decision_scores import (
 )
 from patchpulse.labeling.decisions import DecisionAnswer, DecisionError, DecisionUnavailableError
 from patchpulse.labeling.limits import QuotaExhaustedError
-from patchpulse.labeling.taxonomy import ASPECTS, format_aspects, parse_aspects
+from patchpulse.labeling.taxonomy import ASPECT_NAMES, V1_ASPECTS, format_aspects, parse_aspects
 from patchpulse.labeling.teacher import ReviewIn
 from patchpulse.labeling.topics_pilot import (
     MIN_POSITIVES,
@@ -50,7 +50,6 @@ from patchpulse.labeling.topics_pilot import (
 )
 from patchpulse.labeling.topics_v2 import (
     PILOT_ASKED,
-    TOPIC_NAMES,
     TOPICS,
     DecisionPrompt,
     labels_at,
@@ -143,7 +142,7 @@ def test_d4_only_changes_the_two_topics_that_failed() -> None:
 def test_d1_is_the_frozen_prompt() -> None:
     """The Decision 2 test asks both models exactly what the nightly asks Decision 1."""
     assert prompt_d1().digest == decision_prompt_hash()
-    assert list(prompt_d1().questions) == list(ASPECTS)
+    assert list(prompt_d1().questions) == list(V1_ASPECTS)
 
 
 # Pinned before the first request: a change to d2, its questions or the cleaning needs a new pilot.
@@ -184,7 +183,7 @@ def test_label_cells_can_use_another_topic_list() -> None:
     assert parse_aspects("mods|content", known=PILOT_ASKED) == {"mods", "content"}
     assert format_aspects(frozenset({"mods", "content"}), known=PILOT_ASKED) == "content|mods"
     with pytest.raises(ValueError, match="unknown aspect"):
-        parse_aspects("mods")
+        parse_aspects("mods", known=V1_ASPECTS)
     with pytest.raises(ValueError, match="unknown aspect"):
         parse_aspects("story_world", known=PILOT_ASKED)
 
@@ -308,7 +307,7 @@ def test_the_teachers_rule_has_its_own_cutoffs_for_two_topics() -> None:
     scores = {"enjoyment": 0.15, "community": 0.19, "content": 0.44, "mods": 0.45}
 
     assert teacher_labels(scores) == {"enjoyment", "mods"}
-    assert set(TOPIC_NAMES) == set(TOPICS)
+    assert set(ASPECT_NAMES) == set(TOPICS)
 
 
 # --- the pilot ----------------------------------------------------------------------------------
@@ -673,7 +672,7 @@ def test_the_third_report_warns_when_the_new_prompt_hurts_the_others() -> None:
 
 
 def probabilities(gold: Mapping[int, frozenset[str]], yes: float) -> dict[int, dict[str, float]]:
-    return {i: {c: yes if c in codes else 0.1 for c in ASPECTS} for i, codes in gold.items()}
+    return {i: {c: yes if c in codes else 0.1 for c in V1_ASPECTS} for i, codes in gold.items()}
 
 
 def test_the_cutoff_is_tuned_on_topics_with_enough_examples() -> None:
@@ -688,7 +687,7 @@ def test_the_cutoff_is_tuned_on_topics_with_enough_examples() -> None:
 
 def test_decision_2_is_judged_on_reviews_it_was_not_tuned_on() -> None:
     dev = {i: frozenset({"content"}) if i % 2 else frozenset() for i in range(60)}
-    test = {i: frozenset({ASPECTS[i % 9]}) for i in range(100, 280)}
+    test = {i: frozenset({V1_ASPECTS[i % 9]}) for i in range(100, 280)}
 
     better = decision_2_test(
         dev,

@@ -39,6 +39,7 @@ from patchpulse.ingest.load import (
 )
 from patchpulse.ingest.models import NewsItem, PriceSnapshot, ReviewRecord
 from patchpulse.ingest.patches import OFFICIAL_FEED, classify
+from patchpulse.labeling.taxonomy import ASPECTS
 from patchpulse.pipeline import effects
 from patchpulse.pipeline.dbt import run_dbt
 from patchpulse.pipeline.effects import EffectsOutcome, read_inputs, run_effects
@@ -57,6 +58,7 @@ P2, P3 = date(2022, 8, 25), date(2022, 8, 28)  # one bundle: 7 days complete, 14
 DONOR_PATCH = date(2022, 7, 10)
 B1, B2 = "7001", "7002"  # a bundle's id is its first patch's
 PRICES_FROM = date(2022, 7, 1)
+ROWS = 5 + len(ASPECTS)  # a bundle's estimates in one window: 5 of volume and share, 1 a topic
 DISCOUNT_DAY = date(2022, 8, 24)  # the day before P2: its bundle is flagged
 REFILLED = date(2022, 8, 10)  # after the first bundle's 14 days, in the second's fit
 WRITER_PASSWORD = "Writer-Effects-1"
@@ -299,7 +301,9 @@ def test_first_night_estimates_every_complete_bundle(
     outcome = night(marts, run_id=1)
 
     # The first bundle's 7 and 14 days, the second's 7 (its 14 days end after tonight).
-    assert outcome == EffectsOutcome(estimated=2, written=45, unchanged=0, remaining=0, failed=0)
+    assert outcome == EffectsOutcome(
+        estimated=2, written=3 * ROWS, unchanged=0, remaining=0, failed=0
+    )
     rows = stored(marts.engine)
     assert {key(r) for r in rows} == (
         keys_for(marts.engine, B1, 7)
@@ -324,14 +328,14 @@ def test_first_night_estimates_every_complete_bundle(
     )
     assert not any("confounded" in r.flags for r in rows if r.bundle_id == B1)
     (line,) = [r.getMessage() for r in caplog.records if r.name == "patchpulse.pipeline.effects"]
-    assert line.startswith("effects: 2 bundles estimated, 45 rows written")
+    assert line.startswith(f"effects: 2 bundles estimated, {3 * ROWS} rows written")
 
 
 def test_second_night_writes_nothing_new(marts: World) -> None:
     first = night(marts, run_id=1)
     second = night(marts, run_id=2)
 
-    assert first.written == 45
+    assert first.written == 3 * ROWS
     assert second == EffectsOutcome(estimated=0, written=0, unchanged=2, remaining=0, failed=0)
     assert {r.run_id for r in stored(marts.engine)} == {1}
 
@@ -353,7 +357,7 @@ def test_a_refilled_history_day_recomputes_its_bundle(marts: World) -> None:
         (B2, POSITIVE_SHARE, "all", 7, "its"),
         (B2, VOLUME, "all", 7, "its"),
     }  # its synthetic control waits for day 13 and doesn't read the day yet
-    assert sum(r.run_id == 1 for r in rows) == 45  # the earlier rows stay readable
+    assert sum(r.run_id == 1 for r in rows) == 3 * ROWS  # the earlier rows stay readable
 
 
 def test_budget_stops_and_the_next_night_resumes(marts: World) -> None:
@@ -364,12 +368,14 @@ def test_budget_stops_and_the_next_night_resumes(marts: World) -> None:
         marts.engine, run_id=1, now=NOW, clock=clock, budget_s=50.0, night_end=3_600.0
     )
 
-    assert first == EffectsOutcome(estimated=1, written=15, unchanged=0, remaining=1, failed=0)
+    assert first == EffectsOutcome(estimated=1, written=ROWS, unchanged=0, remaining=1, failed=0)
     assert {r.bundle_id for r in stored(marts.engine)} == {B2}  # newest first
 
     second = night(marts, run_id=2)
 
-    assert second == EffectsOutcome(estimated=1, written=30, unchanged=1, remaining=0, failed=0)
+    assert second == EffectsOutcome(
+        estimated=1, written=2 * ROWS, unchanged=1, remaining=0, failed=0
+    )
     assert {(r.bundle_id, r.run_id) for r in stored(marts.engine)} == {(B2, 1), (B1, 2)}
 
 
@@ -384,7 +390,9 @@ def test_the_budget_starts_once_the_inputs_are_read(
         marts.engine, run_id=1, now=NOW, clock=clock, budget_s=120.0, night_end=3_600.0
     )
 
-    assert outcome == EffectsOutcome(estimated=2, written=45, unchanged=0, remaining=0, failed=0)
+    assert outcome == EffectsOutcome(
+        estimated=2, written=3 * ROWS, unchanged=0, remaining=0, failed=0
+    )
     (line,) = [r.getMessage() for r in caplog.records if r.name == "patchpulse.pipeline.effects"]
     assert line.endswith("0 failed (read 300.0 s, 300.0 s in all)")
 
@@ -416,7 +424,9 @@ def test_a_failing_bundle_is_a_warning_and_the_others_go_on(
 
     outcome = night(marts, run_id=1)
 
-    assert outcome == EffectsOutcome(estimated=1, written=30, unchanged=0, remaining=0, failed=1)
+    assert outcome == EffectsOutcome(
+        estimated=1, written=2 * ROWS, unchanged=0, remaining=0, failed=1
+    )
     assert {r.bundle_id for r in stored(marts.engine)} == {B1}
     with marts.engine.connect() as connection:
         warnings = connection.execute(

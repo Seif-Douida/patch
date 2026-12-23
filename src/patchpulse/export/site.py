@@ -1,4 +1,4 @@
-"""Build the static JSON the dashboard reads (schema version 4).
+"""Build the static JSON the dashboard reads (schema version 5).
 
 Files (paths relative to the site's data folder):
 
@@ -9,7 +9,7 @@ Files (paths relative to the site's data folder):
   `genres`, `first_date`, `last_date`, `latest` (the last 30 days: `days`, `to`, `n`, `share`; null
   before the game has data) and `top_complaint_30d` (over the same 30 days, the aspect mentioned
   by the largest share of scored negative reviews: `code`, `share`, `n` scored negative reviews;
-  off-topic and aspects with an F1 under MIN_ASPECT_F1, or none recorded, don't count; null
+  enjoyment and aspects with an F1 under MIN_ASPECT_F1, or none recorded, don't count; null
   without any), and
   `causal` (Phase 4): `default_method` (its or synth, from config/causal.yaml), `effects_version`,
   `benchmark_report` (the report's path in the repository; null until the benchmark has run) and
@@ -20,7 +20,7 @@ Files (paths relative to the site's data folder):
   (`date`, `title`, `url`, `type`, `treatment`, `effect`, `report`) and `aspects`: `codes` (the
   taxonomy, in order) and `days`, one per day with scored reviews: `date`, `scored` ([negative,
   positive] reviews scored), `neg` and `pos` (per aspect, in `codes` order, how many of them
-  mention it).
+  mention it) and `none` (schema 5: [negative, positive] scored reviews that mention no aspect).
 * `reports/{bundle_id}.json` (schema 4): the same header fields plus `report`, the public copy of
   the bundle's report (agent/report.py `public_copy`: no quote spans, no review ids, withheld
   claims as counts per rule): the 14-day report once it exists, the 7-day one until then. Only
@@ -68,11 +68,11 @@ from patchpulse.labeling.taxonomy import ASPECTS
 
 log = logging.getLogger("patchpulse.export")
 
-SCHEMA_VERSION = 4
+SCHEMA_VERSION = 5
 ATTRIBUTION = "Data from Steam"
 LATEST_DAYS = 30
 _PLACES = 4
-NOT_A_COMPLAINT = "off_topic"  # memes and jokes, not a complaint about the game
+NOT_A_COMPLAINT = "enjoyment"  # "boring" is a verdict: it doesn't say what to complain about
 # An aspect the model detects with a gold-test F1 under this isn't named as a top complaint; the
 # site marks it (web/lib/aspects.ts uses the same bar).
 MIN_ASPECT_F1 = 0.5
@@ -152,6 +152,8 @@ class AspectDayRow:
     date: date
     n_neg_scored: int
     n_pos_scored: int
+    n_neg_no_reason: int  # scored reviews that mention no aspect
+    n_pos_no_reason: int
     neg: tuple[int, ...]  # mentions per aspect among the scored negative reviews, ASPECTS order
     pos: tuple[int, ...]
 
@@ -249,6 +251,7 @@ def _aspect_series(aspect_days: Sequence[AspectDayRow]) -> dict[str, Any]:
                 "scored": [d.n_neg_scored, d.n_pos_scored],
                 "neg": list(d.neg),
                 "pos": list(d.pos),
+                "none": [d.n_neg_no_reason, d.n_pos_no_reason],
             }
             for d in aspect_days
         ],
@@ -452,7 +455,8 @@ def _aspect_days(connection: Connection) -> list[AspectDayRow]:
     for r in connection.execute(
         text(
             "SELECT game_key, date_key, aspect_key, n_neg_mentions, n_pos_mentions, "
-            "n_neg_scored, n_pos_scored FROM mart.daily_aspect_share "
+            "n_neg_scored, n_pos_scored, n_neg_no_reason, n_pos_no_reason "
+            "FROM mart.daily_aspect_share "
             "WHERE n_neg_scored + n_pos_scored > 0"
         )
     ).all():
@@ -460,6 +464,7 @@ def _aspect_days(connection: Connection) -> list[AspectDayRow]:
             (r.game_key, r.date_key),
             {
                 "scored": (r.n_neg_scored, r.n_pos_scored),
+                "none": (r.n_neg_no_reason, r.n_pos_no_reason),
                 "neg": [0] * len(ASPECTS),
                 "pos": [0] * len(ASPECTS),
             },
@@ -472,6 +477,8 @@ def _aspect_days(connection: Connection) -> list[AspectDayRow]:
             date=datetime.strptime(str(date_key), "%Y%m%d").date(),
             n_neg_scored=day["scored"][0],
             n_pos_scored=day["scored"][1],
+            n_neg_no_reason=day["none"][0],
+            n_pos_no_reason=day["none"][1],
             neg=tuple(day["neg"]),
             pos=tuple(day["pos"]),
         )

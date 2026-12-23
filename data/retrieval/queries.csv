@@ -17,7 +17,7 @@ q015,949230,english,aspect,the city economy simulation does not work,,,,
 q016,949230,french,aspect,performances catastrophiques dans les grandes villes,,,,
 q017,949230,french,aspect,le support des mods,,,,
 q018,1091500,english,event,what players think of update 2.3,20250716,20250815,,
-q019,1091500,english,aspect,the story and the characters,,,true,story_world
+q019,1091500,english,aspect,the story and the characters,,,true,story_characters
 q020,1091500,english,aspect,bugs and glitches in Night City,,,,
 q021,1091500,english,aspect,driving and vehicle handling,,,,
 q022,1091500,english,aspect,is the Phantom Liberty expansion worth it,,,,
@@ -79,7 +79,7 @@ q077,1363080,french,aspect,la construction du village,,,,
 q078,1363080,french,event,la mise à jour 8 avec les vaches et le cidre,20260827,20260926,,
 q079,292030,english,event,the Remastered release,20260929,20261012,,
 q080,292030,english,aspect,upgrade price for the remaster,,,,monetization
-q081,292030,english,aspect,the story and the side quests,,,,story_world
+q081,292030,english,aspect,the story and the side quests,,,,story_characters
 q082,292030,english,event,crashes and performance after the remaster,20260929,20261012,false,
 q083,292030,english,aspect,best RPG ever made,,,true,
 q084,292030,french,aspect,le combat est rigide,,,,
@@ -94,7 +94,7 @@ q092,3751260,english,aspect,bugs at launch,,,false,
 q093,3751260,french,aspect,les performances au lancement,,,,
 q094,3751260,french,aspect,l'histoire et le monde ouvert,,,,
 q095,3751260,english,crosslingual,vampire combat,,,,
-q096,553850,english,aspect,PlayStation account linking,,,,platform_policy
+q096,553850,english,aspect,PlayStation account linking,,,,access_drm
 q097,2246340,english,aspect,the monster designs and the hunts,,,true,
 q098,949230,english,aspect,the game feels unfinished,,,false,
 q099,1145350,english,aspect,the art style,,,,

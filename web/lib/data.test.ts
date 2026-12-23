@@ -31,22 +31,22 @@ function siteData(schema: number): string {
 }
 
 describe("site data", () => {
-  it("site_reads_schema_3_and_4", () => {
-    expect(SUPPORTED_SCHEMAS).toEqual([3, 4]);
-    for (const schema of [3, 4]) {
+  it("site_reads_schema_4_and_5", () => {
+    expect(SUPPORTED_SCHEMAS).toEqual([4, 5]);
+    for (const schema of [4, 5]) {
       const dir = siteData(schema);
       expect(loadIndex(dir).schema_version).toBe(schema);
       expect(loadGame(900001, dir).schema_version).toBe(schema);
     }
-    expect(loadReport("5001", siteData(4)).report.report_id).toBe("5001-14d");
-    // Schema 2 predates the patch estimates; the live data has been at 3 since Phase 4.
-    const old = siteData(2);
-    expect(() => loadIndex(old)).toThrow("site data has schema 2; this site reads 3 or 4");
-    expect(() => loadGame(900001, old)).toThrow("schema 2");
+    expect(loadReport("5001", siteData(5)).report.report_id).toBe("5001-14d");
+    // Schema 3 predates the reports; the live data has been at 4 since Phase 5.
+    const old = siteData(3);
+    expect(() => loadIndex(old)).toThrow("site data has schema 3; this site reads 4 or 5");
+    expect(() => loadGame(900001, old)).toThrow("schema 3");
     // A newer exporter than this site must fail the build, not render half the data.
-    const future = siteData(5);
-    expect(() => loadIndex(future)).toThrow("site data has schema 5; this site reads 3 or 4");
-    expect(() => loadGame(900001, future)).toThrow("schema 5");
-    expect(() => loadReport("5001", future)).toThrow("schema 5");
+    const future = siteData(6);
+    expect(() => loadIndex(future)).toThrow("site data has schema 6; this site reads 4 or 5");
+    expect(() => loadGame(900001, future)).toThrow("schema 6");
+    expect(() => loadReport("5001", future)).toThrow("schema 6");
   });
 });

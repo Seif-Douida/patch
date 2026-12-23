@@ -4,13 +4,13 @@
 version; `mart.daily_aspect_share` counts them per game, day and aspect, beside the number of
 scored negative and positive reviews, so partial scoring is visible. The site export reads the
 mart (plan Task 18). The tests run in order: the first build, then an edit, then a re-score, each
-followed by an incremental build.
+followed by an incremental build; then the switch from the taxonomy before (migration 0009).
 """
 
 from __future__ import annotations
 
 import json
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -29,8 +29,10 @@ from patchpulse.export.site import AspectModel, build_site_export
 from patchpulse.ingest.games import Game, Role
 from patchpulse.ingest.load import upsert_games, upsert_reviews
 from patchpulse.ingest.models import ReviewRecord
-from patchpulse.labeling.taxonomy import ASPECTS
+from patchpulse.labeling.taxonomy import ASPECTS, V1_ASPECTS
 from patchpulse.pipeline.dbt import DbtResult, run_dbt
+from patchpulse.pipeline.runner import ASPECT_TABLES, REBUILD_ASPECTS
+from patchpulse.pipeline.taxonomy_switch import scored_in_old_taxonomy_only, switch_pending
 
 pytestmark = pytest.mark.integration
 
@@ -49,6 +51,7 @@ class Scoring:
 
 FIRST = Scoring("s0-20261013T000000Z", run_id=2, scored_at=DAY3)
 SECOND = Scoring("s0-20261020T000000Z", run_id=4, scored_at=DAY3 + timedelta(days=1))
+OLD = Scoring("s0-20261001T000000Z", run_id=9, scored_at=DAY3 + timedelta(days=3))
 
 
 def date_key(moment: datetime) -> int:
@@ -83,9 +86,15 @@ def review(
 
 
 def score(
-    by: Scoring, rid: int, updated: datetime, positives: Mapping[str, float]
+    by: Scoring,
+    rid: int,
+    updated: datetime,
+    positives: Mapping[str, float],
+    *,
+    aspects: Sequence[str] = ASPECTS,
 ) -> dict[str, Any]:
-    """A raw score row: the given aspects positive with their probability, the rest at 0.1."""
+    """A raw score row: the given aspects positive with their probability, the rest at 0.1. The
+    columns of another taxonomy's aspects stay NULL."""
     return {
         "recommendation_id": rid,
         "timestamp_updated": updated.replace(tzinfo=None),
@@ -93,8 +102,8 @@ def score(
         "model_name": "aspect-classifier",
         "scored_run_id": by.run_id,
         "scored_at": by.scored_at.replace(tzinfo=None),
-        **{f"p_{code}": positives.get(code, 0.1) for code in ASPECTS},
-        **{f"l_{code}": code in positives for code in ASPECTS},
+        **{f"p_{code}": positives.get(code, 0.1) for code in aspects},
+        **{f"l_{code}": code in positives for code in aspects},
     }
 
 
@@ -114,14 +123,22 @@ class Built:
         with self.admin.connect() as connection:
             return list(connection.execute(text(sql)))
 
-    def build(self) -> DbtResult:
-        return run_dbt(["build"], settings=self.writer, target_path=self.target)
+    def build(self, *args: str) -> DbtResult:
+        return run_dbt(["build", *args], settings=self.writer, target_path=self.target)
 
     def bridge(self) -> list[tuple[int, str, str]]:
         rows = self.rows(
             "SELECT review_id, aspect_key, model_version FROM core.bridge_review_aspect"
         )
         return sorted((r.review_id, r.aspect_key, r.model_version) for r in rows)
+
+    def no_reason(self, day: datetime) -> tuple[int, int]:
+        """The day's negative and positive reviews that mention no aspect."""
+        (row,) = self.rows(
+            "SELECT DISTINCT n_neg_no_reason, n_pos_no_reason FROM mart.daily_aspect_share "
+            f"WHERE game_key = {GAME} AND date_key = {date_key(day)}"
+        )
+        return tuple(row)
 
     def share(self, day: datetime, aspect: str) -> Any:
         (row,) = self.rows(
@@ -190,6 +207,7 @@ def test_aspect_shares_are_computed_from_scored_reviews(built: Built) -> None:
     assert tuple(performance) == (1, 2, 2, 2, 0.5, 1.0)
     assert tuple(built.share(DAY1, "content")) == (0, 1, 2, 2, 0.0, 0.5)
     assert tuple(built.share(DAY1, "monetization")) == (0, 0, 2, 2, 0.0, 0.0)
+    assert built.no_reason(DAY1) == (1, 0)  # review 4
     (n,) = built.rows(
         f"SELECT COUNT(*) AS n FROM mart.daily_aspect_share WHERE date_key = {date_key(DAY1)}"
     )
@@ -206,7 +224,7 @@ def test_site_export_reads_the_aspect_mart(built: Built) -> None:
     aspects = json.loads(files[f"games/{GAME}.json"])["aspects"]
     (day1,) = aspects["days"]  # day 2's review isn't scored: no aspect day
     assert day1["date"] == DAY1.date().isoformat()
-    assert day1["scored"] == [2, 2]
+    assert (day1["scored"], day1["none"]) == ([2, 2], [1, 0])
     neg, pos = (
         dict(zip(ASPECTS, day1["neg"], strict=True)),
         dict(zip(ASPECTS, day1["pos"], strict=True)),
@@ -224,6 +242,7 @@ def test_site_export_reads_the_aspect_mart(built: Built) -> None:
 def test_partial_scoring_shows_in_the_scored_counts(built: Built) -> None:
     # Day 2's review isn't scored: the mart says so instead of reporting a share of nothing.
     assert tuple(built.share(DAY2, "performance")) == (0, 0, 0, 0, None, None)
+    assert built.no_reason(DAY2) == (0, 0)  # not scored isn't "gives no reason"
     # Review 1 is edited; until its new version is scored, it neither mentions nor counts.
     with built.admin.begin() as connection:
         upsert_reviews(connection, [review(1, DAY1, voted_up=True, edited=DAY3)], run_id=3)
@@ -255,6 +274,7 @@ def test_rescored_review_replaces_its_old_labels(built: Built) -> None:
     ]
     assert tuple(built.share(DAY1, "performance")) == (0, 0, 2, 2, 0.0, 0.0)
     assert tuple(built.share(DAY1, "online_servers")) == (1, 0, 2, 2, 0.5, 0.0)
+    assert built.no_reason(DAY1) == (1, 1)  # reviews 4 and 2
     (prob,) = built.rows("SELECT prob FROM core.bridge_review_aspect WHERE review_id = 3")
     assert prob.prob == pytest.approx(0.9)
 
@@ -281,3 +301,39 @@ def test_returning_to_the_first_model_brings_back_its_labels(built: Built) -> No
         (3, "performance", FIRST.model_version),
         (3, "stability_bugs", FIRST.model_version),
     ]
+
+
+def test_a_change_of_taxonomy_rebuilds_the_aspect_tables_once(built: Built) -> None:
+    """The tables as the old taxonomy's last night left them: every key they hold is old, and
+    review 5 has an old score only."""
+    before = built.bridge()
+    shares = "SELECT * FROM mart.daily_aspect_share ORDER BY date_key, aspect_key"
+    counts = [tuple(row)[:-1] for row in built.rows(shares)]  # all but the run that built it
+    with built.admin.begin() as connection:
+        connection.execute(text("UPDATE core.bridge_review_aspect SET aspect_key = 'off_topic'"))
+        connection.execute(
+            text(
+                "DELETE FROM mart.daily_aspect_share WHERE aspect_key <> 'performance'; "
+                "UPDATE mart.daily_aspect_share SET aspect_key = 'off_topic'"
+            )
+        )
+    add_scores(built.admin, [score(OLD, 5, DAY2, {"off_topic": 0.9}, aspects=V1_ASPECTS)])
+
+    # While reviews wait for their new scores, dbt leaves both tables alone.
+    waiting = built.build("--exclude", *ASPECT_TABLES)
+
+    assert waiting.ok, waiting.failures
+    assert {aspect for _, aspect, _ in built.bridge()} == {"off_topic"}
+    with built.admin.connect() as connection:
+        assert switch_pending(connection)
+        assert scored_in_old_taxonomy_only(connection) == 1
+
+    # An ordinary build would keep the old rows of the days nothing changed on.
+    rebuilt = built.build(*REBUILD_ASPECTS)
+
+    assert rebuilt.ok, rebuilt.failures
+    assert built.bridge() == before
+    assert [tuple(row)[:-1] for row in built.rows(shares)] == counts
+    assert tuple(built.share(DAY2, "performance")) == (0, 0, 0, 0, None, None)  # not scored
+    with built.admin.connect() as connection:
+        assert not switch_pending(connection)

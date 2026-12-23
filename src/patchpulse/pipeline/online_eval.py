@@ -42,7 +42,8 @@ from patchpulse.evals.judge import (
 from patchpulse.evals.records import StoredCase
 from patchpulse.evals.scoring import claim_stats
 from patchpulse.labeling.limits import RequestLimiter
-from patchpulse.labeling.teachers import TeacherModels, load_model_config
+from patchpulse.labeling.teacher import TextModel
+from patchpulse.labeling.teachers import ModelConfig, TeacherModels, load_model_config
 from patchpulse.monitoring.alerts import AlertRule, Outcome
 from patchpulse.monitoring.store import (
     VERIFIER_REPORTS,
@@ -56,6 +57,9 @@ log = logging.getLogger("patchpulse.pipeline.online_eval")
 
 ONLINE_ARM = "online"
 SCORE_PREFIX = "online."
+# A server that's off costs 10 s, not the 5 minutes a busy GPU may take (offline labeling's
+# timeout).
+SERVER_TIMEOUT = httpx2.Timeout(90.0, connect=10.0)
 
 
 @dataclass(frozen=True)
@@ -64,6 +68,30 @@ class OnlineOutcome:
     judged_items: int
     judge_failed: bool
     units_used: int | None = None  # the month's Langfuse units, for the alert
+
+
+def make_server_client(
+    settings: Settings,
+    http: httpx2.Client,
+    config: ModelConfig,
+    *,
+    sleep: Callable[[float], None] = time.sleep,
+) -> TextModel:
+    """The friend's server (ADR-020): one attempt and a short connect timeout; at an outage the
+    router moves on and rests it."""
+    from patchpulse.labeling.openai_compat import OpenAICompatClient
+
+    if settings.llm_server_url is None or settings.llm_server_key is None:
+        raise ValueError("the friend's server needs PP_LLM_SERVER_URL and PP_LLM_SERVER_KEY")
+    return OpenAICompatClient(
+        settings.llm_server_key.get_secret_value(),
+        settings.llm_server_url,
+        http,
+        config,
+        sleep=sleep,
+        max_attempts=1,
+        timeout=SERVER_TIMEOUT,
+    )
 
 
 def online_judge_router(
@@ -82,7 +110,6 @@ def online_judge_router(
     past its budget, not the night (final review C1)."""
     from patchpulse.evals.judge import judge_chain
     from patchpulse.labeling.gemini import GeminiClient
-    from patchpulse.pipeline.spotcheck import make_server_client
 
     models = load_model_config()
     clients: dict[str, ModelClient] = {}
@@ -90,7 +117,7 @@ def online_judge_router(
         config = models.candidates[name]
         if config.provider == "openai_compat":
             if settings.llm_server_url is not None and settings.llm_server_key is not None:
-                clients[name] = make_server_client(settings, http, model=name, sleep=sleep)
+                clients[name] = make_server_client(settings, http, config, sleep=sleep)
             continue
         if settings.gemini_api_key is None:
             continue

@@ -14,7 +14,7 @@ import pytest
 from patchpulse.labeling.cache import TEACHER_CACHE_FILE, LabelCache
 from patchpulse.labeling.decision_labeller import decision_prompt_hash
 from patchpulse.labeling.gold import SAMPLE_FILE
-from patchpulse.labeling.taxonomy import ASPECTS
+from patchpulse.labeling.taxonomy import V1_ASPECTS
 from patchpulse.labeling.teacher import prompt_hash
 from patchpulse.models.cli import main
 
@@ -117,7 +117,7 @@ def test_decision_test_smoke_prints_ten_probabilities(
         sent.append(json.loads(request.content))
         answers = {
             code: {"type": "noul", "noul": 0.9 if code == "performance" else 0.02}
-            for code in ASPECTS
+            for code in V1_ASPECTS
         }
         usage = {"total_input_tokens": 1234, "total_output_tokens": 0, "total_tokens": 1234}
         return httpx2.Response(200, json={"answers": answers, "usage": usage}, request=request)
@@ -128,7 +128,7 @@ def test_decision_test_smoke_prints_ten_probabilities(
 
     lines = capsys.readouterr().out.splitlines()
     assert lines == [
-        *(f"{code} {0.9 if code == 'performance' else 0.02:.2f}" for code in ASPECTS),
+        *(f"{code} {0.9 if code == 'performance' else 0.02:.2f}" for code in V1_ASPECTS),
         "tokens 1234",
     ]
     (body,) = sent

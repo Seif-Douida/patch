@@ -24,7 +24,8 @@ models:
   - name: daily_aspect_share
     description: >-
       One row per game, day with reviews and aspect: mentions among the day's negative and
-      positive reviews, out of the scored ones.
+      positive reviews, out of the scored ones. n_neg_no_reason and n_pos_no_reason count the
+      day's scored reviews that mention no aspect, the same on each of its rows.
     data_tests:
       - unique_combination:
           arguments:

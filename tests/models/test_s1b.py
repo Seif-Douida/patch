@@ -1,6 +1,6 @@
-"""S1b (plan Task 13, design D5): e5-small fine-tuned with a 10-aspect head, exported to ONNX and
-quantized to int8. The training helpers and the scorer run anywhere; training and the ONNX parity
-check need the `gpu` group, CUDA and the e5 download (Seif's machine)."""
+"""S1b (plan Task 13, design D5): e5-small fine-tuned with one output per aspect, exported to ONNX
+and quantized to int8. The training helpers and the scorer run anywhere; training and the ONNX
+parity check need the `gpu` group, CUDA and the e5 download (Seif's machine)."""
 
 from __future__ import annotations
 
@@ -107,20 +107,25 @@ EXAMPLES = [
     "The frame rate drops in every fight.",
     "It crashes to the desktop after loading.",
     "The new rifle is far too strong.",
+    "Dodging and parrying feel great.",
+    "I was bored after an hour.",
     "There are only three maps after launch.",
+    "The workshop is full of good mods.",
     "The battle pass costs too much.",
     "Servers go down every evening.",
+    "Everyone I met was kind and helpful.",
     "The story and its characters are wonderful.",
+    "The soundtrack is gorgeous.",
     "The menus are confusing with a gamepad.",
     "Region locked and the launcher needs an account.",
-    "My dog barked at the screen.",
+    "The studio broke its promises again.",
 ]
 
 
 def gpu_examples(n: int) -> tuple[list[str], NDArray[np.bool_]]:
-    texts = [f"{EXAMPLES[i % 10]} ({i})" for i in range(n)]
+    texts = [f"{EXAMPLES[i % len(EXAMPLES)]} ({i})" for i in range(n)]
     labels = np.zeros((n, len(ASPECTS)), dtype=bool)
-    labels[np.arange(n), np.arange(n) % 10] = True
+    labels[np.arange(n), np.arange(n) % len(EXAMPLES)] = True
     return texts, labels
 
 

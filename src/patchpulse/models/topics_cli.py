@@ -42,6 +42,7 @@ from patchpulse.labeling.gold import CLAUDE_LABELS_FILE, SAMPLE_FILE, export_bat
 from patchpulse.labeling.limits import USAGE_FILE, QuotaExhaustedError, RequestLimiter
 from patchpulse.labeling.llm import TeacherRequestError, TeacherUnavailableError
 from patchpulse.labeling.silver import IDS_FILE, SILVER_DIR
+from patchpulse.labeling.taxonomy import V1_ASPECTS
 from patchpulse.labeling.teacher import ReviewIn, review_inputs
 from patchpulse.labeling.teachers import ModelConfig, load_model_config
 from patchpulse.labeling.topics_pilot import (
@@ -423,7 +424,7 @@ def _report(settings: LabSettings) -> int:
         claude = batch_labels(folder, PILOT_ASKED)
     except ValueError as error:
         return _refuse(str(error))
-    truth = read_labels(settings.gold_dir / CLAUDE_LABELS_FILE)
+    truth = read_labels(settings.gold_dir / CLAUDE_LABELS_FILE, V1_ASPECTS)
     split = _gold_split(settings)
     result = decision_2_test(
         {i: truth[i] for i in split["dev"]},

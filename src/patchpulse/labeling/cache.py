@@ -15,7 +15,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 
-from patchpulse.labeling.gold import format_aspects, parse_aspects
+from patchpulse.labeling.taxonomy import V1_ASPECTS, format_aspects, parse_aspects
 
 TEACHER_CACHE_FILE = "teacher_labels.sqlite"
 
@@ -94,7 +94,7 @@ class LabelCache:
                     f"WHERE model = ? AND prompt_hash = ? AND review_id IN ({marks})",
                     [model, prompt_hash, *chunk],
                 )
-                found.update({int(i): parse_aspects(a) for i, a in rows})
+                found.update({int(i): parse_aspects(a, V1_ASPECTS) for i, a in rows})
         return found
 
     def missing(self, review_ids: Sequence[int], *, model: str, prompt_hash: str) -> list[int]:
@@ -111,7 +111,7 @@ class LabelCache:
         created_at: datetime,
     ) -> None:
         rows = [
-            (int(i), model, prompt_hash, format_aspects(a), created_at.isoformat())
+            (int(i), model, prompt_hash, format_aspects(a, V1_ASPECTS), created_at.isoformat())
             for i, a in labels.items()
         ]
         with closing(sqlite3.connect(self.path)) as connection, connection:

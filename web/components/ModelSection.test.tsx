@@ -166,6 +166,14 @@ describe("ModelSection after a change of labeller", () => {
     ).toBeTruthy();
     cleanup();
 
+    switched("gemini-decision-2");
+    expect(
+      screen.getByText(
+        /against the labels of Gemini Decision 2 \(the teacher the model was distilled from\)/,
+      ),
+    ).toBeTruthy();
+    cleanup();
+
     section(); // a file from before Dec 2026: no reference_labeller, Gemma's labels
     expect(
       screen.getByText(/against the labels of Gemma 4 31B \(the teacher the model was distilled from\)/),

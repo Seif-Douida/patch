@@ -49,6 +49,7 @@ from patchpulse.causal.config import CausalConfig
 from patchpulse.causal.decompose import PARTS
 from patchpulse.causal.its import POSITIVE_SHARE, VOLUME
 from patchpulse.causal.store import StoredEstimate
+from patchpulse.labeling.taxonomy import ASPECT_NAMES
 
 LEAK_WORDS = 8
 SUMMARY_MAX_WORDS = 120  # spec §10.4
@@ -83,18 +84,10 @@ HYPOTHESIS_TITLES = {
     "H4": "A change in who reviewed",
     "H5": "Noise or seasonality",
 }
-# The site's aspect labels (web/lib/aspects.ts), in lower case.
+# The aspects' names in the middle of a sentence: "stability and bugs", but "UX and controls".
 ASPECT_WORDS = {
-    "performance": "performance",
-    "stability_bugs": "stability and bugs",
-    "gameplay_balance": "gameplay and balance",
-    "content": "content",
-    "monetization": "monetization",
-    "online_servers": "online and servers",
-    "story_world": "story and world",
-    "ux_controls": "UX and controls",
-    "platform_policy": "platform and policy",
-    "off_topic": "off-topic matters",
+    code: name if name[:2].isupper() else name[0].lower() + name[1:]
+    for code, name in ASPECT_NAMES.items()
 }
 METHOD_WORDS = {"its": "interrupted time series", "synth": "synthetic control"}
 # Why a hedged claim stops short of crediting the patch, by the gate's blocker.
@@ -104,8 +97,8 @@ HEDGE_REASONS = {
     NOT_VALIDATED: "the method's benchmark doesn't cover this estimate",
     CONFOUNDED: "a sale or discount ran within 3 days of the patch",
     VOLUME_SPIKE: "reviews came in a burst that the method can't tell apart from the patch",
-    REVIEW_BOMB: "off-topic reviews came in a burst in the same window, which the method can't "
-    "tell apart from the patch",
+    REVIEW_BOMB: "a review bomb hit in the same days, which the method can't tell apart from the "
+    "patch",
 }
 
 _ISO_DATE = re.compile(r"\b\d{4}-\d{2}-\d{2}\b")
@@ -510,10 +503,9 @@ def review_basis(tool: str, result: Any, json_path: str) -> int | None:
         if tool in ("get_game_overview", "sentiment_timeseries"):
             period = extract(result, ".".join(parts[:-1]))
             return int(period["reviews"]) if leaf in _PERIOD_FIGURES else None
-        if tool == "aspect_breakdown" and len(parts) == 4 and parts[0] == "aspects":
-            side = result["aspects"][parts[1]][parts[2]]
-            which = _ASPECT_FIGURES.get(leaf)
-            return None if which is None else _periods(side, which, "scored")
+        if tool == "aspect_breakdown" and leaf in _ASPECT_FIGURES:
+            side = extract(result, ".".join(parts[:-1]))  # an aspect's, or no_reason's
+            return _periods(side, _ASPECT_FIGURES[leaf], "scored")
         if tool == "decompose_change":
             if parts[0] in PARTS or (parts[0] == "intervals" and parts[1] in PARTS):
                 return _periods(result, "both", "reviews")

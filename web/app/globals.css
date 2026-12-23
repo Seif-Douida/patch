@@ -744,14 +744,15 @@ a:hover {
 }
 
 /* Aspect heatmap: one grid row per aspect, one column per week; a 2px surface gap between
-   cells. Long ranges scroll sideways inside the card, with the aspect names pinned. */
+   cells, and a wider one above the reviews that give no reason. Long ranges scroll sideways
+   inside the card, with the aspect names pinned. */
 
 .polarity-filter {
   margin: 0.25rem 0 1rem;
 }
 
 .heatmap-scroll {
-  --label: 11rem;
+  --label: 12.5rem;
   overflow-x: auto;
   padding-bottom: 0.25rem;
 }
@@ -771,6 +772,10 @@ a:hover {
   display: grid;
   grid-template-columns: var(--label) repeat(var(--weeks), minmax(6px, 1fr));
   gap: 2px;
+}
+
+.heatmap-row[data-aspect-row="no_reason"] {
+  margin-top: 6px;
 }
 
 .heatmap-label {

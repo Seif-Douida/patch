@@ -27,7 +27,7 @@ from patchpulse.db.provision import WRITER_USER, provision_writer
 from patchpulse.ingest.games import Game, Role
 from patchpulse.ingest.load import upsert_games, upsert_reviews
 from patchpulse.ingest.models import ReviewRecord
-from patchpulse.labeling.taxonomy import ASPECTS
+from patchpulse.labeling.taxonomy import ASPECTS, NEW_ASPECT
 from patchpulse.pipeline.dbt import DbtResult, run_dbt
 
 pytestmark = pytest.mark.integration
@@ -188,6 +188,8 @@ def lifecycle(
         [
             score(FIRST, SCORED, days_ago(2), {"stability_bugs", "performance"}),
             score(FIRST, NO_POSITIVE, days_ago(2), set()),
+            # Scored under an earlier taxonomy only, which counts as not scored.
+            {**score(FIRST, UNSCORED, days_ago(2), {"performance"}), f"p_{NEW_ASPECT}": None},
         ]
     )
     result = database.build()

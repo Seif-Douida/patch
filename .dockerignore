@@ -8,9 +8,9 @@
 **/__pycache__
 data
 # Phase 7: the label files pp-retrain trains and tunes on (ids and labels, no text).
-!data/gold/sample.csv
-!data/gold/labels_claude.csv
-!data/silver/labels.csv
+!data/gold/v2/sample.csv
+!data/gold/v2/labels_claude.csv
+!data/silver/v2/labels.csv
 docs
 evals
 # Phase 7: the online judge's rubric (the jobs image); every other eval file stays out.

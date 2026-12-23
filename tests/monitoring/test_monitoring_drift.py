@@ -95,6 +95,7 @@ def reference(sample_ids: list[int], aspect_share: float = 0.1) -> Reference:
         teacher_agreement_macro_f1=0.8,
         sample_ids=sample_ids,
         n=1000,
+        teacher_model="gemini-decision-2",
     )
 
 

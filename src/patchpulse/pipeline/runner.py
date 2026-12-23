@@ -17,6 +17,10 @@ publish.
    latest version not yet scored by it, newest first, within PP_SCORE_BUDGET_MINUTES. No model
    is an INFO line; a model that won't load or a scoring error is a `scoring_skipped` warning,
    and the night goes on without fresh aspects.
+   After a change of taxonomy, a night that finds reviews still scored only in the old one builds
+   everything but the two aspect tables, then stops there with a `topics_pending` warning and an
+   alert: the site and the API keep the last complete night. The night after the last of them is
+   scored rebuilds both tables (dbt's `rebuild_aspects`) and goes on as usual.
 7. dbt build (models and data tests). One that fails on a transient Azure SQL error runs once
    more after DBT_RETRY_WAIT_S. Only if it succeeds is each healthy game's coverage advanced, so
    a failed night leaves no gap: the next one re-reads from the old watermark.
@@ -53,6 +57,8 @@ Raw data is committed page by page, so what was fetched is kept even when a late
 
 `run_history` is the nightly's step 5 alone, for a new game's history: started by hand, back to
 back, between two nights. It spends the job's whole time on Steam and changes nothing on the site.
+`run_score` is step 6 alone, in the same way: a new model scores the whole history in a few runs
+instead of a week of nights.
 """
 
 from __future__ import annotations
@@ -98,6 +104,7 @@ from patchpulse.ingest.prices import PriceFetch, fetch_prices
 from patchpulse.ingest.reviews import ReviewPage, StopReason, fetch_review_pages
 from patchpulse.pipeline.dbt import DbtResult, run_dbt
 from patchpulse.pipeline.runs import finish_run, start_run
+from patchpulse.pipeline.taxonomy_switch import scored_in_old_taxonomy_only, switch_pending
 
 if TYPE_CHECKING:
     from patchpulse.agent.bundle import Bundle
@@ -134,6 +141,7 @@ BUNDLE_GRACE_S = NIGHT_RESERVE_S - JOB_START_S - LAST_STAGES_S
 # A history run has nothing to do after its download but record it: this covers the job's start
 # (about 90 s before the run's clock) and the last page.
 HISTORY_RESERVE_S = 240
+SCORE_RESERVE_S = 240  # the same, and the last page of scores
 # dbt meeting a transient Azure SQL error (one a failover or a resume can give) runs once more
 # after this pause; its adapter retries a failed connection only seconds apart, and not at all
 # when mssql-python calls 40613 a ProgrammingError, as it does.
@@ -145,6 +153,10 @@ QDRANT_UNREACHABLE = "Qdrant unreachable"
 MISMATCH_LIMIT = 0.005
 # The reports stage's alert (Phase 5, design D8): reports written without a model.
 BASIC_REPORTS = "Basic reports published"
+# A change of taxonomy: the site waits until every review is scored in the new one.
+TOPICS_PENDING = "Site waiting for the new topics"
+ASPECT_TABLES = ("bridge_review_aspect", "daily_aspect_share")  # dbt models
+REBUILD_ASPECTS = ("--vars", "{rebuild_aspects: true}")
 
 
 class PipelineError(RuntimeError):
@@ -441,6 +453,28 @@ def run_history(
     return RunResult(run_id, status, run.stages)
 
 
+def run_score(
+    settings: Settings, *, engine: Engine, clock: Callable[[], float] = time.monotonic
+) -> RunResult:
+    """Score reviews with the champion until the job's time runs out or none is left. Nothing else
+    changes: the next night builds the site from the scores."""
+    if settings.model_dir is None:
+        raise SettingsError("scoring needs PP_MODEL_DIR: the champion")
+    with engine.begin() as connection:
+        run_id = start_run(connection, kind="score", image_version=os.environ.get("APP_VERSION"))
+    run = _Run(engine, run_id, "", night_end=clock() + NIGHT_SECONDS - SCORE_RESERVE_S)
+    log.info("score run %d started", run_id)
+    whole_run = settings.model_copy(update={"score_budget_minutes": NIGHT_SECONDS // 60})
+    with run.stage("score"):
+        run.stages["score"] = _score(run, whole_run, clock)
+    error = run.stages["score"].get("skipped")
+    unrecorded = _finish(run, "failed" if error else "succeeded", error)
+    if error or unrecorded:
+        raise PipelineError(f"score run {run_id} failed: {error or unrecorded}")
+    log.info("score run %d succeeded: %d left", run_id, run.stages["score"]["remaining"])
+    return RunResult(run_id, "succeeded", run.stages)
+
+
 def _download_history(
     run: _Run,
     settings: Settings,
@@ -603,8 +637,9 @@ def _run_stages(
         run.stages["spotcheck"] = _spotcheck(run, settings, publisher, spotcheck, now, clock)
 
     with run.stage("dbt"):
+        waiting, build = _taxonomy_switch(run)
         target_path = target_root / f"run-{run.run_id}"
-        result = dbt(["build"], settings=settings, target_path=target_path)
+        result = dbt(build, settings=settings, target_path=target_path)
         if not result.ok and is_transient_text(" ".join(result.failures)):
             first = " | ".join(result.failures)[:500]
             log.warning(
@@ -613,10 +648,13 @@ def _run_stages(
             )
             sleep(DBT_RETRY_WAIT_S)
             run.stages["dbt_retried"] = first
-            result = dbt(["build"], settings=settings, target_path=target_path)
+            result = dbt(build, settings=settings, target_path=target_path)
         run.stages["dbt"] = result.counts
         if not result.ok:
             raise PipelineError("dbt build failed: " + " | ".join(result.failures)[:3000])
+        if build[-1] == REBUILD_ASPECTS[-1]:
+            comment = f"Nightly run {run.run_id}: every review is scored in the new topics."
+            _resolve(publisher, title=TOPICS_PENDING, comment=comment)
 
     with run.engine.begin() as connection:
         for game in tracked:
@@ -625,6 +663,11 @@ def _run_stages(
             previous, windows = plans[game.appid]
             coverage = advance(previous, windows, backfill_reached=reached.get(game.appid))
             write_coverage(connection, game.appid, coverage, run_id=run.run_id)
+
+    if waiting:
+        _wait_for_topics(run, publisher, waiting)
+        _purge(run, now)
+        return
 
     with run.stage("effects"):
         run.stages["effects"] = _effects(run, settings, effects, now, clock)
@@ -665,9 +708,45 @@ def _run_stages(
 
     with run.stage("publish"):
         publisher.publish(files, data_version=run.run_id)
+    _purge(run, now)
 
+
+def _purge(run: _Run, now: datetime) -> None:
     with run.engine.begin() as connection:
         run.stages["purged_pages"] = purge_raw_pages(connection, older_than=now - RAW_RETENTION)
+
+
+def _taxonomy_switch(run: _Run) -> tuple[str, list[str]]:
+    """Why the site must wait tonight ("" when it needn't), and the dbt command that fits. Only a
+    change of taxonomy makes either unusual."""
+    with run.engine.connect() as connection:
+        if not switch_pending(connection):
+            return "", ["build"]
+        left = scored_in_old_taxonomy_only(connection)
+    if "skipped" in run.stages["score"]:  # nothing says the new model works
+        waiting = "the reviews couldn't be scored tonight"
+    elif left:
+        waiting = f"{left} reviews are scored in the old topics only"
+    else:
+        log.info("every review is scored in the new topics: rebuilding the aspect tables")
+        return "", ["build", *REBUILD_ASPECTS]
+    return waiting, ["build", "--exclude", *ASPECT_TABLES]
+
+
+def _wait_for_topics(run: _Run, publisher: Publisher, reason: str) -> None:
+    """End a night whose aspects would mix two taxonomies without touching the site."""
+    run.stages["waiting"] = reason
+    _warn(run, "topics_pending", reason)
+    _alert(
+        publisher,
+        title=TOPICS_PENDING,
+        body=(
+            f"Nightly run {run.run_id}: {reason}. Tonight's reviews are stored, but the site, the "
+            "reports and the search index stay as the last complete night left them. "
+            "`patchpulse-pipeline score` scores the rest between two nights; the night that finds "
+            "none left closes this issue."
+        ),
+    )
 
 
 def _score(run: _Run, settings: Settings, clock: Callable[[], float]) -> dict[str, Any]:
@@ -1301,11 +1380,8 @@ def _spotcheck(
     """The nightly teacher spot-check (design D3); never raises."""
     if settings.spotcheck_budget_minutes <= 0:
         return {"skipped": "turned off (PP_SPOTCHECK_BUDGET_MINUTES is 0)"}
-    server = settings.llm_server_url is not None and settings.llm_server_key is not None
-    if stage is None and not server and settings.gemini_api_key is None:
-        return {
-            "skipped": "no teacher (PP_LLM_SERVER_URL and PP_LLM_SERVER_KEY, or PP_GEMINI_API_KEY)"
-        }
+    if stage is None and settings.gemini_api_key is None:
+        return {"skipped": "no teacher (PP_GEMINI_API_KEY unset)"}
     try:
         from patchpulse.monitoring.alerts import load_rules
         from patchpulse.pipeline.spotcheck import (

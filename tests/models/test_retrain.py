@@ -6,7 +6,7 @@ from __future__ import annotations
 import json
 import os
 import shutil
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -17,17 +17,17 @@ import pytest
 from monitoring_fixtures import SENTINEL_TEXT, add_rows, review_row
 from numpy.typing import NDArray
 from sqlalchemy import Engine
-from toy_reviews import toy_reviews
+from toy_reviews import SMALL_S0, toy_reviews
 
 from patchpulse.config import Settings
 from patchpulse.db.engine import make_engine
 from patchpulse.db.migrate import upgrade_to_head
 from patchpulse.labeling.taxonomy import ASPECTS, format_aspects
+from patchpulse.models import retrain as retrain_module
 from patchpulse.models.artifact import MODEL_FILE, read_artifact, sha256_file
 from patchpulse.models.champion import REGISTERED_MODEL
 from patchpulse.models.promotion import RetrainResult, load_rule
 from patchpulse.models.retrain import RETRAIN_EXPERIMENT, labeller_agreement, run_retrain
-from patchpulse.models.retrain_data import write_silver_csv
 from patchpulse.models.s0 import save_s0, train_s0
 from patchpulse.monitoring.reference import Reference
 from patchpulse.monitoring.store import StoredTeacherLabel, read_metrics, write_teacher_labels
@@ -41,10 +41,11 @@ RULE = load_rule(ROOT / "config" / "retrain.yaml")
 TRAINED_AT = datetime(2026, 12, 1, 3, 0, tzinfo=UTC)
 VERSION = "20261201T030000Z"
 CREATED = datetime(2026, 11, 2, 10, 0)
-SILVER = range(1, 601)
-DEV, TEST = range(2001, 2151), range(3001, 3101)
+TRAIN, PICKED = range(1, 501), range(501, 601)
+HELD, TEST = range(2001, 2151), range(3001, 3101)
 SPOT = range(5001, 6001)
 EXECUTION = "pp-retrain-x7k2p"
+TEACHER = "gemini-decision-2"  # config/models.yaml's spot-check labeller
 
 
 def aspects_of(row: NDArray[np.bool_]) -> frozenset[str]:
@@ -56,7 +57,7 @@ class World:
     settings: Settings
     engine: Engine
     champion_dir: Path
-    train_n: int
+    ordinary_n: int  # training reviews drawn at random
 
 
 @pytest.fixture
@@ -71,46 +72,40 @@ def world(
     shutil.copytree(ROOT / "config", tmp_path / "config")  # as the jobs image's /app/config
     monkeypatch.setenv("MLFLOW_TRACKING_URI", f"sqlite:///{(tmp_path / 'mlflow.db').as_posix()}")
     monkeypatch.setenv("CONTAINER_APP_JOB_EXECUTION_NAME", EXECUTION)
+    monkeypatch.setattr(retrain_module, "S0Params", lambda: SMALL_S0)  # six trainings a run
 
-    ids = [*SILVER, *DEV, *TEST, *SPOT]
+    ids = [*TRAIN, *PICKED, *HELD, *TEST, *SPOT]
     texts, labels = toy_reviews(len(ids), seed=3)
     by_id = dict(zip(ids, zip(texts, labels, strict=True), strict=True))
     add_rows(engine, [review_row(i, CREATED, text=f"{SENTINEL_TEXT} {by_id[i][0]}") for i in ids])
 
-    write_silver_csv(
-        [
-            {
-                "review_id": i,
-                "aspects": format_aspects(aspects_of(by_id[i][1])),
-                "split": "train",
-                "model": "openai_compat/gemma-31b",
-                "prompt_hash": "h1",
-            }
-            for i in SILVER
-        ]
-    )
-    gold = tmp_path / "data" / "gold"
+    def cells(numbers: Iterable[int], rest: str) -> str:
+        return "".join(f"{i},{format_aspects(aspects_of(by_id[i][1]))},{rest}\n" for i in numbers)
+
+    silver, gold = tmp_path / "data" / "silver" / "v2", tmp_path / "data" / "gold" / "v2"
+    silver.mkdir(parents=True)
     gold.mkdir(parents=True)
+    (silver / "labels.csv").write_text(
+        "review_id,aspects,split,source,model,prompt_hash\n"
+        + cells(TRAIN, f"train,random,{TEACHER},h1")
+        + cells(PICKED, f"train,words:mods,{TEACHER},h1")
+        + cells(HELD, f"holdout,random,{TEACHER},h1"),
+        encoding="utf-8",
+    )
     (gold / "sample.csv").write_text(
-        "review_id,appid,language,voted_up,length_bucket,near_patch,split\n"
-        + "".join(f"{i},553850,english,True,short,False,dev\n" for i in DEV)
-        + "".join(f"{i},553850,english,True,short,False,test\n" for i in TEST),
+        "review_id,source,group,weight\n"
+        + "".join(f"{i},gold,{'lag' if i % 5 == 0 else 'none'},{1 + i % 2}\n" for i in TEST),
         encoding="utf-8",
     )
     (gold / "labels_claude.csv").write_text(
-        "review_id,aspects,annotator,guidelines_version\n"
-        + "".join(
-            f"{i},{format_aspects(aspects_of(by_id[i][1]))},claude,v4\n" for i in [*DEV, *TEST]
-        ),
+        "review_id,aspects,annotator,guidelines_version\n" + cells(TEST, "claude,v5.4"),
         encoding="utf-8",
     )
     with engine.begin() as connection:
         write_teacher_labels(
             connection,
             [
-                StoredTeacherLabel(
-                    i, CREATED, "gemma-4-31b-it", "h2", "spotcheck", aspects_of(by_id[i][1])
-                )
+                StoredTeacherLabel(i, CREATED, TEACHER, "h2", "spotcheck", aspects_of(by_id[i][1]))
                 for i in SPOT
             ],
             run_id=1,
@@ -119,13 +114,13 @@ def world(
     champion_texts, champion_labels = toy_reviews(120, seed=21)
     champion_dir = tmp_path / "champion"
     save_s0(
-        train_s0(champion_texts, champion_labels),
+        train_s0(champion_texts, champion_labels, params=SMALL_S0),
         champion_dir,
         thresholds=np.full(len(ASPECTS), 0.5),
         version="20261013T000000Z",
     )
-    train_n = len(SILVER) + sum(not is_holdout(i) for i in SPOT)
-    yield World(settings, engine, champion_dir, train_n)
+    ordinary_n = len(TRAIN) + sum(not is_holdout(i) for i in SPOT)
+    yield World(settings, engine, champion_dir, ordinary_n)
     engine.dispose()
 
 
@@ -148,11 +143,12 @@ def test_retrain_logs_registers_and_tags_the_decision(world: World) -> None:
     assert client.get_experiment(run.info.experiment_id).name == RETRAIN_EXPERIMENT
     assert run.data.tags["decision"] == ("promote" if result.decision.promote else "keep")
     assert run.data.tags["execution"] == EXECUTION
-    assert run.data.params["train_n"] == str(world.train_n)
+    assert run.data.params["train_n"] == str(world.ordinary_n + len(PICKED))
+    assert run.data.params["tuned_on"] == str(world.ordinary_n)
     assert run.data.params["challenger_version"] == VERSION
     assert run.data.params["champion_version"] == "20261013T000000Z"
     for model in ("champion", "challenger"):
-        for metric in ("recent_macro_f1", "dev_cv_macro_f1", "test_macro_f1"):
+        for metric in ("recent_macro_f1", "holdout_macro_f1", "test_macro_f1"):
             assert f"{model}.{metric}" in run.data.metrics
     assert run.data.metrics["challenger.reviews_per_second"] >= RULE.min_reviews_per_second
 
@@ -168,7 +164,7 @@ def test_retrain_logs_registers_and_tags_the_decision(world: World) -> None:
         Path("reports/retrain", f"{VERSION}-reference.json").read_text(encoding="utf-8")
     )
     assert reference.model_version == VERSION
-    assert reference.n == world.train_n
+    assert reference.n == world.ordinary_n  # the picked reviews would pass for a drift
     assert result.table == Path("reports/retrain", f"{VERSION}.md").read_text(encoding="utf-8")
     # The Monitoring page's last decision (Task 15): in SQL, with the recent holdout's gain.
     with world.engine.connect() as connection:
@@ -182,9 +178,7 @@ def test_retrain_logs_registers_and_tags_the_decision(world: World) -> None:
     assert decision.value == pytest.approx(recent.challenger - recent.champion)
 
 
-def test_the_registered_challenger_carries_its_gold_test_scores(
-    world: World, tmp_path: Path
-) -> None:
+def test_the_registered_challenger_carries_its_test_scores(world: World, tmp_path: Path) -> None:
     """The site reads them from the champion's model.json: the score it shows, and each aspect's
     F1, which keeps the aspects detected less reliably out of the top complaint."""
     result = retrain(world)
@@ -202,18 +196,15 @@ def test_the_registered_challenger_carries_its_gold_test_scores(
     assert metrics["test_macro_f1_low"] <= metrics["test_macro_f1"] <= metrics["test_macro_f1_high"]
     assert {f"test_f1_{code}" for code in ASPECTS} <= set(metrics)
     assert result.model_json_sha256 == sha256_file(registered / MODEL_FILE)
-    assert {c.name: c.passed for c in result.decision.checks}["gold_test_recorded"] is True
+    assert {c.name: c.passed for c in result.decision.checks}["test_scores_recorded"] is True
 
 
-def test_no_gold_test_reviews_means_no_promotion(world: World) -> None:
-    sample = Path("data/gold/sample.csv")
-    lines = sample.read_text(encoding="utf-8").splitlines()
-    kept = [line for line in lines if not line.endswith(",test")]
-    sample.write_text("\n".join(kept) + "\n", encoding="utf-8")
+def test_no_test_reviews_means_no_promotion(world: World) -> None:
+    Path("data/gold/v2/sample.csv").write_text("review_id,source,group,weight\n", encoding="utf-8")
 
     result = retrain(world)
 
-    assert {c.name: c.passed for c in result.decision.checks}["gold_test_recorded"] is False
+    assert {c.name: c.passed for c in result.decision.checks}["test_scores_recorded"] is False
     assert result.decision.promote is False
     assert read_artifact(Path("build/models") / f"s0-{VERSION}").metrics == {}
 
@@ -278,37 +269,31 @@ def read_challenger_reference() -> Reference:
     return Reference.model_validate_json(path.read_text(encoding="utf-8"))
 
 
-def test_challenger_reference_uses_current_labeller_rows(world: World) -> None:
-    """ADR-025 (plan decision 6): the challenger's reference agreement is measured on the current
-    labeller's recent-holdout rows only. The world's are all Gemma's (gemma-4-31b-it), the repo's
-    labeller is Decision 1: no row of its own yet, so no reference can be measured and the
-    challenger is never promoted (its 0 would switch the agreement alert off)."""
+def test_the_challengers_reference_is_measured_on_the_labellers_rows(world: World) -> None:
     result = retrain(world)
 
     reference = read_challenger_reference()
-    assert reference.teacher_model == "gemini-decision-1"
-    assert reference.teacher_agreement_macro_f1 == 0.0
+    check = result.decision.checks[-1]
+    assert reference.teacher_model == TEACHER
+    assert (check.name, check.passed) == ("reference_agreement", True)
+    assert check.challenger == pytest.approx(reference.teacher_agreement_macro_f1)
+
+
+def test_no_label_of_the_current_labeller_means_no_promotion(world: World) -> None:
+    """ADR-025 (plan decision 6): after a change of labeller its weekly line has no anchor until it
+    has labelled some of the recent holdout (a 0 would switch the agreement alert off)."""
+    with world.engine.begin() as connection:
+        connection.exec_driver_sql("UPDATE raw.teacher_label SET model = 'another'")
+
+    result = retrain(world)
+
+    assert read_challenger_reference().teacher_agreement_macro_f1 == 0.0
     # The promotion comparison still uses every recent-holdout row, whoever labelled it.
     assert result.decision.checks[0].champion is not None
     check = result.decision.checks[-1]
     assert (check.name, check.passed) == ("reference_agreement", False)
-    assert check.detail == "no recent holdout labels from gemini-decision-1"
+    assert check.detail == f"no recent holdout labels from {TEACHER}"
     assert result.decision.promote is False
-
-
-def test_challenger_reference_check_passes_with_the_labellers_rows(world: World) -> None:
-    """Without the `spotcheck` key the labeller is Gemma, whose rows the world's holdout holds."""
-    config = Path("config/models.yaml")
-    text = config.read_text(encoding="utf-8")
-    config.write_text(text[: text.index("\nspotcheck:")] + "\n", encoding="utf-8")
-
-    result = retrain(world)
-
-    reference = read_challenger_reference()
-    check = result.decision.checks[-1]
-    assert reference.teacher_model == "gemma-4-31b"
-    assert (check.name, check.passed) == ("reference_agreement", True)
-    assert check.challenger == pytest.approx(reference.teacher_agreement_macro_f1)
 
 
 def test_labeller_agreement_uses_only_that_labellers_rows() -> None:
@@ -316,8 +301,8 @@ def test_labeller_agreement_uses_only_that_labellers_rows() -> None:
     truth[:, 0] = True
     predicted = truth.copy()
     predicted[2:, 0] = False  # the challenger misses the last two
-    families = ["gemma-4-31b", "gemma-4-31b", "gemini-decision-1", "gemini-decision-1"]
+    labellers = ["a", "a", "b", "b"]
 
-    assert labeller_agreement(truth, predicted, families, "gemma-4-31b") == pytest.approx(1.0)
-    assert labeller_agreement(truth, predicted, families, "gemini-decision-1") == pytest.approx(0.0)
-    assert np.isnan(labeller_agreement(truth, predicted, families, "another"))
+    assert labeller_agreement(truth, predicted, labellers, "a") == pytest.approx(1.0)
+    assert labeller_agreement(truth, predicted, labellers, "b") == pytest.approx(0.0)
+    assert np.isnan(labeller_agreement(truth, predicted, labellers, "another"))

@@ -1,11 +1,16 @@
 code,name,description,taxonomy_version
-performance,Performance,"FPS, stutter, optimisation, loading times, hardware requirements",v1
-stability_bugs,Stability and bugs,"Crashes, bugs, save corruption, broken quests",v1
-gameplay_balance,Gameplay and balance,"Difficulty, nerfs and buffs, mechanic changes",v1
-content,Content,"Amount and quality of content, length, replayability, new update content",v1
-monetization,Monetization,"Price, microtransactions, DLC, battle pass, value for money",v1
-online_servers,Online and servers,"Matchmaking, servers, netcode, cheaters, always-online",v1
-story_world,Story and world,"Narrative, characters, lore, art direction",v1
-ux_controls,UX and controls,"UI, controls, accessibility, controller support",v1
-platform_policy,Platform and policy,"Account linking, DRM, kernel anti-cheat, publisher and region decisions",v1
-off_topic,Off topic,"Memes, jokes, reviews that aren't about the game",v1
+performance,Performance,"FPS, stutter, optimisation, loading times, hardware requirements",v2
+stability_bugs,Stability and bugs,"Crashes, bugs, save corruption, broken quests",v2
+balance_difficulty,Balance and difficulty,"Difficulty, nerfs and buffs, weapon and class balance, grind, progression speed",v2
+gameplay_design,Gameplay and level design,"How it plays: mechanics, combat, movement, levels, exploration, puzzles",v2
+enjoyment,Fun and enjoyment,"How the game as a whole feels to play: fun, addictive, relaxing, dull, tiring",v2
+content,Content,"Amount and variety of content, length, replayability, new update content",v2
+mods,Mods,"Mod support, modding tools, the workshop, mods broken by an update",v2
+monetization,Monetization,"Price, microtransactions, DLC, battle pass, value for money",v2
+online_servers,Online and servers,"Matchmaking, servers, netcode, cheaters, always-online",v2
+community,Community and co-op,"The people who play it, and playing it together",v2
+story_characters,Story and characters,"Plot, writing, dialogue, characters, lore, setting",v2
+graphics_sound,Graphics and sound,"Art direction, visual quality, animation, music, voice acting, atmosphere",v2
+ux_controls,UX and controls,"UI, controls, settings, accessibility, tutorials, translation quality",v2
+access_drm,Access and DRM,"Required accounts, launchers, DRM, anti-cheat to install, region locks",v2
+developer_trust,Developer trust,"The studio or publisher: its decisions, promises, communication and support",v2

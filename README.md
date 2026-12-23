@@ -2,7 +2,7 @@
 
 An analyst agent for game studios. It explains why a game's Steam reviews turned, estimates what each patch did to them, and refuses to state a number it can't verify.
 
-It has run on a nightly schedule since October 2026, on 12 games and about 2 million reviews. Monitoring, drift detection and retraining went live in November 2026.
+It has run on a nightly schedule since October 2026 and covers 15 games and 2.9 million reviews. Monitoring, drift detection and retraining went live in November 2026.
 
 **Live site:** <https://patchpulse.seifdouida.me>
 
@@ -20,7 +20,7 @@ Usually someone reads reviews by hand and argues from anecdotes. PatchPulse answ
 
 ## What it does
 
-- **Reads the reviews.** Each night it fetches new reviews, patch notes and prices from Steam. It tags every review with the aspects it mentions (performance, bugs, balance, monetization and six others), using a small model distilled from an LLM.
+- **Reads the reviews.** Each night it fetches new reviews, patch notes and prices from Steam. It tags every review with the topics it mentions, out of 15 (performance, bugs, balance, monetization and so on), using a small model distilled from an LLM.
 - **Estimates each patch's effect** on the share of positive reviews, with a 90% interval. It uses synthetic control (a blend of comparison games that didn't patch), or interrupted time series when no such blend fits. Both methods were validated on a benchmark of injected effects before either was used.
 - **Writes a report for each patch.** The report weighs five explanations: the patch, a sale, a review bomb, a shift in who is reviewing, and noise. Fixed rules mark each one supported, ruled out or inconclusive; the model never decides. An LLM writes the prose, and a verifier re-derives every number it states from the tool results and withholds any claim that doesn't match.
 - **Watches itself.** It checks for drift in its own model's inputs and outputs. Each night an LLM labels a sample of new reviews to check the model, and online evals score every report. Problems open GitHub issues. A drift triggers a retrain, and a better model arrives as a pull request.
@@ -31,17 +31,18 @@ All results are on held-out data, with 95% intervals unless noted. The full repo
 
 | Component | Result | Report |
 | --- | --- | --- |
-| Aspect model (TF-IDF + logistic regression) | Macro-F1 **0.614** (0.538 to 0.676) on 450 hand-checked test reviews, against **0.818** (0.752 to 0.868) for the LLM it was distilled from. It scores **4,134 reviews a second** on one CPU. | [phase-2-eval](reports/aspects/phase-2-eval.md) |
+| Topic model (TF-IDF + logistic regression) | Mean F1 **0.70** (0.68 to 0.72) over 15 topics on 1,256 test reviews, against **0.89** (0.88 to 0.91) for the LLM it was distilled from. It scores about **3,300 reviews a second** on one CPU core. | [topics-v2-model](reports/aspects/topics-v2-model.md) |
 | Review search | Hybrid search (BM25 + e5 embeddings) beats dense-only on NDCG@10 by **+0.028** (+0.012 to +0.044), and ties with BM25 alone. | [phase-3-eval](reports/retrieval/phase-3-eval.md) |
 | Patch effects | Synthetic control's 90% intervals contained the true effect in **91%** of trials, with **7%** false alarms when there was no effect and an error (RMSE) of **3.1 points**. | [benchmark](reports/causal/benchmark.md) |
 | The agent | It found the right root cause in **7 of 32** researched incidents (21.9%, 9.4% to 37.5%). **92.5%** of drafted claims passed the verifier, and **0 of 30** prompt injections succeeded. | [2026-11-16](reports/evals/2026-11-16.md) |
 
 What these numbers don't say:
 
-- **The aspect model trades accuracy for scale.** It scores the whole history in minutes and gives a versioned model to evaluate and monitor, at 0.2 macro-F1 below its teacher. French reviews are its weak spot: 0.464, against 0.674 for English.
+- **No person has checked the topic test labels.** Claude wrote them, and Gemini labelled the training set, so those scores say how closely AI models agree. They can't show a mistake that both make.
+- **The topic model trades accuracy for scale.** It scores the whole history in minutes and gives a versioned model to evaluate and monitor, at 0.2 mean F1 below its teacher. Its weakest topics are "Access and DRM" (0.46) and "Online and servers" (0.57), and it does better in English (0.72) than in French (0.65).
 - **The agent is cautious by design.** When the evidence is thin it says inconclusive rather than guess, and that costs accuracy: it decided 27.5% of explanations. It also blamed a cause on 3 of 12 incidents where nothing happened.
 
-**The eval gate:** every pull request replays all 32 incidents and the injection set from a cache, with no model call. A deliberately weakened verifier ([#40](https://github.com/Seif-Douida/patch/pull/40)) passed the unit tests and was blocked by the gate.
+**The eval gate:** every pull request replays all 32 incidents and the injection set from a cache, with no model call. A deliberately weakened verifier ([#40](https://github.com/Seif-Douida/patch/pull/40)) passed the unit tests and was blocked by the gate. It is paused since the move to 15 topics, until its recorded cases are rebuilt with them.
 
 ## How it fits together
 
@@ -61,7 +62,7 @@ flowchart LR
   end
   Q[("Qdrant: review search")]
   G["Gemini: reports and answers"]
-  T["Gemini Decision 1: labels and judging"]
+  T["Gemini Decision: labels and judging"]
   GH["GitHub: site data, alerts, CI/CD"]
   ML["MLflow on DagsHub: models"]
   LF["Langfuse: traces"]
@@ -87,7 +88,7 @@ flowchart LR
 - **Static first.** The dashboard and the patch reports are static files, rebuilt after each night. Ask works from a data bundle the night publishes, so a visitor never wakes the database.
 - **$0 a month.** Everything runs on free tiers: Azure SQL's free offer, Container Apps that scale to zero, a free Static Web App, Qdrant on an Always Free Oracle VM, Gemini's free tier, Langfuse Hobby and DagsHub. A kill switch checks usage and spend every 15 minutes, and stops the app at 80% of the free compute grant or at the first cent of spend. A guard test fails any infrastructure change that breaks a free-tier limit or adds a resource type.
 - **CI/CD on GitHub Actions:**
-  - 1,718 tests on every pull request: 1,602 Python tests (pytest), 284 of them against SQL Server and Qdrant containers, and 116 dashboard tests (Vitest);
+  - 2,127 tests on every pull request: 1,913 Python tests (pytest), 303 of them against SQL Server and Qdrant containers, and 214 dashboard tests (Vitest);
   - the eval gate;
   - Bicep deploys behind the guard test;
   - image deploys with a smoke test and an automatic rollback.

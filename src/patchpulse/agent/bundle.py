@@ -23,8 +23,10 @@ from sqlalchemy import Connection, text
 
 from patchpulse.causal import bundles as patch_bundles
 from patchpulse.causal.config import CAUSAL_CONFIG_PATH, CausalConfig, read_causal_config
+from patchpulse.causal.its import POSITIVE_SHARE, VOLUME, aspect_outcome
 from patchpulse.causal.store import StoredEstimate, all_latest_estimates
 from patchpulse.ingest.prices import fill_one_day_gaps
+from patchpulse.labeling.taxonomy import ASPECTS, NO_REASON
 
 BUNDLE_SCHEMA = 1
 # The orphan branch the nightly job publishes the bundle and reports.json to, for the API.
@@ -49,7 +51,7 @@ class DayRow:
 @dataclass(frozen=True)
 class AspectRow:
     """A game's day with scored reviews, for one aspect: how many of the scored negative and
-    positive reviews mention it."""
+    positive reviews mention it. `aspect` is NO_REASON for how many mention none."""
 
     date: date
     aspect: str
@@ -247,22 +249,23 @@ def build_bundle(
     for r in connection.execute(
         text(
             "SELECT game_key, date_key, aspect_key, n_neg_mentions, n_neg_scored, "
-            "n_pos_mentions, n_pos_scored FROM mart.daily_aspect_share "
+            "n_pos_mentions, n_pos_scored, n_neg_no_reason, n_pos_no_reason "
+            "FROM mart.daily_aspect_share "
             "WHERE date_key <= :last AND n_neg_scored + n_pos_scored > 0"
         ),
         through,
     ).all():
-        if int(r.game_key) in aspects:
-            aspects[int(r.game_key)].append(
-                AspectRow(
-                    _day(r.date_key),
-                    str(r.aspect_key),
-                    int(r.n_neg_mentions),
-                    int(r.n_neg_scored),
-                    int(r.n_pos_mentions),
-                    int(r.n_pos_scored),
-                )
+        if int(r.game_key) not in aspects:
+            continue
+        counts = [(str(r.aspect_key), r.n_neg_mentions, r.n_pos_mentions)]
+        if r.aspect_key == ASPECTS[0]:  # the day's own count, the same on each of its rows
+            counts.append((NO_REASON, r.n_neg_no_reason, r.n_pos_no_reason))
+        aspects[int(r.game_key)] += [
+            AspectRow(
+                _day(r.date_key), code, int(neg), int(r.n_neg_scored), int(pos), int(r.n_pos_scored)
             )
+            for code, neg, pos in counts
+        ]
     buckets: dict[int, list[BucketRow]] = {a: [] for a in games}
     for r in connection.execute(
         text(
@@ -315,8 +318,9 @@ def build_bundle(
             )
         )
     estimates: dict[int, list[StoredEstimate]] = {a: [] for a in games}
+    outcomes = {POSITIVE_SHARE, VOLUME, *map(aspect_outcome, ASPECTS)}
     for e in all_latest_estimates(connection):
-        if e.appid in estimates:
+        if e.appid in estimates and e.outcome in outcomes:  # not an earlier taxonomy's aspects
             estimates[e.appid].append(e)
     return Bundle(
         data_version=run_id,

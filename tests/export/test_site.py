@@ -96,10 +96,9 @@ def aspect_day(
     scored: tuple[int, int],
     neg: tuple[int, ...] = mentions(),
     pos: tuple[int, ...] = mentions(),
+    none: tuple[int, int] = (0, 0),
 ) -> AspectDayRow:
-    return AspectDayRow(
-        appid, when, n_neg_scored=scored[0], n_pos_scored=scored[1], neg=neg, pos=pos
-    )
+    return AspectDayRow(appid, when, *scored, *none, neg=neg, pos=pos)
 
 
 def load(files: dict[str, bytes], path: str) -> Any:
@@ -211,10 +210,17 @@ def test_files_end_with_a_newline_and_are_utf8() -> None:
     assert "—" in files["games/949230.json"].decode("utf-8")
 
 
-def test_export_v2_shape_is_deterministic() -> None:
+def test_aspect_counts_have_a_fixed_shape() -> None:
     days = [day(553850, D1, 5, 3), day(553850, D1 + timedelta(days=1), 4, 1)]
     aspect_days = [
-        aspect_day(553850, D1, (2, 3), neg=mentions(performance=2), pos=mentions(content=1)),
+        aspect_day(
+            553850,
+            D1,
+            (2, 3),
+            neg=mentions(performance=2),
+            pos=mentions(content=1),
+            none=(0, 2),
+        ),
         aspect_day(
             553850, D1 + timedelta(days=1), (3, 1), neg=mentions(performance=1, monetization=2)
         ),
@@ -225,13 +231,14 @@ def test_export_v2_shape_is_deterministic() -> None:
 
     assert first == shuffled
     game = load(first, "games/553850.json")
-    assert game["schema_version"] == SCHEMA_VERSION == 4
+    assert game["schema_version"] == SCHEMA_VERSION == 5
     assert game["aspects"]["codes"] == list(ASPECTS)
     assert game["aspects"]["days"][0] == {
         "date": "2026-09-20",
         "scored": [2, 3],
-        "neg": [2, 0, 0, 0, 0, 0, 0, 0, 0, 0],
-        "pos": [0, 0, 0, 1, 0, 0, 0, 0, 0, 0],
+        "neg": list(mentions(performance=2)),
+        "pos": list(mentions(content=1)),
+        "none": [0, 2],  # they give no reason
     }
     assert [d["date"] for d in game["aspects"]["days"]] == ["2026-09-20", "2026-09-21"]
     index = load(first, "index.json")
@@ -248,13 +255,13 @@ def test_export_v2_shape_is_deterministic() -> None:
     assert load(first, "games/949230.json")["aspects"] == {"codes": list(ASPECTS), "days": []}
 
 
-def test_top_complaint_covers_the_last_30_days_and_skips_off_topic() -> None:
-    # Off-topic reviews (memes, jokes) aren't complaints about the game.
+def test_top_complaint_covers_the_last_30_days_and_skips_enjoyment() -> None:
+    # "Boring" doesn't say what to complain about.
     last = D1 + timedelta(days=40)
     days = [day(553850, D1, 10, 0), day(553850, last, 10, 0)]
     aspect_days = [
         aspect_day(553850, D1, (10, 0), neg=mentions(monetization=10)),
-        aspect_day(553850, last, (10, 0), neg=mentions(off_topic=6, stability_bugs=3)),
+        aspect_day(553850, last, (10, 0), neg=mentions(enjoyment=6, stability_bugs=3)),
     ]
 
     (game,) = load(export([HD2], days, [], Aspects(MODEL, aspect_days)), "index.json")["games"]
@@ -266,7 +273,7 @@ def test_without_a_model_the_aspect_fields_are_null() -> None:
     files = export([HD2], [day(553850, D1, 3, 2)], [])
 
     index = load(files, "index.json")
-    assert index["schema_version"] == 4
+    assert index["schema_version"] == SCHEMA_VERSION
     assert index["aspect_model"] is None
     assert index["games"][0]["top_complaint_30d"] is None
     assert load(files, "games/553850.json")["aspects"] is None
@@ -313,7 +320,7 @@ def test_an_aspect_without_a_recorded_score_is_never_the_top_complaint() -> None
     # On 21 Dec 2026 the champion's model.json held no scores: a missing one read as perfect, and
     # an aspect at F1 0.18 headlined Helldivers 2. Unknown isn't reliable.
     days = [day(553850, D1, 10, 0)]
-    aspect_days = [aspect_day(553850, D1, (10, 0), neg=mentions(platform_policy=6, performance=3))]
+    aspect_days = [aspect_day(553850, D1, (10, 0), neg=mentions(access_drm=6, performance=3))]
 
     partly = AspectModel("s0", "v1", 0.61, {"performance": 0.87})
     index = load(export([HD2], days, [], Aspects(partly, aspect_days)), "index.json")
@@ -481,7 +488,7 @@ def test_reports_are_exported_as_public_copies() -> None:
 
     content = files["reports/a.json"]
     document = json.loads(content)
-    assert document["schema_version"] == SCHEMA_VERSION == 4
+    assert document["schema_version"] == SCHEMA_VERSION
     assert document["data_version"] == 42
     assert document["attribution"] == ATTRIBUTION
     report = document["report"]

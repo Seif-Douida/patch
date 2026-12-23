@@ -1,4 +1,4 @@
-"""S1b: e5-small fine-tuned with a 10-aspect head (plan Task 13, design D5).
+"""S1b: e5-small fine-tuned with one output per aspect (plan Task 13, design D5).
 
 Training runs in PyTorch on the GTX 1650 (`s1b_train`, the local `gpu` group). The export puts the
 mean pooling and the head inside the ONNX graph, so scoring is: tokenize, run the int8 graph,

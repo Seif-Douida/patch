@@ -1,6 +1,7 @@
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
 
+import { CODES } from "@/lib/aspects.fixture";
 import type {
   AspectDay,
   AspectSeries,
@@ -11,19 +12,6 @@ import type {
 } from "@/lib/types";
 
 import { PatchList } from "./PatchList";
-
-const CODES = [
-  "performance",
-  "stability_bugs",
-  "gameplay_balance",
-  "content",
-  "monetization",
-  "online_servers",
-  "story_world",
-  "ux_controls",
-  "platform_policy",
-  "off_topic",
-];
 
 // September 2026: 10 scored negative reviews a day; 2 mention performance before 16 Sep, 4 after.
 function september(): AspectSeries {

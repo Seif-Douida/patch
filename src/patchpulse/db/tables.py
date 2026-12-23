@@ -1,6 +1,6 @@
 """SQLAlchemy Core definitions of the tables Alembic owns, for the loaders.
 
-They mirror migrations 0001 to 0007; `test_table_definitions_match_the_migrated_schema` keeps
+They mirror migrations 0001 to 0009; `test_table_definitions_match_the_migrated_schema` keeps
 them in step. Datetime columns hold naive UTC (DATETIME2 has no time zone).
 """
 
@@ -167,18 +167,30 @@ data_quality_result = Table(
 )
 
 
-# Taxonomy v1's aspects, as migration 0002 created their columns.
-_ASPECTS = (
+# The columns both taxonomies fill, v1's only (migrations 0002 and 0007) and v2's only (0009). A
+# column of one taxonomy is NULL in the other's rows.
+_SHARED_ASPECTS = (
     "performance",
     "stability_bugs",
-    "gameplay_balance",
     "content",
     "monetization",
     "online_servers",
-    "story_world",
     "ux_controls",
+)
+_ONE_TAXONOMY_ASPECTS = (
+    "gameplay_balance",
+    "story_world",
     "platform_policy",
     "off_topic",
+    "balance_difficulty",
+    "gameplay_design",
+    "enjoyment",
+    "mods",
+    "community",
+    "story_characters",
+    "graphics_sound",
+    "access_drm",
+    "developer_trust",
 )
 
 review_aspect_score = Table(
@@ -190,8 +202,10 @@ review_aspect_score = Table(
     Column("model_name", Unicode(64), nullable=False),
     Column("scored_run_id", BigInteger, nullable=False),
     Column("scored_at", DateTime),
-    *(Column(f"p_{code}", REAL, nullable=False) for code in _ASPECTS),
-    *(Column(f"l_{code}", Boolean, nullable=False) for code in _ASPECTS),
+    *(Column(f"p_{code}", REAL, nullable=False) for code in _SHARED_ASPECTS),
+    *(Column(f"l_{code}", Boolean, nullable=False) for code in _SHARED_ASPECTS),
+    *(Column(f"p_{code}", REAL) for code in _ONE_TAXONOMY_ASPECTS),
+    *(Column(f"l_{code}", Boolean) for code in _ONE_TAXONOMY_ASPECTS),
     schema="raw",
 )
 
@@ -292,7 +306,8 @@ teacher_label = Table(
     Column("source", Unicode(16), nullable=False),
     Column("run_id", BigInteger),
     Column("created_at", DateTime, nullable=False),
-    *(Column(f"l_{code}", Boolean, nullable=False) for code in _ASPECTS),
+    *(Column(f"l_{code}", Boolean, nullable=False) for code in _SHARED_ASPECTS),
+    *(Column(f"l_{code}", Boolean) for code in _ONE_TAXONOMY_ASPECTS),
     schema="raw",
 )
 

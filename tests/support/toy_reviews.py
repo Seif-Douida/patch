@@ -6,18 +6,26 @@ import numpy as np
 from numpy.typing import NDArray
 
 from patchpulse.labeling.taxonomy import ASPECTS
+from patchpulse.models.s0 import S0Params
+
+SMALL_S0 = S0Params(hash_bits=12)  # trains in a fraction of the default's time
 
 WORDS: dict[str, tuple[str, ...]] = {
     "performance": ("fps drops", "stutters", "laggy frames"),
     "stability_bugs": ("crashes", "buggy mess", "glitches everywhere"),
-    "gameplay_balance": ("overpowered weapons", "nerfed", "unbalanced builds"),
+    "balance_difficulty": ("overpowered weapons", "nerfed", "unbalanced builds"),
+    "gameplay_design": ("satisfying combat", "level design", "quest structure"),
+    "enjoyment": ("so boring", "addictive", "had a blast"),
     "content": ("new maps", "more missions", "endgame grind"),
+    "mods": ("mod support", "workshop mods", "modding tools"),
     "monetization": ("microtransactions", "battle pass", "pay to win"),
     "online_servers": ("server down", "matchmaking queue", "disconnects online"),
-    "story_world": ("great story", "lore characters", "beautiful world"),
+    "community": ("toxic players", "friendly teammates", "cheaters everywhere"),
+    "story_characters": ("great story", "lore characters", "voice acting"),
+    "graphics_sound": ("gorgeous visuals", "soundtrack slaps", "art style"),
     "ux_controls": ("clunky controls", "menu ui", "keybinds"),
-    "platform_policy": ("refund steam", "region locked", "drm launcher"),
-    "off_topic": ("my cat", "hello mom", "pizza recipe"),
+    "access_drm": ("region locked", "drm launcher", "account required"),
+    "developer_trust": ("devs lied", "studio listens", "broken promises"),
 }
 FILLER = ("honestly", "i think", "after hours", "the game", "overall", "today")
 

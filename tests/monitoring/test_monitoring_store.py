@@ -10,7 +10,7 @@ from alembic.config import Config
 from sqlalchemy import Engine, inspect, text
 
 from patchpulse.db.migrate import SCRIPT_LOCATION
-from patchpulse.labeling.taxonomy import ASPECTS
+from patchpulse.labeling.taxonomy import ASPECTS, V1_ASPECTS
 from patchpulse.monitoring.store import (
     MetricRow,
     PooledPassRate,
@@ -127,7 +127,7 @@ def test_teacher_labels_round_trip_and_skip_duplicates(migrated_engine: Engine) 
     with migrated_engine.begin() as connection:
         assert write_teacher_labels(connection, first, run_id=5) == 2
     with migrated_engine.begin() as connection:
-        again = [label(2, frozenset()), label(3, frozenset({"content", "off_topic"}), "silver")]
+        again = [label(2, frozenset()), label(3, frozenset({"content", "enjoyment"}), "silver")]
         assert write_teacher_labels(connection, again, run_id=6) == 1
 
     with migrated_engine.connect() as connection:
@@ -136,6 +136,24 @@ def test_teacher_labels_round_trip_and_skip_duplicates(migrated_engine: Engine) 
 
     assert sorted(every, key=lambda x: x.recommendation_id) == [*first, again[1]]
     assert {x.recommendation_id for x in spot} == {1, 2}
+
+
+def test_labels_of_the_first_taxonomy_are_kept_but_never_read(migrated_engine: Engine) -> None:
+    # "Performance" means the same in both, but "not enjoyment" was never said in the first.
+    with migrated_engine.begin() as connection:
+        write_teacher_labels(connection, [label(1, frozenset({"performance"}))], run_id=5)
+        write_teacher_labels(connection, [label(2, frozenset({"performance"}))], run_id=6)
+        connection.execute(
+            text("UPDATE raw.teacher_label SET l_enjoyment = NULL WHERE recommendation_id = 1")
+        )
+
+    with migrated_engine.connect() as connection:
+        labels = read_teacher_labels(connection)
+        count = text("SELECT COUNT(*) FROM raw.teacher_label")
+        stored: int = connection.execute(count).scalar_one()
+
+    assert [x.recommendation_id for x in labels] == [2]
+    assert stored == 2
 
 
 def test_the_label_table_holds_no_text(migrated_engine: Engine) -> None:
@@ -150,7 +168,7 @@ def test_the_label_table_holds_no_text(migrated_engine: Engine) -> None:
         "source",
         "run_id",
         "created_at",
-        *(f"l_{code}" for code in ASPECTS),
+        *(f"l_{code}" for code in {*ASPECTS, *V1_ASPECTS}),
     }
     assert columns == expected
 

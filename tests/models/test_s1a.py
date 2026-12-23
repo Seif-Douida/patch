@@ -59,7 +59,7 @@ def test_the_head_is_the_same_model_as_scikit_learns() -> None:
         reference = make_pipeline(
             StandardScaler(),
             LogisticRegression(C=params.c, class_weight="balanced", max_iter=params.max_iter),
-        ).fit(x, y[:, aspect])
+        ).fit(x.astype(np.float64), y[:, aspect])  # in the precision the head is fitted in
         np.testing.assert_allclose(
             head.predict_proba(x)[:, aspect], reference.predict_proba(x)[:, 1], atol=1e-5
         )

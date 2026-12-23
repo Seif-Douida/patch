@@ -206,12 +206,19 @@ def test_a_spotcheck_labeller_must_be_a_candidate(tmp_path: Path) -> None:
         load_model_config(path)
 
 
-def test_repo_config_spotcheck_labeller_is_decision_1() -> None:
-    """ADR-025: Decision 1 passed its gold-set test and labels the spot-check alone."""
+def test_a_spotcheck_labeller_must_be_a_decision_model(tmp_path: Path) -> None:
+    path = tmp_path / "models.yaml"
+    path.write_text(JUDGED + "spotcheck:\n  labeller: gemma\n", encoding="utf-8")
+
+    with pytest.raises(ModelConfigError, match="must be a Decision model"):
+        load_model_config(path)
+
+
+def test_repo_config_spotcheck_labeller_is_the_training_labels_teacher() -> None:
     config = load_model_config(REPO / MODELS_FILE)
 
     assert config.spotcheck is not None
-    assert config.spotcheck.labeller == "gemini-decision-1"
+    assert config.spotcheck.labeller == "gemini-decision-2"
 
 
 @pytest.mark.parametrize("judge", ["flash", "server-flash"])

@@ -41,7 +41,7 @@ from patchpulse.labeling.teachers import load_model_config
 
 REPO = Path(__file__).resolve().parents[2]
 LONG = "the servers keep dropping me mid match " * 40  # over SNIPPET_CHARS
-FIGURE_PATH = "aspects.platform_policy.negative.change"
+FIGURE_PATH = "aspects.developer_trust.negative.change"
 
 
 def now() -> datetime:

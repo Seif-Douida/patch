@@ -19,7 +19,7 @@ from patchpulse.labeling.gold import AUDIT_FILE, CLAUDE_LABELS_FILE, SAMPLE_FILE
 from patchpulse.labeling.gold_v2 import RARE, Sizes, word_group
 from patchpulse.labeling.taxonomy import format_aspects
 from patchpulse.labeling.topics_v2 import TOPICS
-from patchpulse.models import testset_cli, topics_cli
+from patchpulse.models import testset_cli, topics_cli, weighted_scores
 from patchpulse.models.cli import main
 from patchpulse.models.snapshot import Snapshot, incomplete_games
 
@@ -106,7 +106,7 @@ def lab(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> list[str]:
     monkeypatch.setattr(topics_cli, "load_snapshot", lambda _: snap)
     monkeypatch.setattr(testset_cli, "draw_test_set", _small(gold_v2.draw_test_set))
     monkeypatch.setattr(gold_v2, "AUDIT_ORDINARY", {"english": 20, "french": 10})
-    monkeypatch.setattr(gold_v2, "REPORT_SAMPLES", 50)
+    monkeypatch.setattr(weighted_scores, "SCORE_SAMPLES", 50)
     sent: list[str] = []
 
     def google(self: httpx2.Client, request: httpx2.Request, **kwargs: object) -> httpx2.Response:

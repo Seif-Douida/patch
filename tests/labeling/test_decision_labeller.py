@@ -20,7 +20,7 @@ from patchpulse.labeling.decision_labeller import (
     review_input,
 )
 from patchpulse.labeling.decisions import DecisionAnswer, DecisionError, DecisionUnavailableError
-from patchpulse.labeling.taxonomy import ASPECTS
+from patchpulse.labeling.taxonomy import V1_ASPECTS
 from patchpulse.labeling.teacher import ReviewIn, TeacherLabel, make_batches
 
 SECRET = "SECRET-REVIEW-TEXT-7d1"
@@ -63,7 +63,7 @@ def test_one_request_per_review_with_ten_questions() -> None:
 
     assert len(decider.calls) == 3
     for (input_text, questions), text in zip(decider.calls, ["one", "two", "three"], strict=True):
-        assert list(questions) == list(ASPECTS)
+        assert list(questions) == list(V1_ASPECTS)
         assert input_text.startswith(load_decision_prompt())
         assert json.loads(input_text[input_text.rindex("{") :]) == {
             "game": "Test Game",
@@ -143,10 +143,10 @@ def test_prompt_hash_changes_with_questions_or_cutoff(monkeypatch: pytest.Monkey
 def test_d1_has_no_output_format_section_and_names_every_aspect() -> None:
     prompt = load_decision_prompt()
 
-    assert all(f"`{code}`" in prompt for code in ASPECTS)
+    assert all(f"`{code}`" in prompt for code in V1_ASPECTS)
     assert "JSON array" not in prompt
     assert "## Output" not in prompt
-    assert all(f"`{code}`" in aspect_questions()[code] for code in ASPECTS)
+    assert all(f"`{code}`" in aspect_questions()[code] for code in V1_ASPECTS)
 
 
 # Recorded in ADR-025 part 1 before the first request: changing d1, the questions, the cut-off or

@@ -12,6 +12,7 @@ from numpy.typing import NDArray
 from onnx import TensorProto, helper, numpy_helper
 from tokenizers import Tokenizer, models, pre_tokenizers, processors
 
+from patchpulse.labeling.taxonomy import ASPECTS
 from patchpulse.models.encoder import ENCODER_FILE, TOKENIZER_FILE
 from patchpulse.retrieval.embedders import MODEL_FILE as EMBEDDER_MODEL
 from patchpulse.retrieval.embedders import TOKENIZER_FILE as EMBEDDER_TOKENIZER
@@ -95,7 +96,7 @@ def write_tiny_classifier(model_dir: Path, *, file_name: str) -> NDArray[np.floa
     model_dir.mkdir(parents=True, exist_ok=True)
     write_tiny_encoder(model_dir)  # for its tokenizer
     (model_dir / ENCODER_FILE).unlink()
-    table = np.random.default_rng(1).normal(size=(len(WORDS), 10)).astype(np.float32)
+    table = np.random.default_rng(1).normal(size=(len(WORDS), len(ASPECTS))).astype(np.float32)
     table[0] = 100.0  # <pad>
     axes = numpy_helper.from_array(np.array([1], dtype=np.int64), "axis_tokens")
     last = numpy_helper.from_array(np.array([2], dtype=np.int64), "axis_last")
@@ -114,7 +115,9 @@ def write_tiny_classifier(model_dir: Path, *, file_name: str) -> NDArray[np.floa
             helper.make_tensor_value_info("input_ids", TensorProto.INT64, ["batch", "tokens"]),
             helper.make_tensor_value_info("attention_mask", TensorProto.INT64, ["batch", "tokens"]),
         ],
-        outputs=[helper.make_tensor_value_info("logits", TensorProto.FLOAT, ["batch", 10])],
+        outputs=[
+            helper.make_tensor_value_info("logits", TensorProto.FLOAT, ["batch", len(ASPECTS)])
+        ],
         initializer=[numpy_helper.from_array(table, "table"), axes, last],
     )
     model = helper.make_model(graph, opset_imports=[helper.make_opsetid("", 17)])

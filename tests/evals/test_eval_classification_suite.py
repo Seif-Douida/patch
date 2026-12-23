@@ -1,6 +1,6 @@
-"""The classification suite (Phase 6 plan Task 9, design D11): the champion student on gold test,
-raw texts through `predict_proba` as the nightly scoring stage does, macro-F1 overall and per
-language."""
+"""The classification suite (Phase 6 plan Task 9, design D11): the champion student on the test
+set, raw texts through `predict_proba` as the nightly scoring stage does, weighted macro-F1 overall
+and per language."""
 
 from __future__ import annotations
 
@@ -36,14 +36,15 @@ class FakeScorer:
         return probs >= 0.5
 
 
-def gold() -> pd.DataFrame:
+def gold(french_weight: float = 1.0) -> pd.DataFrame:
     rows: list[tuple[int, str, str, str]] = []
     for language in ("english", "french"):
         for n, code in enumerate(ASPECTS):
             rows.append((len(rows) + 1, f"{language}:{code}", language, code))
             if n == 0:
                 rows.append((len(rows) + 1, f"{language}:none", language, "none"))
-    return pd.DataFrame(rows, columns=["review_id", "text", "language", "aspects"])
+    frame = pd.DataFrame(rows, columns=["review_id", "text", "language", "aspects"])
+    return frame.assign(weight=np.where(frame["language"] == "french", french_weight, 1.0))
 
 
 def test_classification_scores_a_fake_scorer() -> None:
@@ -51,29 +52,52 @@ def test_classification_scores_a_fake_scorer() -> None:
     blind = score_classification(FakeScorer(blind="french"), gold())
 
     assert (perfect.macro_f1, perfect.english, perfect.french) == (1.0, 1.0, 1.0)
-    assert perfect.n == 22
+    assert perfect.n == 2 * (len(ASPECTS) + 1)
     assert blind.english == 1.0
     assert blind.french == 0.0
     # Every aspect: 1 found in English, 1 missed in French: F1 = 2 / 3.
     assert blind.macro_f1 == pytest.approx(2 / 3)
 
 
-def test_the_gold_test_export_keeps_the_test_split(tmp_path: Path) -> None:
-    sample = tmp_path / "sample.csv"
-    labels = tmp_path / "labels.csv"
+def test_a_review_counts_as_often_as_it_weighs() -> None:
+    blind = score_classification(FakeScorer(blind="french"), gold(french_weight=0.5))
+
+    # Every aspect: 1 found, half a review missed: F1 = 2 / 2.5.
+    assert blind.macro_f1 == pytest.approx(0.8)
+
+
+def write_test_set(folder: Path, labels: dict[int, str]) -> None:
     pd.DataFrame(
-        {"review_id": [1, 2, 3], "language": ["english", "french", "english"],
-         "split": ["test", "test", "dev"]}
-    ).to_csv(sample, index=False)  # fmt: skip
-    pd.DataFrame(
-        {"review_id": [1, 2, 3], "aspects": ["content|performance", "none", "story_world"]}
-    ).to_csv(labels, index=False)
+        {"review_id": [2, 1], "appid": [10, 10], "language": ["french", "english"],
+         "group": ["neither", "mods"], "weight": [1.5, 0.2]}
+    ).to_csv(folder / "sample.csv", index=False)  # fmt: skip
+    pd.DataFrame({"review_id": list(labels), "aspects": list(labels.values())}).to_csv(
+        folder / "labels_claude.csv", index=False
+    )
+
+
+def snapshot() -> Snapshot:
     reviews = pd.DataFrame({"review_id": [1, 2, 3], "text": ["[b]Raw[/b] one", "deux", "three"]})
     frame = pd.DataFrame({"appid": [1]})
+    return Snapshot(reviews=reviews, games=frame, patches=frame)
 
-    test = export_gold_test(sample, labels, Snapshot(reviews=reviews, games=frame, patches=frame))
 
-    assert list(test["review_id"]) == [1, 2]
-    assert list(test["text"]) == ["[b]Raw[/b] one", "deux"]  # raw, as the scorer reads it
-    assert list(test["language"]) == ["english", "french"]
-    assert list(test["aspects"]) == ["performance|content", "none"]
+def test_the_export_holds_the_test_sets_reviews(tmp_path: Path) -> None:
+    write_test_set(tmp_path, {1: "content|mods", 2: "none"})
+
+    test = export_gold_test(tmp_path, snapshot())
+
+    assert test.to_dict("list") == {
+        "review_id": [1, 2],
+        "text": ["[b]Raw[/b] one", "deux"],  # raw, as the scorer reads it
+        "language": ["english", "french"],
+        "aspects": ["content|mods", "none"],
+        "weight": [0.2, 1.5],
+    }
+
+
+def test_a_review_without_a_label_stops_the_export(tmp_path: Path) -> None:
+    write_test_set(tmp_path, {1: "content"})
+
+    with pytest.raises(ValueError, match=r"1 test reviews .*\[2\]"):
+        export_gold_test(tmp_path, snapshot())
