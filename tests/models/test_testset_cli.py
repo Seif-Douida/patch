@@ -196,7 +196,8 @@ def test_the_test_set_from_draw_to_report(
 
     assert main(["testset", "report"]) == 0
     report = (tmp_path / testset_cli.REPORT).read_text("utf-8")
-    assert "Pending" in report
+    assert "## No person has checked these labels" in report
+    assert "how closely two AI models agree" in report
     seif = labels.set_index("review_id").loc[list(audit), ["aspects"]].reset_index()
     seif.assign(unsure=False, labeled_at="2026-12-23").to_csv(
         committed / "labels_seif.csv", index=False
@@ -205,6 +206,7 @@ def test_the_test_set_from_draw_to_report(
     report = (tmp_path / testset_cli.REPORT).read_text("utf-8")
     assert "**passed**" in report
     assert "Mean kappa 1.00" in report
+    assert "No person has checked" not in report
 
     out = capsys.readouterr()
     for text in (out.out, out.err, report, (committed / SAMPLE_FILE).read_text("utf-8")):

@@ -196,7 +196,8 @@ def _report(settings: LabSettings) -> int:
         f"S0 (TF-IDF and logistic regression) trained on {(rows['split'] == 'train').sum()} "
         "reviews labelled by Gemini Decision 2. The test set is Claude's labels "
         f"({len(ids)} reviews, [report](topics-v2-test-set.md)), weighted back to ordinary "
-        "reviews. No test review was trained on, and the cuts were tuned on training reviews.",
+        "reviews; no person has checked them. No test review was trained on, and the cuts were "
+        "tuned on training reviews.",
         "",
         "| Topic | Test reviews | Share of ordinary reviews | Model F1 | 95% interval | "
         "Decision 2 F1 | Model F1 against Decision 2 |",

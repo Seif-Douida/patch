@@ -47,6 +47,17 @@ NEITHER = "neither"
 REPORT_SEED = 20261226
 REPORT_SAMPLES = 2000
 
+NOT_AUDITED = (
+    "## No person has checked these labels",
+    "",
+    "The plan had a blind audit: Seif labels 150 of these reviews without seeing Claude's labels, "
+    "and the two are compared. It was dropped on 23 December 2026, after 18 reviews and before "
+    "any comparison.",
+    "",
+    "So the scores below say how closely two AI models agree. They can't show a mistake that both "
+    "models make.",
+)
+
 AUDIT_ORDINARY = {EN: 60, FR: 30}
 AUDIT_PER_TOPIC = {EN: 10, FR: 5}
 
@@ -288,7 +299,7 @@ def render_test_set(
     lines = [
         f"# Topics v2: the test set ({len(ids)} reviews)",
         "",
-        "Claude labelled every review with the 15 topics (guidelines v5.3). They are English and "
+        "Claude labelled every review with the 15 topics (guidelines v5.4). They are English and "
         "French, two for one, with the same number of ordinary reviews per game: "
         f"{sources.get('gold', 0)} from October's gold set, relabelled, and "
         f"{sources.get('new_game', 0)} from the games added in December.",
@@ -304,10 +315,7 @@ def render_test_set(
     for group in [NEITHER, *(f"{kind}:{code}" for kind in ("words", "teacher") for code in RARE)]:
         inside = groups == group
         lines.append(f"| {group} | {inside.sum()} | {weights[inside].sum() / weights.sum():.1%} |")
-    lines += ["", "## Does Claude label like Seif?", ""]
-    lines += (
-        ["Pending: Seif's blind audit isn't finished."] if audit is None else _audit_lines(audit)
-    )
+    lines += ["", *(NOT_AUDITED if audit is None else _audit_lines(audit))]
     lines += [
         "",
         "## Decision 2 on the test set",
@@ -338,6 +346,8 @@ def _audit_lines(report: AgreementReport) -> list[str]:
 
     verdicts = {True: "pass", False: "**fail**", None: "too rare to judge"}
     return [
+        "## Does Claude label like Seif?",
+        "",
         f"Seif labelled {report.n_reviews} of the reviews without seeing Claude's labels: 90 "
         "ordinary ones, and 15 for each rare topic. Rule fixed before the comparison: mean kappa "
         f"at least {MACRO_PASS:.2f}, and {ASPECT_PASS:.2f} for every topic that either of them "

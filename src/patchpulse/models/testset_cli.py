@@ -9,7 +9,8 @@
     testset pick     Add the scanned reviews with a rare topic, weigh every review and choose
                      Seif's 150 (data/gold/v2/: ids, groups, weights).
     testset import   Check the annotators' labels and store them (data/gold/v2/).
-    testset report   Compare Seif with Claude, and score Decision 2 (reports/aspects/).
+    testset report   Score Decision 2 (reports/aspects/), and compare Seif with Claude if the
+                     audit is finished.
 
 October's test set stays in data/gold/: the nightly and the retraining read it until the site moves
 to the 15 topics. Everything printed is counts and scores.
@@ -59,7 +60,7 @@ REASONS_FILE = "reasons.csv"
 V2_DIR = "v2"  # in data/gold
 DRAW_SEED = 20261225
 ANNOTATOR = "claude-opus-5-6"
-GUIDELINES = "v5.3"
+GUIDELINES = "v5.4"
 REPORT = Path("reports") / "aspects" / "topics-v2-test-set.md"
 
 

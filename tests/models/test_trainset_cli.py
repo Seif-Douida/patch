@@ -216,6 +216,7 @@ def test_train_then_report(
     assert report.count("\n| ") == len(TOPICS) + 1
     assert "| Online and servers | 10 | 10.0% |" in report
     assert "20 training reviews held out" in report
+    assert "no person has checked them" in report
     assert SECRET not in report + out + capsys.readouterr().out
 
 
