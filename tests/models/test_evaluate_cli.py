@@ -16,7 +16,7 @@ from tiny_encoder import write_tiny_encoder
 
 from patchpulse.labeling.cache import TEACHER_CACHE_FILE, LabelCache
 from patchpulse.labeling.gold import parse_aspects
-from patchpulse.labeling.taxonomy import ASPECTS
+from patchpulse.labeling.taxonomy import ASPECTS, V1_ASPECTS
 from patchpulse.labeling.teacher import prompt_hash
 from patchpulse.models import cli
 from patchpulse.models.artifact import read_artifact
@@ -122,7 +122,9 @@ def test_evaluate_report_reads_gold_test_once(
         experiment_names=["evaluation"], filter_string="tags.step = 'report'", output_format="list"
     )
     assert run.data.params["gold_test_n"] == str(N_TEST)
-    assert run.data.metrics["teacher.test_macro_f1"] == 1.0
+    # October's teacher answered in October's ten topics: six of the 15 are the same.
+    shared = len(set(ASPECTS) & set(V1_ASPECTS)) / len(ASPECTS)
+    assert run.data.metrics["teacher.test_macro_f1"] == pytest.approx(shared)
     assert [a.path for a in mlflow.MlflowClient().list_artifacts(run.info.run_id)] == [REPORT.name]
     capsys.readouterr()
 

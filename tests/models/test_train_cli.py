@@ -150,7 +150,9 @@ def test_train_s1b_saves_a_loadable_model_and_logs_its_run(
     monkeypatch.setattr(cli, "_require_torch", lambda: None)
     monkeypatch.setattr(cli, "_fine_tune", fine_tune)
     monkeypatch.setattr(cli, "_export", export)
-    monkeypatch.setattr(cli, "_torch_dev_probs", lambda _, texts: np.full((len(texts), 10), 0.5))
+    monkeypatch.setattr(
+        cli, "_torch_dev_probs", lambda _, texts: np.full((len(texts), len(ASPECTS)), 0.5)
+    )
 
     assert main(["train", "s1b"]) == 0
 
@@ -210,7 +212,9 @@ def test_train_s1b_can_resume_from_a_finished_fine_tune(
     monkeypatch.setattr(cli, "_require_torch", lambda: None)
     monkeypatch.setattr(cli, "_fine_tune", no_fine_tune)
     monkeypatch.setattr(cli, "_export", export)
-    monkeypatch.setattr(cli, "_torch_dev_probs", lambda _, texts: np.full((len(texts), 10), 0.5))
+    monkeypatch.setattr(
+        cli, "_torch_dev_probs", lambda _, texts: np.full((len(texts), len(ASPECTS)), 0.5)
+    )
 
     assert main(["train", "s1b", "--checkpoint", str(checkpoint)]) == 0
 

@@ -155,7 +155,7 @@ def test_settings_read_the_monitoring_variables(clean_env: pytest.MonkeyPatch) -
     for name, value in REQUIRED.items():
         clean_env.setenv(name, value)
     assert get_settings(env_file=None).monitor_budget_minutes == 2
-    assert get_settings(env_file=None).spotcheck_budget_minutes == 4
+    assert get_settings(env_file=None).spotcheck_budget_minutes == 6
     assert get_settings(env_file=None).drift_drill is None
 
     clean_env.setenv("PP_MONITOR_BUDGET_MINUTES", "3")

@@ -25,7 +25,7 @@ from patchpulse.agent.prompts import PROMPT_VERSION
 from patchpulse.agent.report import Report
 from patchpulse.causal.config import CausalConfig
 from patchpulse.causal.store import StoredEstimate
-from patchpulse.labeling.taxonomy import ASPECTS
+from patchpulse.labeling.taxonomy import ASPECTS, NO_REASON
 
 GAME = 553850
 OTHER_GAME = 949230
@@ -115,7 +115,7 @@ def game_data() -> GameData:
             BucketRow(day, "unknown", 1, 2),
         ]
         negatives = totals - positives
-        for k, code in enumerate(ASPECTS):
+        for k, code in enumerate([*ASPECTS, NO_REASON]):
             after = 2 if day >= PATCH_DAY and code == "performance" else 1
             aspects.append(
                 AspectRow(
@@ -192,7 +192,7 @@ def sample_report(bundle_id: str = "p1", horizon: int = 7, *, basic: bool = Fals
             "summary": "Negative reviews mentioning performance rose after the patch.",
             "findings": [{"title": "Performance", "hypothesis": "H3", "claim_ids": ["c1"]}],
             "hypotheses": [
-                {"code": "H3", "status": "supported", "rule": "H3.rise", "evidence": {"v": 1.0}}
+                {"code": "H3", "status": "supported", "rule": "H3.big_rise", "evidence": {"v": 1.0}}
             ],
             "claims": [
                 {

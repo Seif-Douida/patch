@@ -13,7 +13,7 @@ import numpy as np
 import pytest
 from pydantic import SecretStr
 from sqlalchemy import Engine, event, insert, text
-from toy_reviews import toy_reviews
+from toy_reviews import SMALL_S0, toy_reviews
 
 from patchpulse.config import Settings
 from patchpulse.db import tables
@@ -34,7 +34,7 @@ NOW = datetime(2026, 10, 12, 12, 0, 0)
 @pytest.fixture(scope="module")
 def s0_model() -> S0Model:
     texts, labels = toy_reviews(300, seed=31)
-    return train_s0(texts, labels)
+    return train_s0(texts, labels, params=SMALL_S0)
 
 
 def scorer(model: S0Model, directory: Path, version: str) -> Scorer:

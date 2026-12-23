@@ -2,13 +2,12 @@
 
 `models/reference.json` sits next to `models/champion.yaml` and changes with it: a promotion PR
 replaces both. It holds the language mix, the length bins, the champion's predicted aspect shares
-and its share of uncertain probabilities on its training set, its thresholds, its agreement with the
-teacher on the silver holdout, and 1,000 review ids whose e5 vectors stand for the training data in
-the embedding test. No text.
+and its share of uncertain probabilities on its ordinary training reviews (the ones picked for a
+rare aspect's words left out), its thresholds, its agreement with the teacher on held-out reviews,
+and 1,000 review ids whose e5 vectors stand for the training data in the embedding test. No text.
 
 `teacher_model` names the labeller that agreement was measured against (ADR-025): a week's
-agreement is compared with the reference only when the same labeller labelled that week. A file
-written before ADR-025 has none: it was Gemma's.
+agreement is compared with the reference only when the same labeller labelled that week.
 """
 
 from __future__ import annotations
@@ -43,7 +42,7 @@ class Reference(BaseModel):
     teacher_agreement_macro_f1: float
     sample_ids: list[int]
     n: int
-    teacher_model: str | None = None  # the labeller family; None before ADR-025 (Gemma)
+    teacher_model: str
 
 
 def build_reference(
@@ -56,8 +55,8 @@ def build_reference(
     thresholds: NDArray[np.float64],
     ids: Sequence[int],
     holdout_agreement: float,
+    teacher_model: str,
     seed: int = REFERENCE_SEED,
-    teacher_model: str | None = None,
 ) -> Reference:
     from patchpulse.monitoring import drift  # here: drift imports this module
 
@@ -84,9 +83,7 @@ def build_reference(
 
 def reference_matches(reference: Reference, labeller: str) -> bool:
     """Whether `labeller`'s weeks can be compared with the reference's agreement."""
-    from patchpulse.pipeline.spotcheck import GEMMA_FAMILY  # here: spotcheck imports this module
-
-    return (reference.teacher_model or GEMMA_FAMILY) == labeller
+    return reference.teacher_model == labeller
 
 
 def read_reference(path: Path = REFERENCE_FILE) -> Reference:

@@ -382,7 +382,7 @@ def _bundle(version: int, *, encoder_dir: Path) -> int:
         export_pool,
         export_query_vectors,
     )
-    from patchpulse.labeling.gold import CLAUDE_LABELS_FILE, SAMPLE_FILE
+    from patchpulse.models.retrain_data import TEST_DIR
     from patchpulse.models.snapshot import load_snapshot
     from patchpulse.retrieval.embed import EmbeddingCache
     from patchpulse.retrieval.embedders import OnnxEmbedder
@@ -422,9 +422,7 @@ def _bundle(version: int, *, encoder_dir: Path) -> int:
         runs=runs,
         pool=pool,
         query_vectors=export_query_vectors(load_queries(QUERIES_PATH), embedder),
-        gold_test=export_gold_test(
-            settings.gold_dir / SAMPLE_FILE, settings.gold_dir / CLAUDE_LABELS_FILE, snapshot
-        ),
+        gold_test=export_gold_test(TEST_DIR, snapshot),
         commit=_commit(),
         frozen=frozen,
     )

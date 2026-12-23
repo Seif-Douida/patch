@@ -8,11 +8,14 @@ silver_v2.py).
                       the reset and goes on, with the computer awake. A rerun asks only for what's
                       missing; `--check` sends nothing and prints what's left.
     trainset export   Write the labels, without text, to data/silver/v2/labels.csv for git.
-    trainset train    Train S0 on them, into build/models/topics-v2 (a local file, not for git).
-    trainset report   Score that model on the finished test set: reports/aspects/topics-v2-model.md.
+    trainset train    Train S0 on them, into build/models/ (a local folder, not for git).
+    trainset report   Score the newest of those models on the finished test set, write
+                      reports/aspects/topics-v2-model.md and record the scores in its model.json.
+    trainset register Upload that model to DagsHub as the champion and pin it in
+                      models/champion.yaml. The site changes when the pin is merged and deployed.
 
-October's labels stay in data/silver/labels.csv: the monthly retrain reads them until the site
-moves to the 15 topics. Everything printed is counts.
+The monthly retrain in Azure trains on the same labels (models/retrain.py). Everything printed is
+counts and scores.
 """
 
 from __future__ import annotations
@@ -25,26 +28,38 @@ from typing import Any
 
 import numpy as np
 import pandas as pd
+from numpy.typing import NDArray
 
 from patchpulse.config import LabSettings
 from patchpulse.ingest.games import GAMES_FILE, load_games
 from patchpulse.labeling.gold_v2 import no_topic_share, score_topics
 from patchpulse.labeling.silver_v2 import RANDOM, draw_training_set
-from patchpulse.labeling.taxonomy import format_aspects, parse_aspects
+from patchpulse.labeling.taxonomy import ASPECT_NAMES, format_aspects, parse_aspects
 from patchpulse.labeling.topics_pilot import DECISION_2
-from patchpulse.labeling.topics_v2 import TOPIC_NAMES, TOPICS, prompt_d4, teacher_labels
+from patchpulse.labeling.topics_v2 import TOPICS, prompt_d4, teacher_labels
+from patchpulse.models.artifact import (
+    ArtifactError,
+    Scorer,
+    load_scorer,
+    new_version,
+    read_artifact,
+    record_metrics,
+)
+from patchpulse.models.champion import pin_for, register_models, write_pin
 from patchpulse.models.metrics import prf
 from patchpulse.models.s0 import S0Params
 from patchpulse.models.snapshot import load_snapshot, require_whole_history
 from patchpulse.models.split import Split
 from patchpulse.models.testset_cli import drawn_reviews, read_test_set
 from patchpulse.models.topics_cli import Job, ask_jobs, stored_answers, used_reviews
-from patchpulse.models.topics_train import TopicsModel, load_topics_model, train_topics_model
+from patchpulse.models.topics_train import train_aspect_model
+from patchpulse.models.tracking import require_tracking
+from patchpulse.models.training import MODELS_DIR
+from patchpulse.models.weighted_scores import recorded_scores
 
 LOCAL_DIR = "trainset_v2"  # in data/local
 IDS_FILE = "ids.csv"
 LABELS = Path("data") / "silver" / "v2" / "labels.csv"
-MODEL_DIR = Path("build") / "models" / "topics-v2"
 REPORT = Path("reports") / "aspects" / "topics-v2-model.md"
 DRAW_SEED = 20261227
 PARAMS = S0Params()
@@ -61,7 +76,8 @@ def register(commands: Any) -> None:
     only.add_argument("--keep-going", action="store_true", help="wait for each day's quota")
     sub.add_parser("export", help="write the labels for git")
     sub.add_parser("train", help="train S0 on the labels")
-    sub.add_parser("report", help="score the model on the test set")
+    sub.add_parser("report", help="score the newest model on the test set")
+    sub.add_parser("register", help="make the newest model the champion (DagsHub and the pin)")
 
 
 def run(args: argparse.Namespace, settings: LabSettings) -> int:
@@ -69,9 +85,15 @@ def run(args: argparse.Namespace, settings: LabSettings) -> int:
         if args.trainset_command == "ask":
             job = _job(settings)
             return ask_jobs(settings, [job], check=args.check, keep_going=args.keep_going)
-        commands = {"draw": _draw, "export": _export, "train": _train, "report": _report}
+        commands = {
+            "draw": _draw,
+            "export": _export,
+            "train": _train,
+            "report": _report,
+            "register": _register,
+        }
         return commands[args.trainset_command](settings)
-    except (ValueError, FileNotFoundError) as error:
+    except (ArtifactError, ValueError, FileNotFoundError) as error:
         print(f"patchpulse-ml: {error}", file=sys.stderr)
         return 2
 
@@ -135,7 +157,7 @@ def _export(settings: LabSettings) -> int:
     return 0
 
 
-def _labelled(settings: LabSettings, texts: pd.Series) -> tuple[pd.DataFrame, Split]:
+def labelled_reviews(settings: LabSettings, texts: pd.Series) -> tuple[pd.DataFrame, Split]:
     """The committed labels with their reviews' texts, in the file's order."""
     if not LABELS.exists():
         raise FileNotFoundError("run patchpulse-ml trainset export first")
@@ -148,7 +170,7 @@ def _labelled(settings: LabSettings, texts: pd.Series) -> tuple[pd.DataFrame, Sp
     return rows, Split(ids=ids, texts=[str(texts[i]) for i in ids], labels=labels)
 
 
-def _only(data: Split, rows: pd.Series) -> Split:
+def only(data: Split, rows: pd.Series) -> Split:
     at = np.flatnonzero(rows)
     return Split([data.ids[i] for i in at], [data.texts[i] for i in at], data.labels[at])
 
@@ -158,14 +180,22 @@ def _texts(settings: LabSettings) -> pd.Series:
 
 
 def _train(settings: LabSettings) -> int:
-    rows, everything = _labelled(settings, _texts(settings))
+    rows, everything = labelled_reviews(settings, _texts(settings))
     training = rows["split"] == "train"
     random = (rows.loc[training, "source"] == RANDOM).to_numpy()
-    result = train_topics_model(
-        _only(everything, training), scored=random, model_dir=MODEL_DIR, params=PARAMS, jobs=JOBS
+    version = new_version()
+    model_dir = MODELS_DIR / f"s0-{version}"
+    result = train_aspect_model(
+        only(everything, training),
+        scored=random,
+        model_dir=model_dir,
+        version=version,
+        params=PARAMS,
+        jobs=JOBS,
     )
     print(
-        f"trained on {training.sum()} reviews; cuts tuned on the {result.tuned_on} random ones, "
+        f"{model_dir.as_posix()}: trained on {training.sum()} reviews; cuts tuned on the "
+        f"{result.tuned_on} random ones, "
         f"each scored by a model that hadn't seen it\nF1 against Decision 2 there: "
         + ", ".join(f"{code} {f1:.2f}" for code, f1 in zip(TOPICS, result.f1, strict=True))
         + f"; mean {result.f1.mean():.3f}"
@@ -173,8 +203,20 @@ def _train(settings: LabSettings) -> int:
     return 0
 
 
-def _topics_of(model: TopicsModel, ids: list[int], texts: list[str]) -> dict[int, frozenset[str]]:
-    given = model.labels(texts)
+def _newest_model() -> Path:
+    """The last model trained here (versions sort by time)."""
+    folders = sorted(MODELS_DIR.glob("s0-*"))
+    if not folders:
+        raise FileNotFoundError("run patchpulse-ml trainset train first")
+    return folders[-1]
+
+
+def _labels(model: Scorer, texts: list[str]) -> NDArray[np.bool_]:
+    return model.labels(model.predict_proba(texts))
+
+
+def _topics_of(model: Scorer, ids: list[int], texts: list[str]) -> dict[int, frozenset[str]]:
+    given = _labels(model, texts)
     return {
         i: frozenset(code for code, on in zip(TOPICS, row, strict=True) if on)
         for i, row in zip(ids, given, strict=True)
@@ -183,34 +225,37 @@ def _topics_of(model: TopicsModel, ids: list[int], texts: list[str]) -> dict[int
 
 def _report(settings: LabSettings) -> int:
     sample, claude, teacher = read_test_set(settings)
-    model, texts = load_topics_model(MODEL_DIR), _texts(settings)
+    model_dir = _newest_model()
+    model, texts = load_scorer(model_dir), _texts(settings)
     ids = [int(i) for i in sample["review_id"]]
     given = _topics_of(model, ids, [str(texts[i]) for i in ids])
-    rows, everything = _labelled(settings, texts)
-    held = _only(everything, rows["split"] == "holdout")
-    fidelity = prf(held.labels, model.labels(held.texts)).f1
+    rows, everything = labelled_reviews(settings, texts)
+    held = only(everything, rows["split"] == "holdout")
+    fidelity = prf(held.labels, _labels(model, held.texts)).f1
     ours, theirs = score_topics(sample, claude, given), score_topics(sample, claude, teacher)
     lines = [
         "# Topics v2: the model",
         "",
-        f"S0 (TF-IDF and logistic regression) trained on {(rows['split'] == 'train').sum()} "
-        "reviews labelled by Gemini Decision 2. The test set is Claude's labels "
-        f"({len(ids)} reviews, [report](topics-v2-test-set.md)), weighted back to ordinary "
-        "reviews; no person has checked them. No test review was trained on, and the cuts were "
-        "tuned on training reviews.",
+        f"S0 (TF-IDF and logistic regression), version {model.artifact.version}, trained on "
+        f"{(rows['split'] == 'train').sum()} reviews labelled by Gemini Decision 2. The test "
+        f"set is Claude's labels ({len(ids)} reviews, [report](topics-v2-test-set.md)), weighted "
+        "back to ordinary reviews; no person has checked them. No test review was trained on, "
+        "and the cuts were tuned on training reviews.",
         "",
         "| Topic | Test reviews | Share of ordinary reviews | Model F1 | 95% interval | "
         "Decision 2 F1 | Model F1 against Decision 2 |",
         "|---|---|---|---|---|---|---|",
         *(
-            f"| {TOPIC_NAMES[code]} | {ours.support[n]} | {ours.share[n]:.1%} | {ours.f1[n]:.2f} | "
-            f"{ours.low[n]:.2f} to {ours.high[n]:.2f} | {theirs.f1[n]:.2f} | {fidelity[n]:.2f} |"
+            f"| {ASPECT_NAMES[code]} | {ours.support[n]} | {ours.share[n]:.1%} | "
+            f"{ours.f1[n]:.2f} | {ours.low[n]:.2f} to {ours.high[n]:.2f} | "
+            f"{theirs.f1[n]:.2f} | {fidelity[n]:.2f} |"
             for n, code in enumerate(TOPICS)
         ),
         "",
-        f"Mean F1 over the {len(TOPICS)} topics: model {ours.f1.mean():.2f}, Decision 2 "
-        f"{theirs.f1.mean():.2f}. The last column is on {len(held.ids)} training reviews held "
-        f"out, with Decision 2's labels as the truth (mean {fidelity.mean():.2f}).",
+        f"Mean F1 over the {len(TOPICS)} topics: model {ours.macro_f1:.2f} "
+        f"({ours.macro_low:.2f} to {ours.macro_high:.2f}), Decision 2 {theirs.macro_f1:.2f}. "
+        f"The last column is on {len(held.ids)} training reviews held out, with "
+        f"Decision 2's labels as the truth (mean {fidelity.mean():.2f}).",
         "",
         f"Ordinary reviews that give no reason: {no_topic_share(sample, claude):.0%} by Claude's "
         f"labels, {no_topic_share(sample, given):.0%} by the model's.",
@@ -218,5 +263,20 @@ def _report(settings: LabSettings) -> int:
     ]
     REPORT.parent.mkdir(parents=True, exist_ok=True)
     REPORT.write_text("\n".join(lines), encoding="utf-8", newline="\n")
+    record_metrics(model_dir, recorded_scores(ours))
     print("\n".join(lines))
+    return 0
+
+
+def _register(settings: LabSettings) -> int:
+    model_dir = _newest_model()
+    if "test_macro_f1" not in read_artifact(model_dir).metrics:
+        raise ValueError("run patchpulse-ml trainset report first: the site shows its scores")
+    require_tracking()
+    registered = register_models({"s0": model_dir}, champion="s0", challenger=None)["s0"]
+    write_pin(pin_for(registered, model_dir))
+    print(
+        f"{model_dir.name} is aspect-classifier version {registered.version}, "
+        "pinned in models/champion.yaml"
+    )
     return 0

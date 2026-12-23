@@ -3,7 +3,6 @@ import type { ReactNode } from "react";
 import { agreementFloor, QUESTIONS } from "@/lib/answers";
 import {
   formatValue,
-  isGemma,
   isOtherLabeller,
   labellerLine,
   modelName,
@@ -236,9 +235,11 @@ export function ModelSection({
 }) {
   const trained = champion === null ? null : trainedOn(champion.model_version);
   const labeller = agreement.reference_labeller;
-  const distilled = isGemma(labeller)
-    ? "the teacher the model was distilled from"
-    : "the model was distilled from Gemma 4 31B's labels";
+  // Decision 1 only labelled for a model that had learned from Gemma (ADR-025).
+  const distilled =
+    labeller === "gemini-decision-1"
+      ? "the model was distilled from Gemma 4 31B's labels"
+      : "the teacher the model was distilled from";
   return (
     <QuestionSection id="model" question={QUESTIONS.model} chip={chip}>
       <p className="section-text">{paragraph(agreement)}</p>
@@ -259,7 +260,7 @@ export function ModelSection({
         </p>
       )}
       <p className="method-note">
-        How it&apos;s measured: macro-F1 over the ten aspects, against the labels of{" "}
+        How it&apos;s measured: macro-F1 over all the aspects, against the labels of{" "}
         {modelName(labeller)} ({distilled}), with a 95% bootstrap interval. The model is TF-IDF
         with logistic regression (&quot;S0&quot;).{" "}
         <a href={EVAL_REPORT_URL}>How the model was evaluated</a>

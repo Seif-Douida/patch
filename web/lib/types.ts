@@ -35,7 +35,7 @@ export type GameSummary = {
   top_complaint_30d?: TopComplaint | null; // schema 2
 };
 
-// The model that detects aspects, with its macro-F1 on the gold test set and, when recorded,
+// The model that detects aspects, with its macro-F1 on the test set and, when recorded,
 // each aspect's F1 there.
 export type AspectModel = {
   family: string;
@@ -116,6 +116,7 @@ export type AspectDay = {
   scored: [number, number]; // [negative, positive] reviews scored
   neg: number[]; // per aspect, in `codes` order: scored negative reviews that mention it
   pos: number[];
+  none?: [number, number]; // schema 5: scored reviews that mention no aspect
 };
 
 export type AspectSeries = {

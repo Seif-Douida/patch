@@ -19,12 +19,22 @@ from patchpulse.agent.gate import causal_gate
 from patchpulse.agent.tools import newcombe
 from patchpulse.causal.config import CausalConfig
 from patchpulse.causal.store import StoredEstimate
+from patchpulse.labeling.taxonomy import NO_REASON
 
 # H1: a range inside +-2 points around 0 rules out an effect the site would call meaningful (the
 # positive share's day-to-day noise on a game with tens of reviews a day is several points).
 H1_NULL_BAND_PTS = 2.0
 # H2: new players' share up by 5 points or more: a sale's audience, not week-to-week drift.
 H2_NEW_PLAYERS_PTS = 5.0
+# H3: what a review bomb brings among negative reviews, from which any one counts: reviews that give
+# no reason, or complaints about the publisher or the players rather than the game.
+H3_SIGNALS = (NO_REASON, "access_drm", "developer_trust", "community")
+# H3: how big the rise must be, in points, at the low end of its range. Measured with the 15-topic
+# model (23 Dec 2026): 24 to 30 in the golden set's three review bombs, 7 at most in its 24 other
+# incidents. Of 133 patch weeks, 2 pass: one is a golden bomb, the other Helldivers 2's last week of
+# May 2025, with a burst of negative reviews that give no reason. A burst isn't asked for, though:
+# one of the three bombs had none.
+H3_RISE_PTS = 15.0
 # H4: the mix of reviewers explains at least half of the change in the positive share.
 H4_COMPOSITION_SHARE = 0.5
 # H4: a composition part under 1 point is too small to matter for the share.
@@ -151,24 +161,23 @@ def _h2(evidence: CoreEvidence) -> HypothesisResult:
 
 def _h3(evidence: CoreEvidence) -> HypothesisResult:
     spike = None if evidence.estimate is None else "volume_spike" in evidence.estimate.flags
-    off_topic = evidence.aspects["aspects"]["off_topic"]["negative"]
-    lo, hi = off_topic["lo90"], off_topic["hi90"]
-    risen = None if lo is None or hi is None else lo > 0
-    values: Evidence = {
-        "volume_spike": spike,
-        "off_topic_change": off_topic["change"],
-        "off_topic_lo90": lo,
-        "off_topic_hi90": hi,
-    }
+    values: Evidence = {"volume_spike": spike}
+    ranges: list[tuple[float, float]] = []
+    for signal in H3_SIGNALS:
+        shares = evidence.aspects if signal == NO_REASON else evidence.aspects["aspects"]
+        side = shares[signal]["negative"]
+        values |= {f"{signal}_{part}": side[part] for part in ("change", "lo90", "hi90")}
+        if side["lo90"] is not None and side["hi90"] is not None:
+            ranges.append((side["lo90"], side["hi90"]))
     status: Status
-    if spike is True and risen is True:
-        status, rule = "supported", "H3.spike_and_off_topic"
-    elif spike is False and risen is False:
-        status, rule = "rejected", "H3.neither"
-    elif spike is None or risen is None:
+    if not ranges:
         status, rule = "inconclusive", "H3.unknown"
+    elif max(lo for lo, _ in ranges) >= H3_RISE_PTS:
+        status, rule = "supported", "H3.big_rise"
+    elif max(hi for _, hi in ranges) < H3_RISE_PTS:
+        status, rule = "rejected", "H3.no_big_rise"
     else:
-        status, rule = "inconclusive", "H3.one_moved"
+        status, rule = "inconclusive", "H3.wide_range"
     return HypothesisResult(code="H3", status=status, rule=rule, evidence=values)
 
 

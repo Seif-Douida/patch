@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from datetime import datetime
 
 import pytest
@@ -17,6 +17,7 @@ from patchpulse.db import tables as schema
 from patchpulse.db.engine import make_engine
 from patchpulse.db.migrate import SCRIPT_LOCATION, downgrade_to_base, upgrade_to_head
 from patchpulse.db.provision import WRITER_USER, provision_writer
+from patchpulse.labeling.taxonomy import ASPECTS, V1_ASPECTS
 
 pytestmark = pytest.mark.integration
 
@@ -292,6 +293,48 @@ def test_0005_creates_and_drops_its_tables(migrated: tuple[Settings, Engine]) ->
 
     assert not added & tables(engine)
     assert "app" not in schemas(engine)
+
+
+def insert_row(engine: Engine, table: str, aspects: Sequence[str], rid: int) -> None:
+    """A score or a teacher label of review `rid`, with the columns of the given aspects only."""
+    values = {"recommendation_id": f"{rid}", "timestamp_updated": "'2026-12-01'"}
+    if table == "review_aspect_score":
+        values |= {"model_version": "'m'", "model_name": "'aspect-classifier'"}
+        values |= {"scored_run_id": "1", "scored_at": "'2026-12-01'"}
+        values |= {f"p_{code}": "0.5" for code in aspects}
+    else:
+        values |= {"model": "'m'", "prompt_hash": "'h'", "source": "'spotcheck'"}
+        values |= {"run_id": "1", "created_at": "'2026-12-01'"}
+    values |= {f"l_{code}": "1" for code in aspects}
+    names, given = ", ".join(values), ", ".join(values.values())
+    with engine.begin() as connection:
+        connection.execute(text(f"INSERT INTO raw.{table} ({names}) VALUES ({given})"))
+
+
+@pytest.mark.parametrize("table", ["review_aspect_score", "teacher_label"])
+def test_0009_keeps_the_rows_of_the_first_taxonomy(
+    migrated: tuple[Settings, Engine], table: str
+) -> None:
+    _, engine = migrated
+    migrate_to(engine, "0008", down=True)
+    insert_row(engine, table, V1_ASPECTS, 1)
+
+    migrate_to(engine, "0009")
+    insert_row(engine, table, ASPECTS, 2)
+
+    def rows(columns: str) -> list[tuple[object, ...]]:
+        with engine.connect() as connection:
+            sql = f"SELECT recommendation_id, {columns} FROM raw.{table} ORDER BY 1"
+            return [tuple(row) for row in connection.execute(text(sql))]
+
+    assert rows("l_performance, l_off_topic, l_enjoyment") == [
+        (1, True, True, None),
+        (2, True, None, True),
+    ]
+
+    # Going back keeps what the first taxonomy wrote; its code can't read the other rows.
+    migrate_to(engine, "0008", down=True)
+    assert rows("l_performance, l_off_topic") == [(1, True, True)]
 
 
 def test_pp_writer_can_write_counts_and_effects(migrated: tuple[Settings, Engine]) -> None:

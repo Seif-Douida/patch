@@ -7,14 +7,15 @@ The challenger and the champion are compared on the same reviews:
   lower bound above 0;
 - **recent_by_language:** no language with at least `language_min_reviews` of those reviews more
   than `language_drop` lower;
-- **gold_dev_macro_f1:** out-of-fold gold dev macro-F1 no more than `dev_drop` lower;
+- **holdout_macro_f1:** macro-F1 on the training set's held-out reviews, labeled by the teacher and
+  trained on by neither, no more than `holdout_drop` lower;
 - **reviews_per_second:** at least `min_reviews_per_second` on one thread;
-- **gold_test_recorded:** its gold-test scores are in its model.json, whatever they are;
+- **test_scores_recorded:** its test-set scores are in its model.json, whatever they are;
 - **reference_agreement:** the current labeller has recent-holdout labels to anchor its weekly
   agreement line on (ADR-025).
 
 Macro-F1 on teacher labels is over the aspects the teacher labeled at least once (Task 6's
-`assessable_macro_f1`), as the weekly agreement is. How well it does on gold test never decides:
+`assessable_macro_f1`), as the weekly agreement is. How well it does on the test set never decides:
 that is reported only.
 Numbers only.
 """
@@ -43,7 +44,7 @@ class PromotionRule(BaseModel):
     margin: float
     language_drop: float
     language_min_reviews: PositiveInt
-    dev_drop: float
+    holdout_drop: float
     min_reviews_per_second: PositiveFloat
     bootstrap_seed: int
 
@@ -134,22 +135,22 @@ def _language_check(recent: PairedSet, rule: PromotionRule) -> Check:
 def decide_promotion(
     recent: PairedSet,
     *,
-    dev_champion: float,
-    dev_challenger: float,
+    holdout_champion: float,
+    holdout_challenger: float,
     reviews_per_second: float,
     rule: PromotionRule,
 ) -> Decision:
-    dev_limit = dev_champion - rule.dev_drop
+    holdout_limit = holdout_champion - rule.holdout_drop
     checks = [
         _recent_check(recent, rule),
         _language_check(recent, rule),
         Check(
-            "gold_dev_macro_f1",
-            dev_champion,
-            dev_challenger,
-            dev_limit,
-            dev_challenger >= dev_limit - _EPSILON,
-            "out of fold",
+            "holdout_macro_f1",
+            holdout_champion,
+            holdout_challenger,
+            holdout_limit,
+            holdout_challenger >= holdout_limit - _EPSILON,
+            "held-out training reviews",
         ),
         Check(
             "reviews_per_second",
@@ -174,13 +175,13 @@ def reference_check(agreement: float, labeller: str) -> Check:
     return Check("reference_agreement", None, agreement, None, True, detail)
 
 
-def gold_test_check(reviews: int) -> Check:
-    """The site reads the champion's gold-test scores from its model.json, so a challenger without
-    them isn't promoted. How good they are is never checked: gold test would become a tuning set."""
+def recorded_check(reviews: int) -> Check:
+    """The site reads the champion's test-set scores from its model.json, so a challenger without
+    them isn't promoted. How good they are is never checked: that would make it a tuning set."""
     detail = f"scores on {reviews} reviews in model.json; reported only"
     if reviews == 0:
-        detail = "no gold test reviews to score"
-    return Check("gold_test_recorded", None, None, None, reviews > 0, detail)
+        detail = "no test reviews to score"
+    return Check("test_scores_recorded", None, None, None, reviews > 0, detail)
 
 
 def with_check(decision: Decision, check: Check) -> Decision:
@@ -216,7 +217,7 @@ def render_table(
             f"| {_cell(check.limit, digits)} | {'yes' if check.passed else 'no'} | {check.detail} |"
         )
     lines.append(
-        f"| gold test macro-F1 (reported only) | {test_champion:.3f} | {test_challenger:.3f} "
+        f"| test set macro-F1 (reported only) | {test_champion:.3f} | {test_challenger:.3f} "
         "| - | - | never decides |"
     )
     lines += ["", "Reviews: " + ", ".join(f"{name} {n}" for name, n in counts.items()) + "."]

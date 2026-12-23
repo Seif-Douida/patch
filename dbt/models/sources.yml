@@ -17,8 +17,9 @@ sources:
           the nightly counts stage for the days after the seed donor_daily_counts.
       - name: review_aspect_score
         description: >-
-          Aspect scores (migration 0002): one row per review version and model version, with each
-          aspect's probability (p_<code>) and label (l_<code>). Every model's scores are kept.
+          Aspect scores (migrations 0002 and 0009): one row per review version and model version, with each
+          aspect's probability (p_<code>) and label (l_<code>). Every model's scores are kept; the
+          columns of another taxonomy's aspects are NULL.
       - name: steam_page
         description: Raw Steam responses, personal fields removed, kept 30 days.
         config:

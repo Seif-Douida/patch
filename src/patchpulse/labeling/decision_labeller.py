@@ -4,9 +4,9 @@
   and examples, without its output format. It opens the shared input; the review follows as one
   JSON object (`game`, `thumbs`, `text`, cleaned as for v1), so no review can pass for an
   instruction outside it.
-- **Questions:** one per aspect, keyed by its code, in taxonomy order. An aspect is in the label
-  when its probability is at least `YES_CUTOFF`, fixed before the gold-set test and never tuned.
-  `off_topic` stays exclusive, as v1's parser makes it.
+- **Questions:** one per aspect of taxonomy v1, keyed by its code, in taxonomy order. An aspect is
+  in the label when its probability is at least `YES_CUTOFF`, fixed before the gold-set test and
+  never tuned. `off_topic` stays exclusive, as v1's parser makes it.
 - **One request per review.** A refused request (a blocked review, a malformed answer) skips that
   review, which is never guessed; an outage or a spent quota is raised for the caller to handle.
 - **Identity:** `decision_prompt_hash()` covers d1, the questions, the cut-off and the cleaning, so
@@ -27,7 +27,7 @@ from importlib.resources import files
 from typing import Any
 
 from patchpulse.labeling.decisions import Decider, DecisionError, refusal_code
-from patchpulse.labeling.taxonomy import ASPECTS
+from patchpulse.labeling.taxonomy import V1_ASPECTS
 from patchpulse.labeling.teacher import Batch, TeacherLabel, batch_items, resolve_off_topic
 from patchpulse.models.text import CLEANING_VERSION
 
@@ -51,7 +51,7 @@ def aspect_questions() -> dict[str, str]:
             f'Does the review discuss `{code}`, as "The aspects" above defines it? '
             "Answer yes only when it says something about it."
         )
-        for code in ASPECTS
+        for code in V1_ASPECTS
     }
 
 

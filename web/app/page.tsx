@@ -68,8 +68,9 @@ export default function Home() {
       </table>
       {withAspects && (
         <p className="method-note">
-          The most mentioned aspect leaves out off-topic and the aspects detected less reliably
-          (F1 under {MIN_ASPECT_F1} on our test set).
+          The most mentioned aspect leaves out fun and enjoyment, which doesn&apos;t say what is
+          wrong, and the aspects detected less reliably (F1 under {MIN_ASPECT_F1} on our test
+          set).
         </p>
       )}
       {withAspects && <MethodNote model={index.aspect_model} />}

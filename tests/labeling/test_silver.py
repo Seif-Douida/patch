@@ -26,7 +26,7 @@ from patchpulse.labeling.silver import (
     split_holdout,
     write_silver_ids,
 )
-from patchpulse.labeling.taxonomy import ASPECTS
+from patchpulse.labeling.taxonomy import V1_ASPECTS
 from patchpulse.labeling.teacher import REVIEWS_MARKER, LabelRun, prompt_hash
 from patchpulse.models import cli
 from patchpulse.models.cli import main
@@ -151,7 +151,7 @@ def test_quota_exhaustion_stops_cleanly_and_the_rerun_resumes(tmp_path: Path) ->
     silver = load_silver(tmp_path)
     assert len(silver.train) + len(silver.holdout) == 100
     assert sorted([*silver.train["review_id"], *silver.holdout["review_id"]]) == sorted(ids)
-    assert list(silver.train.columns) == ["review_id", *ASPECTS]
+    assert list(silver.train.columns) == ["review_id", *V1_ASPECTS]
     assert silver.train["performance"].all()
     assert not silver.train["content"].any()
 

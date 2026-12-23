@@ -133,7 +133,7 @@ class Issues:
         self.resolved.append(title)
 
 
-def reference(model_version: str = CHAMPION, teacher_model: str | None = None) -> Reference:
+def reference(model_version: str = CHAMPION, teacher_model: str = "gemini-decision-2") -> Reference:
     return Reference(
         model_version=model_version,
         teacher_model=teacher_model,
@@ -300,7 +300,7 @@ def test_the_monitor_stores_the_weekly_agreement_and_raises_its_drop(
     created = datetime(2026, 11, 18, 12, 0)
     labels = [
         StoredTeacherLabel(
-            i, created, "gemini-decision-1", "p", "spotcheck", frozenset({"performance"})
+            i, created, "gemini-decision-2", "p", "spotcheck", frozenset({"performance"})
         )
         for i in range(1, 301)
     ]
@@ -314,7 +314,7 @@ def test_the_monitor_stores_the_weekly_agreement_and_raises_its_drop(
         migrated_engine,
         tmp_path,
         rules=uncalibrated(),
-        ref=reference(teacher_model="gemini-decision-1"),
+        ref=reference(),
     )
 
     with migrated_engine.connect() as connection:
@@ -322,7 +322,7 @@ def test_the_monitor_stores_the_weekly_agreement_and_raises_its_drop(
     macro = next(r for r in rows if r.metric == "macro_f1")
     assert macro.n == 300
     # ADR-025: the week is measured on the configured labeller's labels, and says whose they are
-    assert next(r for r in rows if r.metric == "labeller.gemini-decision-1").n == 300
+    assert next(r for r in rows if r.metric == "labeller.gemini-decision-2").n == 300
     assert macro.value == pytest.approx(0.0)  # the champion says content, the teacher performance
     assert "teacher-student agreement dropped" in outcome.raised
     assert ("teacher-student agreement dropped", "alert") in [
@@ -334,13 +334,13 @@ def test_the_monitor_stores_the_weekly_agreement_and_raises_its_drop(
 def test_the_transition_week_is_stored_but_never_alerts(
     migrated_engine: Engine, tmp_path: Path
 ) -> None:
-    """ADR-025: the first week of Decision 1's labels, against the Gemma-measured reference."""
+    """ADR-025: the first week of a new labeller, against the previous one's reference."""
     from patchpulse.monitoring.store import StoredTeacherLabel, write_teacher_labels
 
     seed(migrated_engine)
     labels = [
         StoredTeacherLabel(
-            i, datetime(2026, 11, 18, 12, 0), "gemini-decision-1", "p", "spotcheck",
+            i, datetime(2026, 11, 18, 12, 0), "gemini-decision-2", "p", "spotcheck",
             frozenset({"performance"}),
         )
         for i in range(1, 301)
@@ -351,7 +351,12 @@ def test_the_transition_week_is_stored_but_never_alerts(
             "UPDATE raw.teacher_label SET created_at = '2026-11-19 03:00:00'"
         )
 
-    outcome, issues = run(migrated_engine, tmp_path, rules=uncalibrated())  # Gemma's reference
+    outcome, issues = run(
+        migrated_engine,
+        tmp_path,
+        rules=uncalibrated(),
+        ref=reference(teacher_model="gemini-decision-1"),
+    )
 
     with migrated_engine.connect() as connection:
         rows = read_metrics(connection, family="agreement", scope="week")

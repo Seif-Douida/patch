@@ -13,7 +13,7 @@ from typing import Any
 import numpy as np
 import pytest
 from numpy.typing import NDArray
-from toy_reviews import toy_reviews
+from toy_reviews import SMALL_S0, toy_reviews
 
 from patchpulse.labeling.taxonomy import ASPECTS
 from patchpulse.models.evaluate import (
@@ -30,7 +30,7 @@ from patchpulse.models.evaluate import (
     render_eval_report,
     score_model,
 )
-from patchpulse.models.s0 import S0Params, save_s0, train_s0
+from patchpulse.models.s0 import save_s0, train_s0
 
 N = 150
 
@@ -214,9 +214,9 @@ def test_the_container_side_times_each_model(tmp_path: Path) -> None:
     texts, labels = toy_reviews(200, seed=16)
     model_dir = tmp_path / "s0-1"
     save_s0(
-        train_s0(texts, labels, params=S0Params()),
+        train_s0(texts, labels, params=SMALL_S0),
         model_dir,
-        thresholds=np.full(10, 0.5),
+        thresholds=np.full(len(ASPECTS), 0.5),
         version="1",
     )
     (tmp_path / "texts.json").write_text(json.dumps(texts[:50]), encoding="utf-8")

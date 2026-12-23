@@ -1,22 +1,10 @@
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
 
+import { CODES } from "@/lib/aspects.fixture";
 import type { AspectDay, AspectSeries } from "@/lib/types";
 
 import { AspectHeatmap } from "./AspectHeatmap";
-
-const CODES = [
-  "performance",
-  "stability_bugs",
-  "gameplay_balance",
-  "content",
-  "monetization",
-  "online_servers",
-  "story_world",
-  "ux_controls",
-  "platform_policy",
-  "off_topic",
-];
 
 function counts(values: Partial<Record<string, number>>): number[] {
   return CODES.map((code) => values[code] ?? 0);
@@ -31,7 +19,7 @@ const ASPECTS: AspectSeries = {
   codes: CODES,
   days: [
     day("2026-09-28", [40, 20], { performance: 10, content: 2 }, { content: 10 }),
-    day("2026-10-05", [3, 30], { performance: 3 }, { performance: 3, story_world: 15 }),
+    day("2026-10-05", [3, 30], { performance: 3 }, { performance: 3, story_characters: 15 }),
     day("2026-10-12", [20, 20], { stability_bugs: 7 }, { content: 1 }),
   ],
 };
@@ -52,16 +40,17 @@ function coloursByShare(): Map<string, string> {
 describe("AspectHeatmap", () => {
   afterEach(cleanup);
 
-  it("heatmap_has_ten_rows_and_no_table", () => {
+  it("heatmap_has_a_row_per_aspect_and_no_table", () => {
     const { container } = renderHeatmap();
 
     const grid = screen.getByRole("grid", { name: /negative reviews/i });
-    expect(within(grid).getAllByRole("row")).toHaveLength(10);
+    expect(within(grid).getAllByRole("row")).toHaveLength(CODES.length);
     expect(within(grid).getAllByRole("rowheader").map((h) => h.textContent)[0]).toBe(
       "Performance",
     );
-    expect(within(grid).getAllByRole("gridcell")).toHaveLength(30);
-    expect(grid.querySelectorAll("[data-thin]")).toHaveLength(10); // the thin week, every row
+    expect(within(grid).getAllByRole("gridcell")).toHaveLength(3 * CODES.length);
+    // The thin week, every row.
+    expect(grid.querySelectorAll("[data-thin]")).toHaveLength(CODES.length);
     // The weekly table is gone (design F6): the grid's cells carry the same numbers by name.
     expect(screen.queryByRole("table")).toBeNull();
     expect(container.querySelector("details.table-view")).toBeNull();
@@ -123,6 +112,22 @@ describe("AspectHeatmap", () => {
 
 describe("AspectHeatmap, more", () => {
   afterEach(cleanup);
+
+  it("reviews_that_give_no_reason_are_the_last_row", () => {
+    const days = ASPECTS.days.map((d) => ({ ...d, none: [8, 5] as [number, number] }));
+    render(<AspectHeatmap aspects={{ codes: CODES, days }} from="2026-09-28" to="2026-10-18" />);
+
+    const headers = screen.getAllByRole("rowheader").map((h) => h.textContent);
+    expect(headers).toHaveLength(CODES.length + 1);
+    expect(headers.at(-1)).toBe("Gives no reason");
+    expect(screen.getByText(/The last row is the share that mentions none of them/)).toBeTruthy();
+    fireEvent.pointerEnter(
+      document.querySelector('[data-aspect-row="no_reason"] [data-week="2026-09-28"]') as Element,
+    );
+    expect(screen.getByTestId("heatmap-readout").textContent).toContain(
+      "20% of 40 negative reviews give no reason",
+    );
+  });
 
   it("keyboard_entry_survives_a_shorter_range", () => {
     const { rerender } = renderHeatmap();

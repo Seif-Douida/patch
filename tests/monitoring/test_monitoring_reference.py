@@ -30,6 +30,7 @@ def inputs(n: int = 3000) -> dict[str, object]:
         "thresholds": np.full(len(ASPECTS), 0.5),
         "ids": list(range(1, n + 1)),
         "holdout_agreement": 0.71,
+        "teacher_model": "gemini-decision-2",
     }
 
 
@@ -72,25 +73,9 @@ def test_the_committed_reference_is_the_pinned_champions() -> None:
     assert read_reference().model_version == read_pin().model_version
 
 
-def test_old_reference_file_loads(tmp_path: Path) -> None:
-    """A reference written before ADR-025 has no `teacher_model`: it still loads, as Gemma's."""
-    path = tmp_path / "reference.json"
-    write_reference(build_reference(**inputs(50)), path)  # type: ignore[arg-type]
-    document = json.loads(path.read_text(encoding="utf-8"))
-    document.pop("teacher_model", None)
-    path.write_text(json.dumps(document), encoding="utf-8")
+def test_a_week_is_compared_only_with_its_own_labellers_reference() -> None:
+    reference = build_reference(**inputs(50))  # type: ignore[arg-type]
 
-    assert read_reference(path).teacher_model is None
-    assert read_reference(Path(__file__).resolve().parents[2] / "models" / "reference.json")
-
-
-def test_reference_matches() -> None:
-    decision = build_reference(**inputs(50), teacher_model="gemini-decision-1")  # type: ignore[arg-type]
-    legacy = build_reference(**inputs(50))  # type: ignore[arg-type]
-
-    assert decision.teacher_model == "gemini-decision-1"
-    assert reference_matches(decision, "gemini-decision-1")
-    assert not reference_matches(decision, "gemma-4-31b")
-    assert legacy.teacher_model is None
-    assert reference_matches(legacy, "gemma-4-31b")  # every reference before ADR-025 was Gemma's
-    assert not reference_matches(legacy, "gemini-decision-1")
+    assert reference.teacher_model == "gemini-decision-2"
+    assert reference_matches(reference, "gemini-decision-2")
+    assert not reference_matches(reference, "gemini-decision-1")

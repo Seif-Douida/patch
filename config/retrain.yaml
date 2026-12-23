@@ -4,14 +4,15 @@
 #   least `margin` above the champion's, and the paired bootstrap's 95% lower bound is above 0;
 # - no language with at least `language_min_reviews` recent reviews is more than `language_drop`
 #   lower;
-# - its out-of-fold gold dev macro-F1 is no more than `dev_drop` lower;
+# - its macro-F1 on the training set's held-out reviews (teacher labels, trained on by neither
+#   model) is no more than `holdout_drop` lower;
 # - it scores at least `min_reviews_per_second` reviews a second on one thread;
-# - its gold-test scores are recorded in its model.json, where the site reads them;
+# - its test-set scores are recorded in its model.json, where the site reads them;
 # - the current labeller has recent-holdout labels to anchor its agreement line on (ADR-025).
-# How well it does on gold test is reported only: deciding on it would make it a tuning set.
+# How well it does on the test set is reported only: deciding on it would make it a tuning set.
 margin: 0.01
 language_drop: 0.02
 language_min_reviews: 100
-dev_drop: 0.02
+holdout_drop: 0.02
 min_reviews_per_second: 70
 bootstrap_seed: 20261117

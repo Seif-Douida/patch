@@ -13,8 +13,8 @@ from patchpulse.models.promotion import (
     PairedSet,
     PromotionRule,
     decide_promotion,
-    gold_test_check,
     load_rule,
+    recorded_check,
     render_table,
     with_check,
 )
@@ -58,12 +58,16 @@ CLEAR = block(500, "english", champion=0.25, challenger=0.05, seed=1)
 def decide(
     recent: PairedSet = CLEAR,
     *,
-    dev: tuple[float, float] = (0.60, 0.61),
+    held: tuple[float, float] = (0.60, 0.61),
     speed: float = 1500.0,
     rule: PromotionRule = RULE,
 ) -> Decision:
     return decide_promotion(
-        recent, dev_champion=dev[0], dev_challenger=dev[1], reviews_per_second=speed, rule=rule
+        recent,
+        holdout_champion=held[0],
+        holdout_challenger=held[1],
+        reviews_per_second=speed,
+        rule=rule,
     )
 
 
@@ -77,7 +81,7 @@ def test_the_rule_file_holds_the_designs_values() -> None:
             margin=0.01,
             language_drop=0.02,
             language_min_reviews=100,
-            dev_drop=0.02,
+            holdout_drop=0.02,
             min_reviews_per_second=70,
             bootstrap_seed=20261117,
         )
@@ -92,7 +96,7 @@ def test_a_clear_gain_on_every_check_promotes() -> None:
     assert [check.name for check in decision.checks] == [
         "recent_macro_f1",
         "recent_by_language",
-        "gold_dev_macro_f1",
+        "holdout_macro_f1",
         "reviews_per_second",
     ]
     assert failed(decision) == []
@@ -147,9 +151,9 @@ def test_a_language_with_under_100_reviews_is_ignored() -> None:
     assert "german" not in decision.checks[1].detail
 
 
-def test_a_dev_drop_blocks_promotion() -> None:
-    assert failed(decide(dev=(0.65, 0.62))) == ["gold_dev_macro_f1"]
-    assert decide(dev=(0.65, 0.63)).promote  # exactly 0.02 lower is allowed
+def test_a_drop_on_the_held_out_reviews_blocks_promotion() -> None:
+    assert failed(decide(held=(0.65, 0.62))) == ["holdout_macro_f1"]
+    assert decide(held=(0.65, 0.63)).promote  # exactly 0.02 lower is allowed
 
 
 def test_a_slow_challenger_does_not_promote() -> None:
@@ -165,8 +169,8 @@ def test_no_recent_labels_never_promote() -> None:
     assert failed(decision) == ["recent_macro_f1"]
 
 
-def test_gold_test_is_reported_and_never_decides() -> None:
-    # The decision takes no gold-test input at all; the table shows it, marked as reported only.
+def test_the_test_set_is_reported_and_never_decides() -> None:
+    # The decision takes no test-set input at all; the table shows it, marked as reported only.
     assert not any("test" in name for name in inspect.signature(decide_promotion).parameters)
     decision = decide()
 
@@ -179,20 +183,20 @@ def test_gold_test_is_reported_and_never_decides() -> None:
         counts={"train": 27000, "recent": 500},
     )
 
-    assert decision.promote  # a worse gold-test score with every check passing still promotes
-    assert "| gold test macro-F1 (reported only) | 0.800 | 0.600 |" in table
+    assert decision.promote  # a worse test-set score with every check passing still promotes
+    assert "| test set macro-F1 (reported only) | 0.800 | 0.600 |" in table
     assert "promote" in table
     assert "27000" in table
 
 
-def test_a_challenger_without_gold_test_scores_is_not_promoted() -> None:
+def test_a_challenger_without_test_scores_is_not_promoted() -> None:
     # v9 was promoted on 21 Dec 2026 with none in its model.json: the site lost the model's score
     # and stopped leaving its weak aspects out of the top complaint.
-    unscored = with_check(decide(), gold_test_check(0))
-    scored = with_check(decide(), gold_test_check(450))
+    unscored = with_check(decide(), recorded_check(0))
+    scored = with_check(decide(), recorded_check(450))
 
     assert not unscored.promote
-    assert failed(unscored) == ["gold_test_recorded"]
+    assert failed(unscored) == ["test_scores_recorded"]
     assert scored.promote  # that they exist is checked, never how good they are
     assert scored.checks[-1].challenger is None
     assert "450 reviews" in scored.checks[-1].detail

@@ -58,7 +58,7 @@ def _one(values: pd.Series, what: str) -> str:
 
 
 def load_training_data(data_dir: Path, gold_dir: Path) -> TrainingData:
-    silver = load_silver(data_dir)
+    silver = load_silver(data_dir, ASPECTS)
     source = pd.read_parquet(data_dir / SILVER_DIR / LABELS_FILE, columns=["model", "prompt_hash"])
     texts = load_snapshot(data_dir).reviews.set_index("review_id")["text"]
     sample = pd.read_csv(gold_dir / SAMPLE_FILE)

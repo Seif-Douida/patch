@@ -1,152 +1,156 @@
-"""Phase 7 Task 9: the silver labels in git and the retrain's data from SQL (design D5)."""
+"""Phase 7 Task 9: the retrain's data, from the committed label files and SQL (design D5)."""
 
 from __future__ import annotations
 
-import csv
-import os
+from collections.abc import Sequence
 from datetime import date, datetime, timedelta
 from pathlib import Path
+from typing import Any
 
-import pandas as pd
+import numpy as np
 import pytest
 from monitoring_fixtures import SENTINEL_TEXT, add_rows, review_row
 from sqlalchemy import Engine
 
+from patchpulse.labeling import silver_v2
 from patchpulse.labeling.taxonomy import ASPECTS
-from patchpulse.models.cli import main
+from patchpulse.models import trainset_cli
 from patchpulse.models.retrain_data import (
+    RANDOM,
     RECENT_WEEKS,
-    SILVER_COLUMNS,
+    TRAINING_LABELS,
+    RetrainData,
     load_retrain_data,
-    write_silver_csv,
 )
 from patchpulse.monitoring.store import StoredTeacherLabel, write_teacher_labels
 from patchpulse.pipeline.spotcheck import is_holdout
 
 TODAY = date(2026, 12, 2)
 CREATED = datetime(2026, 11, 20, 10, 0)
+TEACHER = "gemini-decision-2"
 
 
-def silver_csv(path: Path, rows: list[tuple[int, str, str]]) -> Path:
-    write_silver_csv(
-        [
-            {
-                "review_id": rid,
-                "aspects": aspects,
-                "split": split,
-                "model": "gemma-31b",
-                "prompt_hash": "h1",
-            }
-            for rid, aspects, split in rows
-        ],
-        path,
+def test_the_names_are_the_training_commands_own() -> None:
+    # Repeated in retrain_data because those modules need pandas, which the jobs image leaves out.
+    assert (RANDOM, TRAINING_LABELS) == (silver_v2.RANDOM, trainset_cli.LABELS)
+
+
+def write_training(path: Path, rows: Sequence[tuple[int, str, str, str]]) -> None:
+    lines = [f"{i},{aspects},{split},{source},{TEACHER},h1" for i, aspects, split, source in rows]
+    path.write_text(
+        "\n".join(["review_id,aspects,split,source,model,prompt_hash", *lines]) + "\n", "utf-8"
     )
-    return path
 
 
-def gold_dir(path: Path, dev: list[int], test: list[int]) -> Path:
+def write_test_set(path: Path, rows: Sequence[tuple[int, str, str, float]]) -> None:
     path.mkdir()
-    with (path / "sample.csv").open("w", encoding="utf-8", newline="") as handle:
-        writer = csv.writer(handle)
-        writer.writerow(
-            ["review_id", "appid", "language", "voted_up", "length_bucket", "near_patch", "split"]
-        )
-        writer.writerows([[i, 553850, "english", True, "short", False, "dev"] for i in dev])
-        writer.writerows([[i, 553850, "french", True, "short", False, "test"] for i in test])
-    with (path / "labels_claude.csv").open("w", encoding="utf-8", newline="") as handle:
-        writer = csv.writer(handle)
-        writer.writerow(["review_id", "aspects", "annotator", "guidelines_version"])
-        writer.writerows([[i, "performance", "claude", "v4"] for i in [*dev, *test]])
-    return path
-
-
-def test_the_export_holds_ids_labels_and_splits_only(tmp_path: Path) -> None:
-    path = silver_csv(
-        tmp_path / "labels.csv", [(5, "performance|content", "train"), (6, "none", "holdout")]
+    sample = [f"{i},gold,{group},{weight}" for i, _, group, weight in rows]
+    labels = [f"{i},{aspects},claude,v5.4" for i, aspects, _, _ in rows]
+    (path / "sample.csv").write_text(
+        "\n".join(["review_id,source,group,weight", *sample]) + "\n", "utf-8"
     )
-    with path.open(encoding="utf-8", newline="") as handle:
-        rows = list(csv.DictReader(handle))
-
-    assert list(rows[0]) == list(SILVER_COLUMNS)
-    assert rows[0] == {
-        "review_id": "5",
-        "aspects": "performance|content",
-        "split": "train",
-        "model": "gemma-31b",
-        "prompt_hash": "h1",
-    }
-    assert "\r" not in path.read_text(encoding="utf-8")
+    (path / "labels_claude.csv").write_text(
+        "\n".join(["review_id,aspects,annotator,guidelines_version", *labels]) + "\n", "utf-8"
+    )
 
 
-def test_the_export_command_writes_the_committed_file_from_the_local_set(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
-) -> None:
-    for name in list(os.environ):
-        if name.startswith(("PP_", "MLFLOW_")):
-            monkeypatch.delenv(name)
-    monkeypatch.chdir(tmp_path)
-    local = tmp_path / "data" / "local" / "silver"
-    local.mkdir(parents=True)
-    pd.DataFrame(
-        {
-            "review_id": [30, 10, 20],
-            "split": ["train", "holdout", "train"],
-            "aspects": ["content", "none", "performance|monetization"],
-            "model": ["gemma-31b"] * 3,
-            "prompt_hash": ["h1"] * 3,
-        }
-    ).to_parquet(local / "labels.parquet", index=False)
-
-    assert main(["silver", "export-labels"]) == 0
-
-    with (tmp_path / "data" / "silver" / "labels.csv").open(encoding="utf-8", newline="") as f:
-        rows = list(csv.DictReader(f))
-    assert [r["review_id"] for r in rows] == ["10", "20", "30"]
-    assert rows[1]["aspects"] == "performance|monetization"
-    out = capsys.readouterr().out
-    assert "3 labels" in out
-    assert "2 train" in out
-    assert "1 holdout" in out
+def load(
+    engine: Engine,
+    tmp_path: Path,
+    *,
+    training: Sequence[tuple[int, str, str, str]] = (),
+    test: Sequence[tuple[int, str, str, float]] = (),
+) -> RetrainData:
+    write_training(tmp_path / "labels.csv", training)
+    write_test_set(tmp_path / "gold", test)
+    with engine.connect() as connection:
+        return load_retrain_data(
+            connection,
+            today=TODAY,
+            training_labels=tmp_path / "labels.csv",
+            test_dir=tmp_path / "gold",
+        )
 
 
-def spot(rid: int, created_at: datetime, aspects: frozenset[str]) -> StoredTeacherLabel:
-    return StoredTeacherLabel(rid, CREATED, "gemma-4-31b-it", "h2", "spotcheck", aspects)
-
-
-def seed(engine: Engine, ids: list[int]) -> None:
+def seed(engine: Engine, ids: Sequence[int], spot: Sequence[int] = (), **label: Any) -> None:
+    """Reviews in SQL, and spot-check labels (content) for the `spot` ones."""
     add_rows(engine, [review_row(i, CREATED, text=f"{SENTINEL_TEXT} {i}") for i in ids])
+    models = label.get("models") or [TEACHER] * len(spot)
+    labels = [
+        StoredTeacherLabel(i, CREATED, model, "h2", "spotcheck", frozenset({"content"}))
+        for i, model in zip(spot, models, strict=True)
+    ]
+    with engine.begin() as connection:
+        write_teacher_labels(connection, labels, run_id=7)
 
 
 @pytest.mark.integration
-def test_train_joins_silver_and_spotcheck_training_labels(
+def test_training_joins_the_committed_labels_and_the_spotchecks(
     migrated_engine: Engine, tmp_path: Path
 ) -> None:
-    spot_ids = list(range(1000, 1100))
-    seed(migrated_engine, [1, 2, 3, 10, 11, *spot_ids])
-    with migrated_engine.begin() as connection:
-        write_teacher_labels(
-            connection, [spot(i, CREATED, frozenset({"content"})) for i in spot_ids], run_id=7
-        )
-    silver = silver_csv(
-        tmp_path / "labels.csv",
-        [(1, "performance", "train"), (2, "none", "train"), (3, "content", "holdout")],
+    spot = list(range(1000, 1100))
+    seed(migrated_engine, [1, 2, 3, 4, *spot], spot)
+
+    data = load(
+        migrated_engine,
+        tmp_path,
+        training=[
+            (1, "performance", "train", "random"),
+            (2, "none", "train", "words:mods"),
+            (3, "content", "holdout", "random"),
+        ],
+        test=[(4, "enjoyment", "none", 2.5)],
     )
 
-    with migrated_engine.connect() as connection:
-        data = load_retrain_data(
-            connection,
-            today=TODAY,
-            silver_csv=silver,
-            gold_dir=gold_dir(tmp_path / "gold", [10], [11]),
-        )
-
-    training_spot = [i for i in spot_ids if not is_holdout(i)]
-    assert data.train.ids == [1, 2, *training_spot]
+    spot_train = [i for i in spot if not is_holdout(i)]
+    assert data.train.ids == [1, 2, *spot_train]
     assert data.train.labels[0, ASPECTS.index("performance")]
     assert not data.train.labels[1].any()
     assert data.train.texts[0].startswith("SENTINEL-REVIEW")
-    assert data.teachers == {"gemma-31b": 2, "gemma-4-31b-it": len(training_spot)}
-    assert 3 not in data.train.ids  # the silver holdout isn't trained on
+    # Only reviews drawn at random tune the cuts and stand for ordinary reviews.
+    assert data.ordinary.tolist() == [True, False, *[True] * len(spot_train)]
+    assert data.teachers == {TEACHER: 2 + len(spot_train)}
+    assert data.holdout.ids == [3]
+    assert data.holdout.labels[0, ASPECTS.index("content")]
+
+
+@pytest.mark.integration
+def test_the_test_set_comes_with_its_weights(migrated_engine: Engine, tmp_path: Path) -> None:
+    seed(migrated_engine, [10, 11, 12])
+
+    data = load(
+        migrated_engine,
+        tmp_path,
+        test=[
+            (12, "performance", "lag", 0.25),
+            (10, "none", "none", 3.0),
+            (99, "mods", "none", 3.0),  # no longer in SQL
+        ],
+    )
+
+    assert data.test.ids == [10, 12]
+    np.testing.assert_allclose(data.test_weights, [3.0, 0.25])
+    assert data.test_groups.tolist() == ["none", "lag"]
+    assert data.test.labels[1, ASPECTS.index("performance")]
+    assert data.languages["test"] == ["english"] * 2  # SQL's
+
+
+@pytest.mark.integration
+def test_a_spotcheck_label_never_trains_on_a_reserved_review(
+    migrated_engine: Engine, tmp_path: Path
+) -> None:
+    # An edited review can be drawn as new, while its older version is in the test set.
+    test, held, fresh = [i for i in range(3000, 3100) if not is_holdout(i)][:3]
+    seed(migrated_engine, [test, held, fresh], [test, held, fresh])
+
+    data = load(
+        migrated_engine,
+        tmp_path,
+        training=[(held, "none", "holdout", "random")],
+        test=[(test, "none", "none", 1.0)],
+    )
+
+    assert data.train.ids == [fresh]
 
 
 @pytest.mark.integration
@@ -154,58 +158,19 @@ def test_the_recent_set_is_the_last_eight_weeks_holdout(
     migrated_engine: Engine, tmp_path: Path
 ) -> None:
     holdout = [i for i in range(2000, 2400) if is_holdout(i)][:6]
-    seed(migrated_engine, holdout)
+    seed(migrated_engine, holdout, holdout, models=[*[TEACHER] * 4, "another", "another"])
+    old = TODAY - timedelta(weeks=RECENT_WEEKS, days=1)
     with migrated_engine.begin() as connection:
-        write_teacher_labels(
-            connection, [spot(i, CREATED, frozenset({"performance"})) for i in holdout], run_id=7
-        )
-        old = TODAY - timedelta(weeks=RECENT_WEEKS, days=1)
         connection.exec_driver_sql(
             f"UPDATE raw.teacher_label SET created_at = '{old:%Y-%m-%d} 03:00:00' "
             f"WHERE recommendation_id = {holdout[0]}"
         )
-    silver = silver_csv(tmp_path / "labels.csv", [])
 
-    with migrated_engine.connect() as connection:
-        data = load_retrain_data(
-            connection, today=TODAY, silver_csv=silver, gold_dir=gold_dir(tmp_path / "gold", [], [])
-        )
+    data = load(migrated_engine, tmp_path)
 
     assert data.recent.ids == holdout[1:]
     assert data.languages["recent"] == ["english"] * 5
-
-
-@pytest.mark.integration
-def test_recent_rows_name_their_labeller(migrated_engine: Engine, tmp_path: Path) -> None:
-    """ADR-025: each recent-holdout row says whose label it is, as a labeller family."""
-    holdout = [i for i in range(2000, 2400) if is_holdout(i)][:4]
-    seed(migrated_engine, holdout)
-    models = ["gemma-31b", "gemma-4-31b-it", "gemini-decision-1", "gemini-decision-1"]
-    with migrated_engine.begin() as connection:
-        write_teacher_labels(
-            connection,
-            [
-                StoredTeacherLabel(i, CREATED, model, "h", "spotcheck", frozenset({"content"}))
-                for i, model in zip(holdout, models, strict=True)
-            ],
-            run_id=7,
-        )
-
-    with migrated_engine.connect() as connection:
-        data = load_retrain_data(
-            connection,
-            today=TODAY,
-            silver_csv=silver_csv(tmp_path / "labels.csv", []),
-            gold_dir=gold_dir(tmp_path / "gold", [], []),
-        )
-
-    assert data.recent.ids == holdout
-    assert data.recent_labellers == [
-        "gemma-4-31b",
-        "gemma-4-31b",
-        "gemini-decision-1",
-        "gemini-decision-1",
-    ]
+    assert data.recent_labellers == [TEACHER] * 3 + ["another"] * 2  # ADR-025: whose label each is
 
 
 @pytest.mark.integration
@@ -213,34 +178,16 @@ def test_a_review_missing_from_sql_is_counted_not_fatal(
     migrated_engine: Engine, tmp_path: Path
 ) -> None:
     seed(migrated_engine, [1])
-    silver = silver_csv(
-        tmp_path / "labels.csv", [(1, "performance", "train"), (99, "content", "train")]
+
+    data = load(
+        migrated_engine,
+        tmp_path,
+        training=[
+            (1, "performance", "train", "random"),
+            (99, "content", "train", "random"),
+        ],
     )
 
-    with migrated_engine.connect() as connection:
-        data = load_retrain_data(
-            connection, today=TODAY, silver_csv=silver, gold_dir=gold_dir(tmp_path / "gold", [], [])
-        )
-
     assert data.train.ids == [1]
+    assert data.ordinary.tolist() == [True]
     assert data.missing == 1
-
-
-@pytest.mark.integration
-def test_gold_dev_and_test_come_from_the_committed_files(
-    migrated_engine: Engine, tmp_path: Path
-) -> None:
-    seed(migrated_engine, [10, 11, 12])
-    silver = silver_csv(tmp_path / "labels.csv", [])
-
-    with migrated_engine.connect() as connection:
-        data = load_retrain_data(
-            connection,
-            today=TODAY,
-            silver_csv=silver,
-            gold_dir=gold_dir(tmp_path / "gold", [10, 12], [11]),
-        )
-
-    assert (data.dev.ids, data.test.ids) == ([10, 12], [11])
-    assert data.dev.labels[:, ASPECTS.index("performance")].all()
-    assert data.languages["test"] == ["english"]  # the language is SQL's, not the sample file's

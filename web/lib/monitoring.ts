@@ -298,15 +298,12 @@ const MODEL_NAMES: Record<string, string> = {
   "gemma-4-31b-it": GEMMA,
   "gemma-4-31b": GEMMA,
   "gemini-decision-1": "Gemini Decision 1",
+  "gemini-decision-2": "Gemini Decision 2",
 };
 
 export function modelName(id: string | null | undefined): string {
   if (id === null || id === undefined) return GEMMA;
   return MODEL_NAMES[id] ?? id;
-}
-
-export function isGemma(id: string | null | undefined): boolean {
-  return modelName(id) === GEMMA;
 }
 
 /** A week labelled by another model than the reference's: never compared with its line. */

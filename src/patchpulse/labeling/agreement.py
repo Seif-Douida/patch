@@ -104,7 +104,10 @@ class SelfAgreement:
 
 
 def self_agreement(
-    first: Mapping[int, frozenset[str]], second: Mapping[int, frozenset[str]], ids: Sequence[int]
+    first: Mapping[int, frozenset[str]],
+    second: Mapping[int, frozenset[str]],
+    ids: Sequence[int],
+    topics: Sequence[str] = ASPECTS,
 ) -> SelfAgreement:
     """Seif's re-label against his audit answers on the re-labeled reviews."""
     missing = [i for i in ids if i not in first or i not in second]
@@ -113,7 +116,7 @@ def self_agreement(
     rows = []
     pooled_first: list[bool] = []
     pooled_second: list[bool] = []
-    for code in ASPECTS:
+    for code in topics:
         a = [code in first[i] for i in ids]
         b = [code in second[i] for i in ids]
         rows.append(RelabelAspect(code, sum(a), sum(b), cohen_kappa(a, b)))

@@ -36,7 +36,7 @@ def result(
     checks = [
         Check("recent_macro_f1", 0.61, 0.61 + gain, 0.62, True, f"gain {gain:+.3f}, n 812"),
         Check("recent_by_language", 0.58, 0.60, 0.56, True, "weakest: french (+0.020, n 140)"),
-        Check("gold_dev_macro_f1", 0.65, 0.66, 0.63, True, "out of fold"),
+        Check("holdout_macro_f1", 0.65, 0.66, 0.63, True, "held-out training reviews"),
         Check("reviews_per_second", None, 2400.0, 70.0, True, "one thread"),
     ]
     table = f"| recent_macro_f1 | 0.610 | {0.61 + gain:.3f} | 0.620 | yes | gain {gain:+.3f} |\n"

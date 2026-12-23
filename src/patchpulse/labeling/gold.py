@@ -1,4 +1,5 @@
-"""The gold set (spec §7.2, design D2): which reviews, which split, which ones Seif audits.
+"""October's gold set (spec §7.2, design D2): which reviews, which split, which ones Seif audits.
+Its labels name taxonomy v1's ten aspects; `gold_v2.py` holds the test set of the current 15.
 
 600 reviews (400 English, 200 French). Within a language every game gets an equal share, capped by
 what it has; a game short of reviews passes its shortfall to the others. Within a game the share
@@ -20,7 +21,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-from patchpulse.labeling.taxonomy import ASPECTS
+from patchpulse.labeling.taxonomy import ASPECTS, V1_ASPECTS
 from patchpulse.labeling.taxonomy import (  # re-exported: older callers import them from here
     format_aspects as format_aspects,
 )
@@ -259,7 +260,7 @@ def import_labels(
     labels: dict[int, frozenset[str]] = {}
     for review_id, cell in zip(ids, rows["aspects"], strict=True):
         try:
-            labels[review_id] = parse_aspects(cell)
+            labels[review_id] = parse_aspects(cell, V1_ASPECTS)
         except ValueError as error:
             raise ValueError(f"review {review_id}: {error}") from None
 
@@ -268,7 +269,7 @@ def import_labels(
         pd.DataFrame(
             {
                 "review_id": list(labels),
-                "aspects": [format_aspects(a) for a in labels.values()],
+                "aspects": [format_aspects(a, V1_ASPECTS) for a in labels.values()],
                 "annotator": annotator,
                 "guidelines_version": guidelines_version,
             }

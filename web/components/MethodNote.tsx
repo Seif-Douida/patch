@@ -2,14 +2,16 @@ import { METHOD_NAMES } from "@/lib/effects";
 import type { AspectModel, CausalInfo } from "@/lib/types";
 
 export const REPO_URL = "https://github.com/Seif-Douida/patch";
-export const EVAL_REPORT_URL = `${REPO_URL}/blob/main/reports/aspects/phase-2-eval.md`;
+export const EVAL_REPORT_URL = `${REPO_URL}/blob/main/reports/aspects/topics-v2-model.md`;
 
-/** Which model found the aspects and how well it did on the gold test set; nothing without one. */
+/** Which model found the aspects and how well it did on the test set; nothing without one. */
 export function MethodNote({ model }: { model: AspectModel | null | undefined }) {
   if (!model) return null;
   const f1 = model.test_macro_f1;
   const score =
-    f1 === null ? "" : `, macro-F1 ${f1.toFixed(2)} on our test set of English and French reviews`;
+    f1 === null
+      ? ""
+      : `, macro-F1 ${f1.toFixed(2)} on English and French reviews labelled by an AI, not by people`;
   return (
     <p className="method-note">
       Aspects are detected by a model ({model.family.toUpperCase()} {model.version}

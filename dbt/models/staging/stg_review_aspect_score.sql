@@ -1,7 +1,8 @@
 -- For each review version, its latest score, one row per aspect. Every model's scores stay in raw;
 -- the latest is the one with the highest run id (the scoring stage's own rule), so a new champion's
 -- score replaces the old one as soon as the stage reaches the review, and a return to an earlier
--- champion re-stamps that model's rows with the returning run.
+-- champion re-stamps that model's rows with the returning run. Scores given under an earlier
+-- taxonomy are left out.
 with ranked as (
     select
         s.*,
@@ -10,6 +11,7 @@ with ranked as (
             order by s.scored_run_id desc, s.scored_at desc, s.model_version desc
         ) as score_rank
     from {{ source('raw', 'review_aspect_score') }} as s
+    where {{ in_current_taxonomy('s') }}
 )
 
 select

@@ -5,6 +5,7 @@ import { type CSSProperties, type KeyboardEvent, useMemo, useRef, useState } fro
 import { WeakMark } from "@/components/WeakMark";
 import {
   MIN_WEEK_SCORED,
+  NO_REASON,
   type Polarity,
   SHARE_LEVELS,
   WEAK_NOTE,
@@ -12,6 +13,7 @@ import {
   aspectLabel,
   shareLevel,
   weeklyAspectShares,
+  withNoReason,
 } from "@/lib/aspects";
 import { formatCount, formatDate, formatShare } from "@/lib/series";
 import type { AspectSeries } from "@/lib/types";
@@ -74,8 +76,8 @@ function Readout({
         </>
       ) : (
         <>
-          <strong>{formatShare(share)}</strong> of {formatCount(week.n)} {noun} reviews mention{" "}
-          {inSentence(aspectLabel(code))}
+          <strong>{formatShare(share)}</strong> of {formatCount(week.n)} {noun} reviews{" "}
+          {code === NO_REASON ? "give no reason" : `mention ${inSentence(aspectLabel(code))}`}
         </>
       )}
       <span className="readout-week">Week of {formatDate(week.start)}</span>
@@ -84,7 +86,7 @@ function Readout({
 }
 
 export function AspectHeatmap({
-  aspects,
+  aspects: series,
   from,
   to,
   weak = [],
@@ -97,6 +99,7 @@ export function AspectHeatmap({
   const [polarity, setPolarity] = useState<Polarity>("neg");
   const [active, setActive] = useState<Cell | null>(null);
   const grid = useRef<HTMLDivElement>(null);
+  const aspects = useMemo(() => withNoReason(series), [series]);
   const weeks = useMemo(
     () => weeklyAspectShares(aspects, polarity, { from, to }),
     [aspects, polarity, from, to],
@@ -135,6 +138,10 @@ export function AspectHeatmap({
           <p className="chart-note">
             The share of each week&apos;s {noun} reviews that mention each aspect. Weeks with
             fewer than {MIN_WEEK_SCORED} scored {noun} reviews are hatched.
+            {aspects.codes.includes(NO_REASON) &&
+              ` The last row is the share that mentions none of them, such as “${
+                polarity === "neg" ? "bad" : "great"
+              } game”.`}
           </p>
         </figcaption>
 

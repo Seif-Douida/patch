@@ -14,19 +14,28 @@ clean-targets: ["target"]
 vars:
   # The patch classifier version whose labels feed core.fact_patch.
   classifier_version: rules-v3
-  # Aspect taxonomy v1 in its fixed order (patchpulse.labeling.taxonomy.ASPECTS, seeds/aspects.csv):
-  # the p_<code> and l_<code> columns of raw.review_aspect_score.
+  # Aspect taxonomy v2 in its fixed order (patchpulse.labeling.taxonomy.ASPECTS, seeds/aspects.csv):
+  # the p_<code> and l_<code> columns of raw.review_aspect_score. The scores given under v1 stay in
+  # that table and are never read (macros/aspect_changes.sql).
   aspects:
     - performance
     - stability_bugs
-    - gameplay_balance
+    - balance_difficulty
+    - gameplay_design
+    - enjoyment
     - content
+    - mods
     - monetization
     - online_servers
-    - story_world
+    - community
+    - story_characters
+    - graphics_sound
     - ux_controls
-    - platform_policy
-    - off_topic
+    - access_drm
+    - developer_trust
+  # Set by the nightly run on the one night after every review has a score in a new taxonomy: the
+  # two aspect tables are built from scratch, since they still hold the old one's aspects.
+  rebuild_aspects: false
   # Phase 3's index rules (design D1; patchpulse.retrieval.rules holds the same values): which
   # reviews Qdrant holds: a tracked game's, long enough (words, or characters where words aren't
   # spaced).

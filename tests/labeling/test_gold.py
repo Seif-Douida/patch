@@ -10,7 +10,7 @@ import pandas as pd
 import pytest
 
 from patchpulse.labeling.gold import EN, FR, choose_audit, sample_gold, split_dev_test
-from patchpulse.labeling.taxonomy import ASPECTS
+from patchpulse.labeling.taxonomy import V1_ASPECTS
 from patchpulse.models.cli import main
 from patchpulse.models.snapshot import Snapshot
 
@@ -66,8 +66,8 @@ def synthetic_snapshot(*, french_for_first_game: int = 60) -> Snapshot:
     return Snapshot(reviews=reviews, games=games, patches=patches)
 
 
-def test_taxonomy_matches_the_spec_order() -> None:
-    assert ASPECTS == SPEC_ORDER
+def test_octobers_taxonomy_matches_the_spec_order() -> None:
+    assert V1_ASPECTS == SPEC_ORDER
 
 
 def test_gold_counts_are_exact() -> None:

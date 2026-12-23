@@ -9,13 +9,12 @@ from pathlib import Path
 import joblib
 import numpy as np
 import pytest
-from toy_reviews import WORDS, toy_reviews
+from toy_reviews import SMALL_S0, WORDS, toy_reviews
 
 from patchpulse.labeling.taxonomy import ASPECTS
 from patchpulse.models.artifact import load_scorer
 from patchpulse.models.s0 import S0_FILE, S0Params, cjk_pieces, save_s0, train_s0
 
-TOY = S0Params()
 # Invented Chinese reviews, one aspect each: "the server dropped again" and
 # "badly optimised, stutters".
 CHINESE = {"online_servers": "服务器又掉线了", "performance": "优化太差很卡顿"}
@@ -55,8 +54,14 @@ def test_cjk_pieces_never_pair_across_a_break() -> None:
 def test_s0_builds_a_cjk_block_unless_switched_off() -> None:
     texts, labels = toy_reviews(200, seed=4)
 
-    assert list(_blocks(train_s0(texts, labels).pipeline)) == ["words", "chars", "cjk"]
-    assert list(_blocks(train_s0(texts, labels, params=S0Params(cjk=False)).pipeline)) == [
+    assert list(_blocks(train_s0(texts, labels, params=SMALL_S0).pipeline)) == [
+        "words",
+        "chars",
+        "cjk",
+    ]
+    assert list(
+        _blocks(train_s0(texts, labels, params=S0Params(hash_bits=12, cjk=False)).pipeline)
+    ) == [
         "words",
         "chars",
     ]
@@ -64,7 +69,7 @@ def test_s0_builds_a_cjk_block_unless_switched_off() -> None:
 
 def test_the_cjk_block_sees_only_cjk_text() -> None:
     texts, labels = toy_reviews(200, seed=5)
-    cjk = _blocks(train_s0(texts, labels).pipeline)["cjk"]
+    cjk = _blocks(train_s0(texts, labels, params=SMALL_S0).pipeline)["cjk"]
 
     rows = cjk.transform(["服务器", "server down"])  # type: ignore[attr-defined]
 
@@ -75,8 +80,8 @@ def test_the_cjk_block_sees_only_cjk_text() -> None:
 def test_a_saved_s0_with_cjk_pieces_reloads_and_scores_the_same(tmp_path: Path) -> None:
     """A saved model names `cjk_pieces` by its import path: renaming or moving it breaks them."""
     texts, labels = _with_chinese(*toy_reviews(200, seed=6))
-    model = train_s0(texts, labels)
-    save_s0(model, tmp_path, thresholds=np.full(10, 0.5), version="t")
+    model = train_s0(texts, labels, params=SMALL_S0)
+    save_s0(model, tmp_path, thresholds=np.full(len(ASPECTS), 0.5), version="t")
     sample = [*CHINESE.values(), "服务器卡顿", "server down"]
 
     reloaded = load_scorer(tmp_path)
@@ -90,7 +95,7 @@ def test_s0_learns_a_toy_multilabel_set() -> None:
     texts, labels = toy_reviews(400, seed=1)
     unseen, truth = toy_reviews(100, seed=2)
 
-    model = train_s0(texts, labels, params=TOY)
+    model = train_s0(texts, labels, params=S0Params())
     probs = model.predict_proba(unseen)
 
     assert probs.shape == (100, len(ASPECTS))
@@ -100,18 +105,21 @@ def test_s0_learns_a_toy_multilabel_set() -> None:
 def test_labels_must_cover_the_taxonomy() -> None:
     texts, labels = toy_reviews(40, seed=1)
 
-    with pytest.raises(ValueError, match="10 aspects"):
-        train_s0(texts, labels[:, :9], params=TOY)
+    with pytest.raises(ValueError, match="15 aspects"):
+        train_s0(texts, labels[:, :9])
 
 
 @pytest.mark.parametrize(
-    "params", [S0Params(), S0Params(cjk=False)], ids=["three-blocks", "champion-shape"]
+    "params", [SMALL_S0, S0Params(hash_bits=12, cjk=False)], ids=["three-blocks", "champion-shape"]
 )
 def test_scorer_accepts_odd_reviews(tmp_path: Path, params: S0Params) -> None:
     """Both today's S0 and the shipped two-block champion's shape (word and char blocks only)."""
     texts, labels = toy_reviews(200, seed=3)
     save_s0(
-        train_s0(texts, labels, params=params), tmp_path, thresholds=np.full(10, 0.5), version="t"
+        train_s0(texts, labels, params=params),
+        tmp_path,
+        thresholds=np.full(len(ASPECTS), 0.5),
+        version="t",
     )
     scorer = load_scorer(tmp_path)
     odd = [
@@ -135,7 +143,12 @@ def test_scorer_accepts_odd_reviews(tmp_path: Path, params: S0Params) -> None:
 def test_a_saved_s0_holds_no_words_from_its_reviews(tmp_path: Path) -> None:
     """ADR-021: S0 hashes its n-grams, so the model file keeps no vocabulary of review phrases."""
     texts, labels = toy_reviews(400, seed=7)
-    save_s0(train_s0(texts, labels), tmp_path, thresholds=np.full(10, 0.5), version="t")
+    save_s0(
+        train_s0(texts, labels, params=SMALL_S0),
+        tmp_path,
+        thresholds=np.full(len(ASPECTS), 0.5),
+        version="t",
+    )
 
     unpacked = pickle.dumps(joblib.load(tmp_path / S0_FILE))
 

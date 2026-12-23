@@ -41,7 +41,7 @@ from patchpulse.labeling.decisions import (
     DecisionError,
     DecisionUnavailableError,
 )
-from patchpulse.labeling.taxonomy import ASPECTS
+from patchpulse.labeling.taxonomy import V1_ASPECTS
 from patchpulse.labeling.teacher import ReviewIn, prompt_hash
 from patchpulse.labeling.teachers import MODELS_FILE, ModelConfig, load_model_config
 from patchpulse.models.metrics import macro_f1, paired_bootstrap_ci
@@ -69,7 +69,7 @@ Labels = Mapping[int, frozenset[str]]
 def dev_set(n: int = 40) -> tuple[list[ReviewIn], dict[int, frozenset[str]], dict[int, str]]:
     """Every aspect has gold positives, so a perfect labeller scores a macro-F1 of 1.0."""
     reviews = [ReviewIn(i, "Game", False, f"review {i} SENTINEL-D1-{i}") for i in range(1, n + 1)]
-    gold = {i: frozenset({ASPECTS[i % len(ASPECTS)]}) for i in range(1, n + 1)}
+    gold = {i: frozenset({V1_ASPECTS[i % len(V1_ASPECTS)]}) for i in range(1, n + 1)}
     languages = {i: "english" if i % 2 else "schinese" for i in range(1, n + 1)}
     return reviews, gold, languages
 

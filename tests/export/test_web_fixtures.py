@@ -22,9 +22,9 @@ def test_web_fixtures_match_the_exporter() -> None:
     }
 
     assert committed == expected
-    # Schema 2: the sample carries aspect counts and the model that made them.
+    # The sample carries aspect counts and the model that made them.
     index = json.loads(expected["index.json"])
-    assert index["schema_version"] == 4
+    assert index["schema_version"] == 5
     assert index["aspect_model"] is not None
     assert set(index["aspect_model"]["aspect_f1"]) == set(ASPECTS)
     for game in index["games"]:
@@ -32,6 +32,7 @@ def test_web_fixtures_match_the_exporter() -> None:
         aspects = json.loads(expected[f"games/{game['appid']}.json"])["aspects"]
         assert aspects["codes"] == list(ASPECTS)
         assert aspects["days"]
+        assert any(sum(day["none"]) for day in aspects["days"])
 
 
 def test_sample_data_is_invented_not_steam_data() -> None:

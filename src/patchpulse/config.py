@@ -65,10 +65,10 @@ class Settings(BaseSettings):
     # pp-nightly for one night only.
     monitor_budget_minutes: int = 2
     drift_drill: Literal["language_shift"] | None = None
-    # Phase 7 (design D3): the nightly teacher spot-check's budget (10 requests, tokens-bound).
-    spotcheck_budget_minutes: int = 4
-    # The friend's server (ADR-020, amended 19 Nov): the spot-check and the online judge ask it
-    # first, Google's Gemma when it's down. Its /v1 address is as secret as its key.
+    # Phase 7 (design D3): the nightly teacher spot-check's budget (100 requests, tokens-bound).
+    spotcheck_budget_minutes: int = 6
+    # The friend's server (ADR-020): the judge's Gemma chain asks it first, for when the nightly
+    # judge isn't a Decision model. Its /v1 address is as secret as its key.
     llm_server_url: str | None = None
     llm_server_key: SecretStr | None = None
     # Phase 7 (design D4): the online evals of the night's reports (the judge's requests).

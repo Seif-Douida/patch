@@ -22,18 +22,19 @@ from review_index import create_index_tables, index_row, write_target, write_tex
 from sqlalchemy import Connection, Engine, text
 from sqlalchemy.exc import ProgrammingError
 from tiny_encoder import write_tiny_embedder
-from toy_reviews import toy_reviews
+from toy_reviews import SMALL_S0, toy_reviews
 
 from patchpulse.agent.bundle import Bundle, load_bundle
 from patchpulse.agent.graph import ReportRequest
 from patchpulse.agent.report import Report
 from patchpulse.agent.store import latest_reports, write_report
-from patchpulse.config import Settings
+from patchpulse.config import Settings, SettingsError
 from patchpulse.db.engine import make_engine
 from patchpulse.db.migrate import upgrade_to_head
 from patchpulse.export.site import AspectModel
 from patchpulse.ingest.coverage import REREAD, start_of_day
 from patchpulse.ingest.patches import CLASSIFIER_VERSION
+from patchpulse.labeling.taxonomy import ASPECTS
 from patchpulse.models.artifact import record_metrics
 from patchpulse.models.s0 import save_s0, train_s0
 from patchpulse.pipeline import runner
@@ -48,9 +49,12 @@ from patchpulse.pipeline.runner import (
     HISTORY_RESERVE_S,
     NIGHT_RESERVE_S,
     NIGHT_SECONDS,
+    SCORE_RESERVE_S,
+    TOPICS_PENDING,
     PipelineError,
     run_history,
     run_nightly,
+    run_score,
 )
 from patchpulse.retrieval.embedders import CANDIDATES
 from patchpulse.retrieval.pin import pin_for, write_pin
@@ -534,7 +538,12 @@ def test_a_game_failing_in_a_history_run_keeps_the_others_progress(env: Env) -> 
 
 def toy_s0(directory: Path) -> Path:
     texts, labels = toy_reviews(200, seed=41)
-    save_s0(train_s0(texts, labels), directory, thresholds=np.full(10, 0.5), version="20261013T0")
+    save_s0(
+        train_s0(texts, labels, params=SMALL_S0),
+        directory,
+        thresholds=np.full(len(ASPECTS), 0.5),
+        version="20261013T0",
+    )
     return directory
 
 
@@ -572,6 +581,129 @@ def test_the_night_scores_its_reviews_between_backfill_and_dbt(env: Env, tmp_pat
     assert env.rows("SELECT COUNT(*) FROM raw.review_aspect_score")[0][0] == 10
     order = list(result.stages["durations_s"])
     assert order.index("backfill") < order.index("score") < order.index("dbt")
+
+
+class RecordingDbt:
+    """A dbt that only records what it was asked for."""
+
+    def __init__(self) -> None:
+        self.asked: list[list[str]] = []
+
+    def __call__(self, args: Any, **_: Any) -> DbtResult:
+        self.asked.append(list(args))
+        return DbtResult(0, {"success": 1})
+
+
+def old_taxonomy_site(env: Env, tmp_path: Path) -> Settings:
+    """The site as the first taxonomy left it: every review scored by its champion, and its
+    aspects in the site's table. Returns the settings of a night with the next model."""
+    settings = env.settings.model_copy(update={"model_dir": toy_s0(tmp_path / "model")})
+    env.run(settings=settings, dbt=ok_dbt, export=stub_export)
+    env.publisher.calls.clear()
+    env.publisher.resolved.clear()
+    with env.engine.begin() as connection:
+        connection.execute(
+            text(
+                "UPDATE raw.review_aspect_score SET model_version = 's0-old', p_enjoyment = NULL, "
+                "l_enjoyment = NULL, l_off_topic = 1; "
+                "CREATE TABLE mart.daily_aspect_share (aspect_key nvarchar(32) NOT NULL); "
+                "INSERT INTO mart.daily_aspect_share VALUES ('off_topic')"
+            )
+        )
+    return settings
+
+
+def test_the_site_waits_until_every_review_has_the_new_topics(env: Env, tmp_path: Path) -> None:
+    settings = old_taxonomy_site(env, tmp_path).model_copy(update={"score_budget_minutes": 0})
+    dbt, stages = RecordingDbt(), monitoring()
+
+    result = env.run(settings=settings, dbt=dbt, export=stub_export, **stages)
+
+    assert result.status == "succeeded"
+    assert dbt.asked == [["build", "--exclude", "bridge_review_aspect", "daily_aspect_share"]]
+    assert result.stages["waiting"] == "10 reviews are scored in the old topics only"
+    # The reviews are stored and covered; nothing the site or the API shows has moved.
+    assert coverage_of(env, GAME_A) == (FLOOR, NOW.replace(tzinfo=None))
+    assert env.publisher.calls == []
+    assert env.publisher.branches == []
+    assert stages["monitor"].deadlines == []
+    assert not {"effects", "index", "reports", "export"} & set(result.stages)
+    ((title, body),) = env.publisher.alerts
+    assert title == TOPICS_PENDING
+    assert "10 reviews" in body
+    (finding,) = env.rows(
+        "SELECT severity, detail FROM ops.data_quality_result WHERE check_name = 'topics_pending'"
+    )
+    assert (finding.severity, finding.detail) == ("warn", result.stages["waiting"])
+
+
+def test_the_site_waits_when_the_new_model_cant_score(env: Env, tmp_path: Path) -> None:
+    old_taxonomy_site(env, tmp_path)
+    with env.engine.begin() as connection:
+        connection.execute(text("DELETE FROM raw.review_aspect_score"))  # none left to wait for
+
+    result = env.run(dbt=ok_dbt, export=stub_export)  # no model
+
+    assert result.stages["waiting"] == "the reviews couldn't be scored tonight"
+    assert env.publisher.calls == []
+
+
+def test_the_night_that_finds_none_left_rebuilds_the_site(env: Env, tmp_path: Path) -> None:
+    settings = old_taxonomy_site(env, tmp_path)
+    dbt = RecordingDbt()
+
+    result = env.run(settings=settings, dbt=dbt, export=stub_export)
+
+    assert result.stages["score"]["scored"] == 10
+    assert dbt.asked == [["build", "--vars", "{rebuild_aspects: true}"]]
+    assert "waiting" not in result.stages
+    assert len(env.publisher.calls) == 1
+    assert TOPICS_PENDING in [title for title, _ in env.publisher.resolved]
+
+    # The next night is ordinary again: dbt has replaced the table.
+    with env.engine.begin() as connection:
+        connection.execute(text("UPDATE mart.daily_aspect_share SET aspect_key = 'performance'"))
+    env.run(settings=settings, dbt=dbt, export=stub_export)
+    assert dbt.asked[1:] == [["build"]]
+
+
+def score_only(env: Env, settings: Settings, **overrides: Any) -> Any:
+    return run_score(settings, engine=env.engine, **overrides)
+
+
+def test_a_score_run_scores_reviews_and_nothing_else(env: Env, tmp_path: Path) -> None:
+    # A new model's pass over the history, whatever the nightly's scoring budget is.
+    settings = old_taxonomy_site(env, tmp_path).model_copy(update={"score_budget_minutes": 0})
+    env.steam.requests.clear()
+
+    result = score_only(env, settings)
+
+    assert (result.stages["score"]["scored"], result.stages["score"]["remaining"]) == (10, 0)
+    assert env.steam.requests == []
+    assert env.publisher.calls == []
+    run = env.rows("SELECT TOP 1 kind, status FROM ops.pipeline_run ORDER BY run_id DESC")[0]
+    assert tuple(run) == ("score", "succeeded")
+
+
+def test_a_score_run_stops_before_the_job_is_killed(env: Env, tmp_path: Path) -> None:
+    settings = old_taxonomy_site(env, tmp_path)
+
+    result = score_only(env, settings, clock=LateClock(NIGHT_SECONDS - SCORE_RESERVE_S + 1))
+
+    assert (result.stages["score"]["scored"], result.stages["score"]["remaining"]) == (0, 10)
+
+
+def test_a_score_run_fails_when_it_cant_score(env: Env, tmp_path: Path) -> None:
+    broken = toy_s0(tmp_path / "broken")
+    (broken / "s0.joblib").write_bytes(b"not the model")
+
+    with pytest.raises(PipelineError, match="ArtifactError"):
+        score_only(env, env.settings.model_copy(update={"model_dir": broken}))
+    with pytest.raises(SettingsError, match="PP_MODEL_DIR"):
+        score_only(env, env.settings)
+
+    (run,) = env.rows("SELECT kind, status FROM ops.pipeline_run")
+    assert tuple(run) == ("score", "failed")
 
 
 def test_the_export_names_the_model_from_pp_model_dir(env: Env, tmp_path: Path) -> None:
@@ -1660,7 +1792,7 @@ def monitoring(
     from patchpulse.pipeline.spotcheck import SpotcheckOutcome
 
     return {
-        "spotcheck": FakeStage(spot or SpotcheckOutcome(200, 200, 0, None)),
+        "spotcheck": FakeStage(spot or SpotcheckOutcome(100, 100, 0, None)),
         "monitor": FakeStage(monitor or MonitorOutcome(ran=True)),
         "online_eval": FakeStage(online or OnlineOutcome(0, 0, False)),
     }
@@ -1675,9 +1807,9 @@ def test_the_new_stages_run_in_order(env: Env) -> None:
     names = ["score", "spotcheck", "dbt", "index", "monitor", "reports", "online_eval", "export"]
     assert [order.index(n) for n in names] == sorted(order.index(n) for n in names)
     assert result.stages["spotcheck"] == {
-        "drawn": 200,
-        "labeled": 200,
-        "failed_batches": 0,
+        "drawn": 100,
+        "labeled": 100,
+        "refused": 0,
         "stopped": None,
     }
 
@@ -1703,7 +1835,7 @@ def test_each_new_stage_stops_at_its_budget(env: Env) -> None:
     stages = monitoring()
     env.run(dbt=ok_dbt, export=stub_export, clock=lambda: 0.0, **stages)
 
-    assert stages["spotcheck"].deadlines == [4 * 60]
+    assert stages["spotcheck"].deadlines == [6 * 60]
     assert stages["monitor"].deadlines == [2 * 60]
 
 
@@ -1729,14 +1861,11 @@ def test_the_reports_stage_record_never_holds_its_runs(env: Env) -> None:
 
 
 def test_the_spotcheck_is_skipped_without_a_teacher(env: Env) -> None:
-    # The friend's server or Google's Gemma (ADR-020, amended 19 Nov); with neither, nothing to ask.
     settings = with_gemini(env.settings, gemini_api_key=None, spotcheck_budget_minutes=4)
 
     result = env.run(settings=settings, dbt=ok_dbt, export=stub_export)
 
-    assert result.stages["spotcheck"] == {
-        "skipped": "no teacher (PP_LLM_SERVER_URL and PP_LLM_SERVER_KEY, or PP_GEMINI_API_KEY)"
-    }
+    assert result.stages["spotcheck"] == {"skipped": "no teacher (PP_GEMINI_API_KEY unset)"}
 
 
 def test_retrain_reason() -> None:

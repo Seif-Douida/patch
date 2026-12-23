@@ -1,19 +1,15 @@
 """`patchpulse-ml reference` and `patchpulse-ml monitor` (Phase 7 Tasks 3 and 4): the drift
 reference and the threshold calibration, run on Seif's machine from the local snapshot.
 
-They read review text from `data/local` to score it, and print counts and numbers only.
-
-`reference build --teacher NAME` (ADR-025) re-measures the reference's teacher agreement against a
-Decisions labeller's labels on the silver holdout, asking Google only for the reviews it hasn't
-labelled yet (label cache). Seif runs it: it sends silver holdout reviews to Google's free tier.
+They read review text from `data/local` to score it, print counts and numbers only, and send
+nothing to a model.
 """
 
 from __future__ import annotations
 
 import argparse
 import logging
-import sys
-from collections.abc import Mapping, Sequence
+from collections.abc import Sequence
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -21,12 +17,12 @@ import numpy as np
 import pandas as pd
 from numpy.typing import NDArray
 
-from patchpulse.config import LabSettings, SettingsError
-from patchpulse.labeling.silver import Silver, load_silver
-from patchpulse.labeling.taxonomy import ASPECTS
+from patchpulse.config import LabSettings
+from patchpulse.labeling.silver_v2 import RANDOM
 from patchpulse.models.artifact import load_scorer
 from patchpulse.models.metrics import assessable_macro_f1
-from patchpulse.models.snapshot import Snapshot, load_snapshot
+from patchpulse.models.snapshot import load_snapshot
+from patchpulse.models.trainset_cli import labelled_reviews, only
 from patchpulse.monitoring.alerts import ALERTS_FILE
 from patchpulse.monitoring.calibrate import (
     calibrate,
@@ -43,9 +39,6 @@ from patchpulse.monitoring.reference import (
 )
 
 if TYPE_CHECKING:
-    from patchpulse.labeling.decisions import Decider, DecisionClient
-    from patchpulse.labeling.teacher import LabelRun
-    from patchpulse.labeling.teachers import ModelConfig
     from patchpulse.monitoring.vectors import QdrantVectors
 
 log = logging.getLogger("patchpulse.models.monitor")
@@ -58,14 +51,9 @@ def register(commands: Any) -> None:
         dest="reference_command", required=True
     )
     build = reference.add_parser(
-        "build", help=f"score silver with the champion; write {REFERENCE_FILE}"
+        "build", help=f"score the training reviews with the champion; write {REFERENCE_FILE}"
     )
     build.add_argument("--champion", type=Path, default=DEFAULT_CHAMPION)
-    build.add_argument(
-        "--teacher",
-        help="re-measure the teacher agreement against this Decisions model's labels on the "
-        "silver holdout (ADR-025); asks Google for the reviews not yet in the label cache",
-    )
     monitor = commands.add_parser("monitor", help="drift monitoring").add_subparsers(
         dest="monitor_command", required=True
     )
@@ -77,142 +65,44 @@ def register(commands: Any) -> None:
 
 def run(args: argparse.Namespace, settings: LabSettings) -> int:
     if args.command == "reference":
-        return _reference_build(settings, champion=args.champion, teacher=args.teacher)
+        return _reference_build(settings, champion=args.champion)
     if args.command == "monitor":
         return _calibrate(settings, champion=args.champion)
     raise ValueError(f"unknown command {args.command!r}")
 
 
-def reference_from_silver(
-    settings: LabSettings,
-    champion: Path,
-    *,
-    snapshot: Snapshot | None = None,
-    silver: Silver | None = None,
-    holdout_labels: Mapping[int, frozenset[str]] | None = None,
-    teacher_model: str | None = None,
-) -> Reference:
-    """The champion on the silver training set (its training data) and holdout (its agreement
-    with the teacher). With `holdout_labels` (another labeller's, by id), the agreement is with
-    those, on the holdout reviews they cover, and `teacher_model` names their labeller."""
-    snapshot = snapshot if snapshot is not None else load_snapshot(settings.data_dir)
-    silver = silver if silver is not None else load_silver(settings.data_dir)
+def reference_for(settings: LabSettings, champion: Path) -> Reference:
+    """The champion on its ordinary training reviews (its training data) and on the held-out ones
+    (its agreement with the teacher)."""
+    reviews = load_snapshot(settings.data_dir).reviews.set_index("review_id")
     scorer = load_scorer(champion)
-    reviews = snapshot.reviews.set_index("review_id")
-    train_ids = [int(i) for i in silver.train["review_id"]]
-    holdout_ids = [int(i) for i in silver.holdout["review_id"]]
-    texts = [str(reviews.at[i, "text"]) for i in train_ids]
-    probs = scorer.predict_proba(texts)
-    holdout_probs = scorer.predict_proba([str(reviews.at[i, "text"]) for i in holdout_ids])
-    predicted = scorer.labels(holdout_probs)
-    if holdout_labels is None:
-        truth = silver.holdout[list(ASPECTS)].to_numpy(dtype=bool)
-    else:
-        rows = [k for k, i in enumerate(holdout_ids) if i in holdout_labels]
-        truth = np.array(
-            [[code in holdout_labels[holdout_ids[k]] for code in ASPECTS] for k in rows],
-            dtype=bool,
-        ).reshape(len(rows), len(ASPECTS))
-        predicted = predicted[rows]
-    agreement = assessable_macro_f1(truth, predicted)
+    rows, everything = labelled_reviews(settings, reviews["text"])
+    ordinary = only(everything, (rows["split"] == "train") & (rows["source"] == RANDOM))
+    held = only(everything, rows["split"] == "holdout")
+    probs = scorer.predict_proba(ordinary.texts)
+    (teacher,) = set(rows["model"])
     return build_reference(
         model_version=scorer.artifact.version,
-        languages=[str(reviews.at[i, "language"]) for i in train_ids],
-        lengths=[len(t) for t in texts],
+        languages=[str(reviews.at[i, "language"]) for i in ordinary.ids],
+        lengths=[len(t) for t in ordinary.texts],
         labels=scorer.labels(probs),
         probs=probs,
         thresholds=np.asarray(scorer.artifact.cuts()),
-        ids=train_ids,
-        holdout_agreement=agreement,
-        teacher_model=teacher_model,
+        ids=ordinary.ids,
+        holdout_agreement=assessable_macro_f1(
+            held.labels, scorer.labels(scorer.predict_proba(held.texts))
+        ),
+        teacher_model=teacher,
     )
 
 
-def _decision_client(settings: LabSettings, config: ModelConfig) -> DecisionClient:
-    import httpx2
-
-    from patchpulse.labeling.decisions import DecisionClient
-    from patchpulse.labeling.limits import USAGE_FILE, RequestLimiter
-
-    if settings.gemini_api_key is None:
-        raise SettingsError("missing or invalid settings: PP_GEMINI_API_KEY")
-    limiter = RequestLimiter(config, state_path=settings.data_dir / USAGE_FILE)
-    key = settings.gemini_api_key.get_secret_value()
-    return DecisionClient(key, httpx2.Client(), limiter, config)
-
-
-def _label_holdout(
-    settings: LabSettings,
-    config: ModelConfig,
-    snapshot: Snapshot,
-    ids: Sequence[int],
-    decider: Decider | None,
-) -> tuple[dict[int, frozenset[str]], LabelRun]:
-    """Decision labels for the holdout reviews not yet cached; then every cached one, by id."""
-    from patchpulse.labeling.cache import TEACHER_CACHE_FILE, LabelCache
-    from patchpulse.labeling.decision_labeller import DecisionLabeller
-    from patchpulse.labeling.teacher import label_reviews_with, review_inputs
-
-    labeller = DecisionLabeller(
-        decider if decider is not None else _decision_client(settings, config)
-    )
-    cache = LabelCache(settings.data_dir / TEACHER_CACHE_FILE)
-    run = label_reviews_with(labeller, cache, review_inputs(snapshot, ids), model=config.cache_name)
-    found = cache.get_many(ids, model=config.cache_name, prompt_hash=labeller.prompt_hash())
-    return found, run
-
-
-def _reference_build(
-    settings: LabSettings,
-    *,
-    champion: Path,
-    teacher: str | None = None,
-    decider: Decider | None = None,
-    out: Path = REFERENCE_FILE,
-) -> int:
-    measured = ""
-    if teacher is None:
-        reference = reference_from_silver(settings, champion)
-    else:
-        from patchpulse.labeling.teachers import load_model_config
-        from patchpulse.pipeline.spotcheck import labeller_family
-
-        config = load_model_config().candidates.get(teacher)
-        if config is None or config.provider != "decisions":
-            print(
-                f"patchpulse-ml: --teacher names a decisions model in config/models.yaml "
-                f"(ADR-025), not {teacher!r}",
-                file=sys.stderr,
-            )
-            return 2
-        snapshot = load_snapshot(settings.data_dir)
-        silver = load_silver(settings.data_dir)
-        ids = [int(i) for i in silver.holdout["review_id"]]
-        labels, run = _label_holdout(settings, config, snapshot, ids, decider)
-        if run.stopped_for_quota or run.stopped_for_outage:
-            reason = "the daily quota ran out" if run.stopped_for_quota else "Google stayed down"
-            print(
-                f"patchpulse-ml: stopped ({reason}) with {len(labels)} of {len(ids)} holdout "
-                "reviews labelled; the labels so far are cached; run it again (after midnight "
-                "Pacific time for the quota)",
-                file=sys.stderr,
-            )
-            return 1
-        family = labeller_family(config.id)
-        reference = reference_from_silver(
-            settings,
-            champion,
-            snapshot=snapshot,
-            silver=silver,
-            holdout_labels=labels,
-            teacher_model=family,
-        )
-        measured = f", {family} labels on {len(labels)} of {len(ids)} reviews"
+def _reference_build(settings: LabSettings, *, champion: Path, out: Path = REFERENCE_FILE) -> int:
+    reference = reference_for(settings, champion)
     write_reference(reference, out)
     print(
-        f"{out}: model {reference.model_version}, {reference.n} training reviews, "
-        f"{len(reference.sample_ids)} sampled ids, teacher agreement (macro-F1 on the silver "
-        f"holdout{measured}) {reference.teacher_agreement_macro_f1:.3f}"
+        f"{out}: model {reference.model_version}, {reference.n} ordinary training reviews, "
+        f"{len(reference.sample_ids)} sampled ids, agreement with {reference.teacher_model} on the "
+        f"held-out reviews (macro-F1) {reference.teacher_agreement_macro_f1:.3f}"
     )
     return 0
 

@@ -15,13 +15,13 @@ describe("MethodNote", () => {
 
     const note = screen.getByText(/Aspects are detected by a model/);
     expect(note.textContent).toContain(
-      "Aspects are detected by a model (S0 20261012T223218Z, macro-F1 0.61 on our test set of " +
-        "English and French reviews)",
+      "Aspects are detected by a model (S0 20261012T223218Z, macro-F1 0.61 on English and " +
+        "French reviews labelled by an AI, not by people)",
     );
     const link = screen.getByRole("link", { name: "How the model was evaluated" });
     expect(link.getAttribute("href")).toBe(EVAL_REPORT_URL);
     expect(EVAL_REPORT_URL).toBe(
-      "https://github.com/Seif-Douida/patch/blob/main/reports/aspects/phase-2-eval.md",
+      "https://github.com/Seif-Douida/patch/blob/main/reports/aspects/topics-v2-model.md",
     );
   });
 

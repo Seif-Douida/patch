@@ -43,6 +43,7 @@ from patchpulse.agent.graph import (
 )
 from patchpulse.agent.prompts import PROMPT_VERSION
 from patchpulse.agent.report import ModelUse, public_copy
+from patchpulse.labeling.taxonomy import NO_REASON
 
 
 def test_a_nightly_report_runs_every_step_without_a_scope_call(tmp_path: Path) -> None:
@@ -70,12 +71,12 @@ def test_a_nightly_report_runs_every_step_without_a_scope_call(tmp_path: Path) -
 
 def spike_allowed(world: World, *, bomb: bool) -> World:
     """The fixture's 7-day estimate (a volume spike) allowed by the benchmark's verdict; with
-    `bomb`, every negative review from the patch on also mentions off-topic matters."""
+    `bomb`, no negative review from the patch on gives a reason."""
     data = game_data()
     if bomb:
         data = replace(data, aspects=tuple(
             replace(a, neg_mentions=a.neg_scored)
-            if a.aspect == "off_topic" and a.date >= PATCH_DAY else a
+            if a.aspect == NO_REASON and a.date >= PATCH_DAY else a
             for a in data.aspects
         ))  # fmt: skip
     bundle = make_bundle(data, other_game())
@@ -97,7 +98,7 @@ def test_a_review_bomb_keeps_the_patch_from_being_credited(tmp_path: Path) -> No
         (c2,) = [c for c in report.claims if c.claim_id == "c2"]
         return h["H1"].status, h["H1"].rule, h["H3"].status, c2.reworded
 
-    assert outcome(plain) == ("supported", "H1.gate_allows", "inconclusive", False)
+    assert outcome(plain) == ("supported", "H1.gate_allows", "rejected", False)
     assert outcome(bombed) == ("inconclusive", "H1.blocked.review_bomb", "supported", True)
 
 

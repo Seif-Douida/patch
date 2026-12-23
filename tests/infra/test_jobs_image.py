@@ -276,12 +276,13 @@ def test_the_retrain_data_imports_with_only_the_jobs_image_groups() -> None:
 def test_jobs_image_has_the_label_files_the_retrain_reads() -> None:
     runtime = (ROOT / "Dockerfile.jobs").read_text(encoding="utf-8").split("\nFROM ", 2)[2]
     ignore = (ROOT / ".dockerignore").read_text(encoding="utf-8").splitlines()
-    files = ("data/gold/sample.csv", "data/gold/labels_claude.csv", "data/silver/labels.csv")
-    for path in files:
+    gold = ("data/gold/v2/sample.csv", "data/gold/v2/labels_claude.csv")
+    training = "data/silver/v2/labels.csv"
+    for path in (*gold, training):
         assert f"!{path}" in ignore  # data/ stays out of the build context but for these
         assert (ROOT / path).is_file()
-    assert "COPY data/gold/sample.csv data/gold/labels_claude.csv ./data/gold/" in runtime
-    assert "COPY data/silver/labels.csv ./data/silver/labels.csv" in runtime
+    assert f"COPY {' '.join(gold)} ./data/gold/v2/" in runtime
+    assert f"COPY {training} ./{training}" in runtime
 
 
 def test_the_jobs_image_has_the_retrain_group_and_the_label_files() -> None:
@@ -292,7 +293,7 @@ def test_the_jobs_image_has_the_retrain_group_and_the_label_files() -> None:
     assert all("--group retrain" in line for line in syncs)
     runtime = text.split("\nFROM ", 2)[2]
     assert "import patchpulse.models.retrain" in runtime
-    assert "COPY data/silver/labels.csv ./data/silver/labels.csv" in runtime
+    assert "COPY data/silver/v2/labels.csv ./data/silver/v2/labels.csv" in runtime
     assert "COPY config ./config" in runtime  # config/retrain.yaml, the promotion rule
     # /app is root's and read-only to the app user, but for the two directories the retrain writes
     # (the model it registers, the reports it logs), made before the image drops to that user.

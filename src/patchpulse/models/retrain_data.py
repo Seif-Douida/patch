@@ -1,35 +1,42 @@
 """The retrain's data (Phase 7 design D5, plan Task 9), from git and SQL only.
 
-- **Train:** the silver set's training labels (`data/silver/labels.csv`: ids and labels, no text)
-  plus the teacher spot-check's labels outside the recent holdout (`raw.teacher_label`).
-- **Dev and test:** the gold set's committed files (`data/gold/`); dev tunes the thresholds, test
-  is reported only.
+- **Train:** the training set's labels (`data/silver/v2/labels.csv`: ids and labels, no text) plus
+  the teacher spot-check's outside the recent holdout (`raw.teacher_label`). `ordinary` marks the
+  reviews drawn at random, which tune the cuts; the ones picked for a rare aspect's words only
+  train.
+- **Holdout:** the training set's held-out reviews, labeled by the same teacher and never trained
+  on: what guards a promotion against a step back.
+- **Test:** Claude's labels (`data/gold/v2/`) with the weights that stand for ordinary reviews;
+  reported only.
 - **Recent:** the spot-check's holdout fifth (`is_holdout`) labeled in the last 8 weeks: what a
   promotion is decided on.
 
-Each review's text is its latest version in `raw.steam_review`, cleaned by the scorer as usual; a
-review no longer there is dropped and counted. Runs in the jobs image: no pandas.
+A spot-check label never trains when its review is in the test set or the holdout. Each review's
+text is its latest version in `raw.steam_review`, cleaned by the scorer as usual; a review no
+longer there is dropped and counted. Runs in the jobs image: no pandas.
 """
 
 from __future__ import annotations
 
 import csv
-from collections.abc import Iterable, Mapping, Sequence
-from dataclasses import dataclass, field
+from collections import Counter
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta
 from pathlib import Path
 
 import numpy as np
+from numpy.typing import NDArray
 from sqlalchemy import Connection, bindparam, text
 
 from patchpulse.labeling.taxonomy import ASPECTS, parse_aspects
 from patchpulse.models.split import Split
 from patchpulse.monitoring.store import read_teacher_labels
-from patchpulse.pipeline.spotcheck import is_holdout, labeller_family
+from patchpulse.pipeline.spotcheck import is_holdout
 
-SILVER_LABELS = Path("data") / "silver" / "labels.csv"
-GOLD_DIR = Path("data") / "gold"
-SILVER_COLUMNS = ("review_id", "aspects", "split", "model", "prompt_hash")
+TRAINING_LABELS = Path("data") / "silver" / "v2" / "labels.csv"  # `patchpulse-ml trainset export`
+TEST_DIR = Path("data") / "gold" / "v2"  # `patchpulse-ml testset`
+RANDOM = "random"  # the training file's `source` for a review drawn at random (silver_v2.RANDOM)
 RECENT_WEEKS = 8
 _ID_BATCH = 1_000
 
@@ -47,25 +54,16 @@ WHERE r.recommendation_id IN :ids
 @dataclass(frozen=True)
 class RetrainData:
     train: Split
-    dev: Split
+    ordinary: NDArray[np.bool_]  # which training reviews were drawn at random
+    holdout: Split
     test: Split
+    test_weights: NDArray[np.float64]
+    test_groups: NDArray[np.str_]
     recent: Split
     languages: dict[str, list[str]]  # split name -> each review's language, in the split's order
     missing: int  # labeled reviews no longer in SQL, dropped
     teachers: dict[str, int]  # training labels per teacher model
-    # Each recent-holdout row's labeller family, in `recent`'s order (ADR-025)
-    recent_labellers: list[str] = field(default_factory=list)
-
-
-def write_silver_csv(rows: Iterable[Mapping[str, object]], path: Path = SILVER_LABELS) -> int:
-    """The silver labels as committed: one row per review, sorted by id."""
-    ordered = sorted(rows, key=lambda row: int(str(row["review_id"])))
-    path.parent.mkdir(parents=True, exist_ok=True)
-    with path.open("w", encoding="utf-8", newline="") as handle:
-        writer = csv.DictWriter(handle, fieldnames=SILVER_COLUMNS, lineterminator="\n")
-        writer.writeheader()
-        writer.writerows({column: row[column] for column in SILVER_COLUMNS} for row in ordered)
-    return len(ordered)
+    recent_labellers: list[str]  # each recent row's teacher model, in `recent`'s order
 
 
 def _read_csv(path: Path) -> list[dict[str, str]]:
@@ -102,56 +100,57 @@ def load_retrain_data(
     connection: Connection,
     *,
     today: date,
-    silver_csv: Path = SILVER_LABELS,
-    gold_dir: Path = GOLD_DIR,
+    training_labels: Path = TRAINING_LABELS,
+    test_dir: Path = TEST_DIR,
 ) -> RetrainData:
-    silver = _read_csv(silver_csv)
-    silver_train = [
-        (int(r["review_id"]), parse_aspects(r["aspects"])) for r in silver if r["split"] == "train"
-    ]
-    teachers: dict[str, int] = {}
-    for row in silver:
-        if row["split"] == "train":
-            teachers[row["model"]] = teachers.get(row["model"], 0) + 1
+    rows = _read_csv(training_labels)
+    labeled = {int(r["review_id"]): parse_aspects(r["aspects"]) for r in rows}
+    holdout = sorted(int(r["review_id"]) for r in rows if r["split"] == "holdout")
+    train = {i: aspects for i, aspects in labeled.items() if i not in set(holdout)}
+    ordinary = {int(r["review_id"]) for r in rows if r["source"] == RANDOM}
+    teachers = Counter(r["model"] for r in rows if r["split"] == "train")
 
-    spot = read_teacher_labels(connection, source="spotcheck")
-    spot_train = [
-        (s.recommendation_id, s.aspects) for s in spot if not is_holdout(s.recommendation_id)
-    ]
-    for label in spot:
-        if not is_holdout(label.recommendation_id):
-            teachers[label.model] = teachers.get(label.model, 0) + 1
-    since = datetime.combine(today - timedelta(weeks=RECENT_WEEKS), time())
-    recent = read_teacher_labels(connection, source="spotcheck", since=since)
-    recent_holdout = sorted(
-        (s.recommendation_id, s.aspects) for s in recent if is_holdout(s.recommendation_id)
-    )
-    recent_family = {s.recommendation_id: labeller_family(s.model) for s in recent}
-
-    sample = _read_csv(gold_dir / "sample.csv")
-    gold = {
+    sample = {int(r["review_id"]): r for r in _read_csv(test_dir / "sample.csv")}
+    claude = {
         int(r["review_id"]): parse_aspects(r["aspects"])
-        for r in _read_csv(gold_dir / "labels_claude.csv")
+        for r in _read_csv(test_dir / "labels_claude.csv")
     }
-    dev = sorted(
-        (int(r["review_id"]), gold[int(r["review_id"])]) for r in sample if r["split"] == "dev"
-    )
-    test = sorted(
-        (int(r["review_id"]), gold[int(r["review_id"])]) for r in sample if r["split"] == "test"
-    )
 
-    train = sorted(dict([*silver_train, *spot_train]).items())
-    wanted = [rid for rid, _ in [*train, *dev, *test, *recent_holdout]]
-    texts = _texts(connection, wanted)
-    named = (("train", train), ("dev", dev), ("test", test), ("recent", recent_holdout))
-    splits = {name: _split(rows, texts) for name, rows in named}
+    # An edited review can be drawn as new, whichever set its older version is in.
+    reserved = {*holdout, *sample}
+    for label in read_teacher_labels(connection, source="spotcheck"):
+        rid = label.recommendation_id
+        if rid not in reserved and not is_holdout(rid):
+            train[rid] = label.aspects
+            ordinary.add(rid)
+            teachers[label.model] += 1
+    since = datetime.combine(today - timedelta(weeks=RECENT_WEEKS), time())
+    recent = {
+        label.recommendation_id: label
+        for label in read_teacher_labels(connection, source="spotcheck", since=since)
+        if is_holdout(label.recommendation_id)
+    }
+
+    named = {
+        "train": sorted(train.items()),
+        "holdout": [(i, labeled[i]) for i in holdout],
+        "test": [(i, claude[i]) for i in sorted(sample)],
+        "recent": [(i, label.aspects) for i, label in sorted(recent.items())],
+    }
+    wanted = {rid for labels in named.values() for rid, _ in labels}
+    texts = _texts(connection, sorted(wanted))
+    splits = {name: _split(labels, texts) for name, labels in named.items()}
+    test = splits["test"][0]
     return RetrainData(
         train=splits["train"][0],
-        dev=splits["dev"][0],
-        test=splits["test"][0],
+        ordinary=np.array([i in ordinary for i in splits["train"][0].ids], dtype=bool),
+        holdout=splits["holdout"][0],
+        test=test,
+        test_weights=np.array([float(sample[i]["weight"]) for i in test.ids]),
+        test_groups=np.array([sample[i]["group"] for i in test.ids], dtype=str),
         recent=splits["recent"][0],
         languages={name: langs for name, (_, langs) in splits.items()},
-        missing=len(set(wanted) - set(texts)),
+        missing=len(wanted - set(texts)),
         teachers=dict(sorted(teachers.items())),
-        recent_labellers=[recent_family[rid] for rid in splits["recent"][0].ids],
+        recent_labellers=[recent[i].model for i in splits["recent"][0].ids],
     )

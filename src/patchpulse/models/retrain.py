@@ -1,13 +1,12 @@
 """`patchpulse-pipeline retrain`: pp-retrain's run (Phase 7 design D5).
 
-1. The data: silver and spot-check training labels, gold dev and test, the recent holdout
-   (`retrain_data`), with each review's text from SQL.
-2. A new S0, trained as in Phase 2: thresholds tuned on gold dev, its out-of-fold macro-F1 the
-   number it is compared on.
-3. Both models scored on the same reviews: the recent holdout, gold dev out of fold (the champion
-   through the same procedure, which reproduces its recorded value) and gold test (reported only;
-   the challenger's scores go into its model.json, where the site reads them). The challenger's
-   reviews a second are timed on one thread.
+1. The data: the training set's and the spot-check's labels, the held-out training reviews, the test
+   set, the recent holdout (`retrain_data`), with each review's text from SQL.
+2. A new S0, trained as the champion was (`topics_train`): its cuts tuned on the ordinary training
+   reviews, each scored by a model that hadn't seen it. That is six trainings, one after another.
+3. Both models scored on the same reviews: the recent holdout, the held-out training reviews and the
+   test set (reported only; the challenger's scores go into its model.json, where the site reads
+   them). The challenger's reviews a second are timed on one thread.
 4. The promotion rule (`promotion.decide_promotion`, `config/retrain.yaml`).
 5. One MLflow run in `retraining`: ids hashes and counts, versions, the metrics, tags `decision`
    and `execution`; the table, the challenger's drift reference and the result as reports.
@@ -44,32 +43,26 @@ from patchpulse.models.artifact import (
     sha256_file,
 )
 from patchpulse.models.champion import register_challenger
-from patchpulse.models.evaluate import (
-    EVAL_SEED,
-    GoldSet,
-    Outputs,
-    recorded_scores,
-    score_model,
-)
-from patchpulse.models.metrics import assessable_macro_f1, macro_f1
+from patchpulse.models.metrics import assessable_macro_f1
 from patchpulse.models.promotion import (
     Decision,
     PairedSet,
     PromotionRule,
     RetrainResult,
     decide_promotion,
-    gold_test_check,
+    recorded_check,
     reference_check,
     render_table,
     result_json,
     with_check,
 )
 from patchpulse.models.retrain_data import RetrainData, load_retrain_data
-from patchpulse.models.s0 import S0Params, save_s0, train_s0
+from patchpulse.models.s0 import S0Params
 from patchpulse.models.split import Split
 from patchpulse.models.text import CLEANING_VERSION
-from patchpulse.models.thresholds import CV_FOLDS, CV_SEED, score_on_dev
+from patchpulse.models.topics_train import FOLD_SEED, FOLDS, train_aspect_model
 from patchpulse.models.tracking import log_ids_hash, log_report, tracking_run
+from patchpulse.models.weighted_scores import AspectScores, recorded_scores, score_aspects
 from patchpulse.monitoring.reference import build_reference, write_reference
 from patchpulse.monitoring.store import MetricRow, write_metrics
 from patchpulse.pipeline.spotcheck import current_labeller
@@ -78,7 +71,6 @@ RETRAIN_EXPERIMENT = "retraining"
 REPORTS_DIR = Path("reports") / "retrain"
 SPEED_REVIEWS = 2000  # timed on one thread, after a short warm-up
 EXECUTION_ENV = "CONTAINER_APP_JOB_EXECUTION_NAME"  # set by Container Apps in each execution
-MIN_DEV = CV_FOLDS  # out-of-fold thresholds need a review per fold at least
 
 log = logging.getLogger(__name__)
 
@@ -101,37 +93,34 @@ def _labels(scorer: Scorer, split: Split) -> np.ndarray:
     return scorer.labels(scorer.predict_proba(split.texts))
 
 
-def _test_f1(scorer: Scorer, test: Split) -> float:
-    return macro_f1(test.labels, _labels(scorer, test)) if test.ids else float("nan")
-
-
-def _record_test_scores(model_dir: Path, scorer: Scorer, data: RetrainData) -> float:
-    """The challenger's gold-test scores, into its model.json before it is registered (its pin
-    covers them); its macro-F1, or NaN without gold test reviews (`gold_test_check` then fails)."""
-    test = data.test
-    if not test.ids:
-        return float("nan")
-    gold = GoldSet("test", test.ids, test.labels, data.languages["test"])
-    scored = score_model(gold, "s0", Outputs(_labels(scorer, test)), seed=EVAL_SEED)
-    record_metrics(model_dir, recorded_scores(scored))
-    return scored.macro_f1
+def _test_scores(scorer: Scorer, data: RetrainData) -> AspectScores | None:
+    """How a model does on the test set, as `trainset report` measures the first one; None without
+    test reviews."""
+    if not data.test.ids:
+        return None
+    return score_aspects(
+        data.test.labels,
+        _labels(scorer, data.test),
+        weights=data.test_weights,
+        groups=data.test_groups,
+    )
 
 
 def labeller_agreement(
-    y_true: np.ndarray, predicted: np.ndarray, families: Sequence[str], labeller: str
+    y_true: np.ndarray, predicted: np.ndarray, labellers: Sequence[str], labeller: str
 ) -> float:
     """Assessable macro-F1 on `labeller`'s rows only (ADR-025); NaN when it has none."""
-    rows = np.asarray([family == labeller for family in families], dtype=bool)
+    rows = np.asarray([name == labeller for name in labellers], dtype=bool)
     if not rows.any():
         return float("nan")
     return assessable_macro_f1(y_true[rows], predicted[rows])
 
 
 def _check(data: RetrainData) -> None:
-    if not data.train.ids:
-        raise RetrainError("no training labels found")
-    if len(data.dev.ids) < MIN_DEV:
-        raise RetrainError(f"gold dev has {len(data.dev.ids)} reviews; need {MIN_DEV}")
+    if data.ordinary.sum() < FOLDS:
+        raise RetrainError(f"{data.ordinary.sum()} ordinary training reviews; need {FOLDS}")
+    if not data.holdout.ids:
+        raise RetrainError("no held-out training reviews found")
 
 
 def run_retrain(
@@ -149,25 +138,28 @@ def run_retrain(
         data = load_retrain_data(connection, today=today)
     _check(data)
     log.info(
-        "retrain: %d training labels, %d dev, %d test, %d recent; %d no longer in SQL",
+        "retrain: %d training labels, %d held out, %d test, %d recent; %d no longer in SQL",
         len(data.train.ids),
-        len(data.dev.ids),
+        len(data.holdout.ids),
         len(data.test.ids),
         len(data.recent.ids),
         data.missing,
     )
 
     params = S0Params()
-    started = time.perf_counter()
-    model = train_s0(data.train.texts, data.train.labels, params=params)
-    train_seconds = time.perf_counter() - started
-    dev = score_on_dev(data.dev, model.predict_proba(data.dev.texts))
     version = new_version(clock())
     model_dir = out_dir / f"s0-{version}"
-    artifact = save_s0(model, model_dir, thresholds=dev.thresholds, version=version)
+    started = time.perf_counter()
+    trained = train_aspect_model(
+        data.train, scored=data.ordinary, model_dir=model_dir, version=version, params=params
+    )
+    train_seconds = time.perf_counter() - started
     challenger = load_scorer(model_dir)  # through its checksums, as the jobs image will load it
 
-    champion_dev = score_on_dev(data.dev, champion.predict_proba(data.dev.texts)).cv_macro_f1
+    held_champion, held_challenger = (
+        assessable_macro_f1(data.holdout.labels, _labels(scorer, data.holdout))
+        for scorer in (champion, challenger)
+    )
     speed = reviews_per_second(challenger, data.train.texts)
     recent = PairedSet(
         y_true=data.recent.labels,
@@ -184,18 +176,20 @@ def run_retrain(
     )
     decision = decide_promotion(
         recent,
-        dev_champion=champion_dev,
-        dev_challenger=dev.cv_macro_f1,
+        holdout_champion=held_champion,
+        holdout_challenger=held_challenger,
         reviews_per_second=speed,
         rule=rule,
     )
-    decision = with_check(decision, gold_test_check(len(data.test.ids)))
+    decision = with_check(decision, recorded_check(len(data.test.ids)))
     decision = with_check(decision, reference_check(agreement, labeller))
-    test_champion = _test_f1(champion, data.test)
-    test_challenger = _record_test_scores(model_dir, challenger, data)
+    test_champion, test_challenger = _test_scores(champion, data), _test_scores(challenger, data)
+    if test_challenger is not None:
+        # Into its model.json before it is registered: its pin covers them.
+        record_metrics(model_dir, recorded_scores(test_challenger))
     counts = {
         "train": len(data.train.ids),
-        "dev": len(data.dev.ids),
+        "holdout": len(data.holdout.ids),
         "test": len(data.test.ids),
         "recent": len(data.recent.ids),
         "missing": data.missing,
@@ -204,20 +198,23 @@ def run_retrain(
         decision,
         champion_version=champion_artifact.version,
         challenger_version=version,
-        test_champion=test_champion,
-        test_challenger=test_challenger,
+        test_champion=_macro(test_champion),
+        test_challenger=_macro(test_challenger),
         counts=counts,
     )
 
-    train_probs = challenger.predict_proba(data.train.texts)
+    # The reference stands for ordinary reviews: the picked ones would pass for a drift.
+    ordinary = np.flatnonzero(data.ordinary)
+    texts = [data.train.texts[i] for i in ordinary]
+    probs = challenger.predict_proba(texts)
     reference = build_reference(
         model_version=version,
-        languages=data.languages["train"],
-        lengths=[len(text) for text in data.train.texts],
-        labels=challenger.labels(train_probs),
-        probs=train_probs,
-        thresholds=dev.thresholds,
-        ids=data.train.ids,
+        languages=[data.languages["train"][i] for i in ordinary],
+        lengths=[len(text) for text in texts],
+        labels=challenger.labels(probs),
+        probs=probs,
+        thresholds=np.asarray(challenger.artifact.cuts()),
+        ids=[data.train.ids[i] for i in ordinary],
         # The weekly agreement is the spot-check teacher's on new reviews; the recent holdout is
         # the same teacher on held-out ones. 0 when there is none: reference_check then fails.
         holdout_agreement=0.0 if np.isnan(agreement) else agreement,
@@ -233,10 +230,10 @@ def run_retrain(
     metrics: dict[str, float] = {
         "champion.recent_macro_f1": _finite(decision.checks[0].champion),
         "challenger.recent_macro_f1": _finite(decision.checks[0].challenger),
-        "champion.dev_cv_macro_f1": champion_dev,
-        "challenger.dev_cv_macro_f1": dev.cv_macro_f1,
-        "champion.test_macro_f1": test_champion,
-        "challenger.test_macro_f1": test_challenger,
+        "champion.holdout_macro_f1": held_champion,
+        "challenger.holdout_macro_f1": held_challenger,
+        "champion.test_macro_f1": _macro(test_champion),
+        "challenger.test_macro_f1": _macro(test_challenger),
         "challenger.reviews_per_second": speed,
         "challenger.train_seconds": train_seconds,
         "challenger.teacher_agreement_macro_f1": reference.teacher_agreement_macro_f1,
@@ -249,13 +246,14 @@ def run_retrain(
         "champion_family": champion_artifact.family,
         "taxonomy_version": TAXONOMY_VERSION,
         "cleaning_version": CLEANING_VERSION,
-        "cv_folds": CV_FOLDS,
-        "cv_seed": CV_SEED,
+        "folds": FOLDS,
+        "fold_seed": FOLD_SEED,
+        "tuned_on": trained.tuned_on,
         "missing": data.missing,
         "today": today.isoformat(),
         **{f"teacher.{name}": n for name, n in data.teachers.items()},
         **{f"rule.{name}": value for name, value in rule.model_dump().items()},
-        **{f"file_sha256.{name}": digest for name, digest in artifact.files.items()},
+        **{f"file_sha256.{name}": digest for name, digest in trained.artifact.files.items()},
         "word_ngrams": params.word_ngrams,
         "char_ngrams": params.char_ngrams,
         "hash_bits": params.hash_bits,
@@ -269,7 +267,7 @@ def run_retrain(
     with tracking_run(
         RETRAIN_EXPERIMENT, params=record, tags=tags, run_name=f"s0-{version}"
     ) as run:
-        for name in ("train", "dev", "test", "recent"):
+        for name in ("train", "holdout", "test", "recent"):
             log_ids_hash(name, getattr(data, name).ids)
         mlflow.log_metrics({k: v for k, v in metrics.items() if not np.isnan(v)})
         log_report(table_path)
@@ -307,6 +305,10 @@ def _record_decision(engine: Engine, decision: Decision, *, today: date, recent:
     row = MetricRow("retrain", f"decision.{word}", "run", today, today, gain, None, None, recent)
     with engine.begin() as connection:
         write_metrics(connection, [row], run_id=None)
+
+
+def _macro(scores: AspectScores | None) -> float:
+    return float("nan") if scores is None else scores.macro_f1
 
 
 def _finite(value: float | None) -> float:

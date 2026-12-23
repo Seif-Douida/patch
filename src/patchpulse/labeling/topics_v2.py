@@ -1,12 +1,10 @@
-"""Topics v2 (approved 22 Dec 2026): the 15 topics that will replace taxonomy v1's ten aspects.
-
-Until the switch, `taxonomy.py` stays the list every model, table and page uses; this module holds
-what the pilot, the new test set and the new training set are labelled with. Two lists:
+"""How the 15 topics were agreed on (22 Dec 2026), and what a Decision model is asked about them.
 
 - `PILOT_ASKED`, the 14 questions of prompt d2, frozen with it: the pilot was labelled with them.
-- `TOPICS`, prompt d3's 15. After the pilot, gameplay stays in two halves; `off_topic` is gone (the
-  labellers couldn't tell a joke from a review with no topic, and nothing needed it);
-  `community` and `enjoyment` are new. A review with none of the 15 has no topic.
+- `TOPICS`, the taxonomy's 15 and prompt d3's. After the pilot, gameplay stays in two halves;
+  `off_topic` is gone (the labellers couldn't tell a joke from a review with no topic, and nothing
+  needed it); `community` and `enjoyment` are new. A review with none of the 15 has no topic.
+- Prompt d4 made the labels the model learns from, and makes the nightly spot-check's.
 
 A `DecisionPrompt` is what a Decision model is asked. Its digest names the stored probabilities;
 the cut-off isn't part of it, because a cut-off is applied to them afterwards.
@@ -26,6 +24,7 @@ from patchpulse.labeling.decision_labeller import (
     decision_prompt_hash,
     load_decision_prompt,
 )
+from patchpulse.labeling.taxonomy import ASPECTS
 from patchpulse.labeling.teacher import ReviewIn, resolve_off_topic
 from patchpulse.models.text import CLEANING_VERSION, clean_text
 
@@ -45,40 +44,7 @@ PILOT_ASKED: tuple[str, ...] = (
     "developer_trust",
     "off_topic",
 )
-TOPICS: tuple[str, ...] = (
-    "performance",
-    "stability_bugs",
-    *HALVES,
-    "enjoyment",
-    "content",
-    "mods",
-    "monetization",
-    "online_servers",
-    "community",
-    "story_characters",
-    "graphics_sound",
-    "ux_controls",
-    "access_drm",
-    "developer_trust",
-)
-# As the site and the labelling app call them (agreed with Seif, 22 Dec 2026).
-TOPIC_NAMES: dict[str, str] = {
-    "performance": "Performance",
-    "stability_bugs": "Stability and bugs",
-    "balance_difficulty": "Balance and difficulty",
-    "gameplay_design": "Gameplay and level design",
-    "enjoyment": "Fun and enjoyment",
-    "content": "Content",
-    "mods": "Mods",
-    "monetization": "Monetization",
-    "online_servers": "Online and servers",
-    "community": "Community and co-op",
-    "story_characters": "Story and characters",
-    "graphics_sound": "Graphics and sound",
-    "ux_controls": "UX and controls",
-    "access_drm": "Access and DRM",
-    "developer_trust": "Developer trust",
-}
+TOPICS = ASPECTS
 # Where Decision 2's answers to prompt d4 become a yes: the pilot's second and third rounds.
 TEACHER_CUTOFF = 0.45
 TEACHER_OWN_CUTOFFS: dict[str, float] = {"enjoyment": 0.15, "community": 0.2}
@@ -148,6 +114,12 @@ def labels_at(
     return resolve_off_topic(
         frozenset(code for code, p in scores.items() if p >= cutoffs.get(code, cutoff))
     )
+
+
+def teacher_rule_hash() -> str:
+    """Names the nightly spot-check's labels: it changes with prompt d4 or a cut-off."""
+    rule = [prompt_d4().digest, TEACHER_CUTOFF, sorted(TEACHER_OWN_CUTOFFS.items())]
+    return hashlib.sha256(json.dumps(rule).encode()).hexdigest()
 
 
 def teacher_labels(scores: Mapping[str, float]) -> frozenset[str]:

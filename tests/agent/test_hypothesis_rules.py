@@ -12,9 +12,10 @@ import pytest
 from agent_fixtures import estimate
 
 from patchpulse.agent.gate import causal_gate
-from patchpulse.agent.rules import CoreEvidence, HypothesisResult, decide
+from patchpulse.agent.rules import H3_SIGNALS, CoreEvidence, HypothesisResult, decide
 from patchpulse.causal.config import CausalConfig
 from patchpulse.causal.store import StoredEstimate
+from patchpulse.labeling.taxonomy import NO_REASON
 
 CONFIG = CausalConfig("its", "e2", "ab" * 32, validated=True)
 
@@ -39,9 +40,19 @@ def period(
     }
 
 
-def off_topic(change: float | None, lo: float | None, hi: float | None) -> dict[str, Any]:
-    side = {"change": change, "lo90": lo, "hi90": hi}
-    return {"aspects": {"off_topic": {"negative": side, "positive": side}}}
+def shares(**moved: tuple[float | None, float | None, float | None]) -> dict[str, Any]:
+    """The aspect breakdown, with each H3 signal's change among negative reviews and its range:
+    quiet unless given."""
+
+    def side(signal: str) -> dict[str, Any]:
+        change, lo, hi = moved.get(signal, (0.5, -3.0, 4.0))
+        return {"negative": {"change": change, "lo90": lo, "hi90": hi}}
+
+    aspects = {signal: side(signal) for signal in H3_SIGNALS if signal != NO_REASON}
+    return {"aspects": aspects, NO_REASON: side(NO_REASON)}
+
+
+RISEN = (24.0, 15.0, 33.0)  # its low end just reaches the bar
 
 
 def split(
@@ -59,7 +70,7 @@ QUIET = CoreEvidence(
     window=period(200, 40),
     baseline=period(800, 160),
     near_start=period(150, 30),
-    aspects=off_topic(0.5, -3.0, 4.0),
+    aspects=shares(),
     decomposition=split(0.4, (-1.5, 2.3), 0.1, (-0.4, 0.6)),
 )
 
@@ -112,10 +123,10 @@ def test_h1_isnt_supported_during_a_review_bomb() -> None:
     report credited the patch with the Turkish review bomb that came a week after it)."""
     allowing = replace(CONFIG, spike_causal_ok=True)
     bomb = replace(
-        QUIET, estimate=row(-14.0, -9.0, flags=("volume_spike",)), aspects=off_topic(6.0, 2.0, 10.0)
+        QUIET, estimate=row(-14.0, -9.0, flags=("volume_spike",)), aspects=shares(no_reason=RISEN)
     )
 
-    assert status(bomb, "H3", allowing) == ("supported", "H3.spike_and_off_topic")
+    assert status(bomb, "H3", allowing) == ("supported", "H3.big_rise")
     assert status(bomb, "H1", allowing) == ("inconclusive", "H1.blocked.review_bomb")
     assert status(replace(bomb, aspects=QUIET.aspects), "H1", allowing) == (
         "supported",
@@ -149,21 +160,34 @@ def test_h2_a_price_change_or_sale() -> None:
     assert status(small_rise, "H2") == ("inconclusive", "H2.mix_steady")
 
 
-def test_h3_off_topic_reviews_or_a_review_bomb() -> None:
+@pytest.mark.parametrize("signal", H3_SIGNALS)
+@pytest.mark.parametrize("flags", [(), ("volume_spike",)])
+def test_h3_a_big_rise_in_any_signal_is_a_review_bomb(signal: str, flags: tuple[str, ...]) -> None:
+    # With or without a burst of reviews: Baldur's Gate 3's bomb (December 2024) had none.
+    evidence = replace(
+        QUIET, estimate=row(-1.0, 1.5, flags=flags), aspects=shares(**{signal: RISEN})
+    )
+
+    assert status(evidence, "H3") == ("supported", "H3.big_rise")
+    assert status(replace(evidence, estimate=None), "H3") == ("supported", "H3.big_rise")
+
+
+def test_h3_a_small_rise_isnt_one() -> None:
     spike = row(-1.0, 1.5, flags=("volume_spike",))
-    risen = off_topic(6.0, 2.0, 10.0)
-    assert status(replace(QUIET, estimate=spike, aspects=risen), "H3") == (
-        "supported",
-        "H3.spike_and_off_topic",
+    # The largest rise of an ordinary incident: Helldivers 2, September 2025.
+    ordinary = shares(developer_trust=(10.4, 7.3, 13.4))
+    assert status(QUIET, "H3") == ("rejected", "H3.no_big_rise")
+    assert status(replace(QUIET, estimate=spike, aspects=ordinary), "H3") == (
+        "rejected",
+        "H3.no_big_rise",
     )
-    assert status(QUIET, "H3") == ("rejected", "H3.neither")
-    assert status(replace(QUIET, estimate=spike), "H3") == ("inconclusive", "H3.one_moved")
-    assert status(replace(QUIET, aspects=risen), "H3") == ("inconclusive", "H3.one_moved")
-    assert status(replace(QUIET, estimate=None), "H3") == ("inconclusive", "H3.unknown")
-    assert status(replace(QUIET, aspects=off_topic(None, None, None)), "H3") == (
-        "inconclusive",
-        "H3.unknown",
-    )
+
+
+def test_h3_too_few_reviews_to_tell() -> None:
+    few = shares(no_reason=(18.0, 4.0, 31.0))
+    assert status(replace(QUIET, aspects=few), "H3") == ("inconclusive", "H3.wide_range")
+    none = shares(**dict.fromkeys(H3_SIGNALS, (None, None, None)))
+    assert status(replace(QUIET, aspects=none), "H3") == ("inconclusive", "H3.unknown")
 
 
 def test_h4_an_audience_shift_not_explained_by_price() -> None:
@@ -219,7 +243,7 @@ CONFIGS = [
 ]
 
 
-ASPECT_CASES = [QUIET.aspects, off_topic(6.0, 2.0, 10.0)]
+ASPECT_CASES = [QUIET.aspects, shares(no_reason=RISEN)]
 
 
 @pytest.mark.parametrize("config", CONFIGS)
@@ -246,7 +270,7 @@ def test_rules_record_the_evidence_they_read() -> None:
     assert by_code["H2"].evidence["sale_days"] == 0
     assert by_code["H2"].evidence["new_players_change"] == 0.0
     assert by_code["H3"].evidence["volume_spike"] is False
-    assert by_code["H3"].evidence["off_topic_change"] == 0.5
+    assert by_code["H3"].evidence["no_reason_change"] == 0.5
     assert by_code["H4"].evidence["composition"] == 0.1
     assert (by_code["H5"].evidence["total_lo90"], by_code["H5"].evidence["total_hi90"]) == (
         -1.5,

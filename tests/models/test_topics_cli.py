@@ -12,7 +12,6 @@ import pytest
 
 from patchpulse.config import LabSettings, Settings
 from patchpulse.labeling.gold import AUDIT_FILE, CLAUDE_LABELS_FILE, SAMPLE_FILE
-from patchpulse.labeling.taxonomy import ASPECTS
 from patchpulse.labeling.topics_v2 import PILOT_ASKED
 from patchpulse.models import topics_cli
 from patchpulse.models.cli import main
@@ -195,7 +194,6 @@ def test_report_needs_every_answer_and_label(
     assert "**Switch**" in decision
     assert TEXT not in pilot + decision
     assert len(PILOT_ASKED) == 14
-    assert len(ASPECTS) == 10
 
 
 def label_all(folder: Path, batches: int, topic: str, name: str = "labels") -> None:

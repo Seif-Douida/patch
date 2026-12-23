@@ -1,4 +1,5 @@
-"""The silver set (plan Task 10, spec §7.3): ~30k teacher-labeled reviews the students train on.
+"""October's silver set (plan Task 10, spec §7.3): ~30k reviews Gemma labelled with taxonomy v1's
+ten aspects, which the students were first trained on. Its successor is `silver_v2.py`.
 
 - **Sample:** stratified by game, in proportion to each game's usable reviews but capped, so the
   biggest games can't crowd out the rest. Within a game the draw is uniform, so thumbs and language
@@ -12,10 +13,11 @@
 
 from __future__ import annotations
 
+import csv
 import logging
 import math
 import time
-from collections.abc import Callable, Iterable, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -24,8 +26,8 @@ import numpy as np
 import pandas as pd
 
 from patchpulse.labeling.cache import LabelCache
-from patchpulse.labeling.gold import _proportional_allocation, format_aspects, parse_aspects
-from patchpulse.labeling.taxonomy import ASPECTS
+from patchpulse.labeling.gold import _proportional_allocation
+from patchpulse.labeling.taxonomy import V1_ASPECTS, format_aspects, parse_aspects
 from patchpulse.labeling.teacher import (
     LabelRun,
     TextModel,
@@ -39,6 +41,8 @@ from patchpulse.models.text import clean_text
 SILVER_DIR = "silver"
 IDS_FILE = "ids.parquet"
 LABELS_FILE = "labels.parquet"
+SILVER_LABELS = Path("data") / "silver" / "labels.csv"  # in git, without text
+SILVER_COLUMNS = ("review_id", "aspects", "split", "model", "prompt_hash")
 SILVER_SIZE = 30_000
 HOLDOUT_FRACTION = 0.1
 DEFAULT_CAP_SHARE = 0.2  # no game gets more than a fifth of the silver set, if it can be avoided
@@ -146,11 +150,22 @@ def export_silver_labels(cache: LabelCache, data_dir: Path, *, model: str) -> in
     digest = prompt_hash()
     labels = cache.get_many([int(i) for i in frame["review_id"]], model=model, prompt_hash=digest)
     frame = frame[frame["review_id"].isin(labels)].copy()
-    frame["aspects"] = [format_aspects(labels[int(i)]) for i in frame["review_id"]]
+    frame["aspects"] = [format_aspects(labels[int(i)], V1_ASPECTS) for i in frame["review_id"]]
     frame["model"] = model
     frame["prompt_hash"] = digest
     frame.to_parquet(_silver_dir(data_dir) / LABELS_FILE, index=False)
     return len(frame)
+
+
+def write_silver_csv(rows: Iterable[Mapping[str, object]], path: Path = SILVER_LABELS) -> int:
+    """The silver labels as committed: one row per review, sorted by id."""
+    ordered = sorted(rows, key=lambda row: int(str(row["review_id"])))
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("w", encoding="utf-8", newline="") as handle:
+        writer = csv.DictWriter(handle, fieldnames=SILVER_COLUMNS, lineterminator="\n")
+        writer.writeheader()
+        writer.writerows({column: row[column] for column in SILVER_COLUMNS} for row in ordered)
+    return len(ordered)
 
 
 def label_silver(
@@ -211,19 +226,19 @@ def label_silver_until_done(
     )
 
 
-def _expand(frame: pd.DataFrame) -> pd.DataFrame:
-    aspects = [parse_aspects(cell) for cell in frame["aspects"]]
+def _expand(frame: pd.DataFrame, known: Sequence[str]) -> pd.DataFrame:
+    aspects = [parse_aspects(cell, known) for cell in frame["aspects"]]
     expanded = pd.DataFrame({"review_id": frame["review_id"].astype("int64").to_numpy()})
-    for code in ASPECTS:
+    for code in known:
         expanded[code] = [code in row for row in aspects]
     return expanded
 
 
-def load_silver(data_dir: Path) -> Silver:
+def load_silver(data_dir: Path, known: Sequence[str] = V1_ASPECTS) -> Silver:
     labels = pd.read_parquet(_silver_dir(data_dir) / LABELS_FILE)
     return Silver(
-        train=_expand(labels[labels["split"] == TRAIN]),
-        holdout=_expand(labels[labels["split"] == HOLDOUT]),
+        train=_expand(labels[labels["split"] == TRAIN], known),
+        holdout=_expand(labels[labels["split"] == HOLDOUT], known),
     )
 
 
@@ -231,13 +246,13 @@ def prevalence_report(data_dir: Path, snapshot: Snapshot, *, top_languages: int 
     """Positives per aspect, overall and for the most common languages (counts only)."""
     labels = pd.read_parquet(_silver_dir(data_dir) / LABELS_FILE)
     languages = snapshot.reviews.set_index("review_id")["language"]
-    expanded = _expand(labels)
+    expanded = _expand(labels, V1_ASPECTS)
     expanded["language"] = [str(languages.get(i, "?")) for i in expanded["review_id"]]
     shown = list(expanded["language"].value_counts().index[:top_languages])
     header = ["aspect", "all", *shown]
     rows = [[f"reviews ({len(expanded):,})", f"{len(expanded):,}"]]
     rows[0] += [f"{(expanded['language'] == lang).sum():,}" for lang in shown]
-    for code in ASPECTS:
+    for code in V1_ASPECTS:
         row = [code, f"{int(expanded[code].sum()):,}"]
         row += [
             f"{int(expanded.loc[expanded['language'] == lang, code].sum()):,}" for lang in shown

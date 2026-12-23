@@ -5,8 +5,8 @@ nightly job publishes; `tests/export/test_web_fixtures.py` fails if they drift. 
 numbers are invented (no Steam data, no review text): two fictional titles over 120 days, one
 with a patch that drops sentiment and a Steam sale that lifts volume. Aspect counts are invented
 too: the first two weeks aren't scored yet (as during a backlog), and the bad patch brings a wave
-of gameplay-balance complaints. So are the patch estimates (schema 3), one of each kind the site
-explains: an effect, an effect during a sale, too few comparison games, a window not yet over.
+of balance complaints. So are the patch estimates (schema 3), one of each kind the site explains:
+an effect, an effect during a sale, too few comparison games, a window not yet over.
 And the reports (schema 4), one of each kind the report page explains: a verified report with a
 causal claim, one whose causal claim the verifier reworded and some withheld, and a basic report
 written without a model. Their quote spans and review ids are invented too, and the exporter drops
@@ -43,19 +43,29 @@ START = date(2026, 6, 1)
 DAYS = 120
 GENERATED_AT = datetime(2026, 9, 29, 3, 32, tzinfo=UTC)
 UNSCORED_DAYS = 14
-# Invented per-aspect F1, three under the site's 0.5 bar so the sample shows them marked.
+# Invented per-aspect F1, two under the site's 0.5 bar so the sample shows them marked.
 MODEL = AspectModel(
     family="s0",
     version="20260901T000000Z",
     test_macro_f1=0.61,
     aspect_f1=dict(
-        zip(ASPECTS, (0.85, 0.66, 0.82, 0.72, 0.56, 0.4, 0.77, 0.48, 0.2, 0.7), strict=True)
+        zip(
+            ASPECTS,
+            (0.85, 0.7, 0.72, 0.68, 0.8, 0.66, 0.9, 0.78, 0.64, 0.48, 0.77, 0.74, 0.6, 0.41, 0.55),
+            strict=True,
+        )
     ),
 )
-# How often a negative or a positive review mentions each aspect, in ASPECTS order.
-NEG_RATES = (0.25, 0.2, 0.15, 0.12, 0.1, 0.1, 0.03, 0.06, 0.04, 0.08)
-POS_RATES = (0.05, 0.03, 0.3, 0.35, 0.05, 0.05, 0.25, 0.05, 0.01, 0.15)
-BALANCE = ASPECTS.index("gameplay_balance")
+# How often a negative or a positive review that gives a reason mentions each aspect, in ASPECTS
+# order, and how often one gives none.
+NEG_RATES = (
+    0.3, 0.24, 0.18, 0.16, 0.22, 0.14, 0.03, 0.12, 0.12, 0.05, 0.05, 0.06, 0.08, 0.05, 0.1,
+)  # fmt: skip
+POS_RATES = (
+    0.06, 0.03, 0.14, 0.34, 0.45, 0.38, 0.05, 0.06, 0.05, 0.16, 0.28, 0.24, 0.06, 0.01, 0.06,
+)  # fmt: skip
+NEG_NO_REASON, POS_NO_REASON = 0.16, 0.3
+BALANCE = ASPECTS.index("balance_difficulty")
 
 
 def _wilson(positive: int, n: int) -> tuple[float | None, float | None]:
@@ -111,15 +121,24 @@ def _aspect_days(rows: list[DayRow], *, spike_day: int | None, seed: int) -> lis
         if spike_day is not None and offset >= spike_day:
             neg_rates[BALANCE] += 0.45 * math.exp(-(offset - spike_day) / 12)
         n_neg = row.n_reviews - row.n_positive
+        no_reason = (
+            sum(rng.random() < NEG_NO_REASON for _ in range(n_neg)),
+            sum(rng.random() < POS_NO_REASON for _ in range(row.n_positive)),
+        )
+        reasons = (n_neg - no_reason[0], row.n_positive - no_reason[1])
         out.append(
             AspectDayRow(
                 appid=row.appid,
                 date=row.date,
                 n_neg_scored=n_neg,
                 n_pos_scored=row.n_positive,
-                neg=tuple(sum(rng.random() < rate for _ in range(n_neg)) for rate in neg_rates),
+                n_neg_no_reason=no_reason[0],
+                n_pos_no_reason=no_reason[1],
+                neg=tuple(
+                    sum(rng.random() < rate for _ in range(reasons[0])) for rate in neg_rates
+                ),
                 pos=tuple(
-                    sum(rng.random() < rate for _ in range(row.n_positive)) for rate in POS_RATES
+                    sum(rng.random() < rate for _ in range(reasons[1])) for rate in POS_RATES
                 ),
             )
         )
@@ -281,12 +300,12 @@ REPORTS = {
         model_ids=MODELS,
         summary=(
             "Positive reviews fell by about 14 points in the two weeks after Update 2.0, and the "
-            "drop holds against comparison games. Complaints about gameplay balance rose the most. "
-            "(sample data)"
+            "drop holds against comparison games. Complaints about balance and difficulty rose the "
+            "most. (sample data)"
         ),
         findings=[
             {"title": "The patch", "hypothesis": "H1", "claim_ids": ["c1", "c2"]},
-            {"title": "Gameplay balance complaints", "hypothesis": "H1", "claim_ids": ["c3"]},
+            {"title": "Balance complaints", "hypothesis": "H1", "claim_ids": ["c3"]},
         ],
         hypotheses=_hypotheses(
             H1="supported", H2="rejected", H3="rejected", H4="rejected", H5="rejected"
@@ -311,7 +330,7 @@ REPORTS = {
             ),
             _claim(
                 "c3",
-                "Negative reviews mentioning gameplay balance rose from 18% to 41%.",
+                "Negative reviews mentioning balance and difficulty rose from 18% to 41%.",
                 "comparative",
                 23.0,
                 based_on=1146,

@@ -50,31 +50,31 @@
   title: "drift: language mix"
   label: drift
   where: weekly
-  threshold: 0.3557
+  threshold: 0.2833
   meaning: PSI of the week's language mix against the champion's training data
 - id: drift_length
   title: "drift: text length"
   label: drift
   where: weekly
-  threshold: 0.3538
+  threshold: 0.3041
   meaning: PSI of the week's review lengths against the champion's training data
 - id: drift_embedding
   title: "drift: embeddings"
   label: drift
   where: weekly
-  threshold: 0.9009
+  threshold: 0.9362
   meaning: ROC AUC of a classifier telling the week's e5 vectors from the reference's
 - id: drift_aspects
   title: "drift: aspect shares"
   label: drift
   where: weekly
-  threshold: 26.23
+  threshold: 30.3
   meaning: the largest move of an aspect's predicted share, in points
 - id: drift_confidence
   title: "drift: confidence"
   label: drift
   where: weekly
-  threshold: 6.369
+  threshold: 5.409
   meaning: change in the share of probabilities within 0.1 of their threshold
 
 # Phase 7: the teacher spot-check, the online evals, Langfuse.

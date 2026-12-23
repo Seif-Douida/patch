@@ -2,9 +2,7 @@
 
 from __future__ import annotations
 
-import json
 import logging
-from collections import Counter
 from collections.abc import Mapping
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
@@ -13,17 +11,24 @@ from typing import Any
 import numpy as np
 import pytest
 from monitoring_fixtures import SENTINEL_TEXT, add_rows, review_row, score_row
+from pydantic import SecretStr
 from sqlalchemy import Engine, insert, inspect, text
 
+from patchpulse.config import Settings
 from patchpulse.db import tables
-from patchpulse.labeling.decision_labeller import DecisionLabeller, decision_prompt_hash
-from patchpulse.labeling.decisions import DecisionAnswer, DecisionUnavailableError
-from patchpulse.labeling.llm import LLMResponse, TeacherUnavailableError
+from patchpulse.labeling import topics_v2
+from patchpulse.labeling.decisions import (
+    DecisionAnswer,
+    DecisionClient,
+    DecisionError,
+    DecisionUnavailableError,
+)
 from patchpulse.labeling.taxonomy import ASPECTS
-from patchpulse.labeling.teacher import TextLabeller
-from patchpulse.labeling.teachers import TeacherModels, load_model_config
+from patchpulse.labeling.teacher import ReviewIn
+from patchpulse.labeling.teachers import load_model_config
+from patchpulse.labeling.topics_v2 import TEACHER_OWN_CUTOFFS, prompt_d4, teacher_rule_hash
 from patchpulse.models.metrics import assessable_macro_f1
-from patchpulse.monitoring.alerts import load_rules
+from patchpulse.monitoring.alerts import _check_body, load_rules
 from patchpulse.monitoring.reference import Reference
 from patchpulse.monitoring.store import (
     MetricRow,
@@ -32,49 +37,69 @@ from patchpulse.monitoring.store import (
     write_teacher_labels,
 )
 from patchpulse.pipeline.spotcheck import (
-    GEMMA_FAMILY,
     SPOTCHECK_ATTEMPTS,
     SPOTCHECK_OUTAGE_PAUSE_S,
     SPOTCHECK_OUTAGE_TRIES,
     SPOTCHECK_SIZE,
     SpotcheckTeacher,
     current_labeller,
-    family_ids,
     is_holdout,
-    labeller_family,
+    make_teacher,
     new_reviews,
     run_spotcheck,
     teacher_outcomes,
     weekly_agreement,
 )
 
+LABELLER = "gemini-decision-2"
 CHAMPION = "20261012T223218Z"
 RUN_ID = 42
 CREATED = datetime(2026, 11, 22, 10, 0)
 
 
-class FakeTeacher:
-    """Labels every review `content`; can fail from a given call on, or on given calls only."""
+class FakeDecider:
+    """Answers yes to `content` for every review; an outage from a given call on or on given calls
+    only, and a refusal on given calls."""
 
     def __init__(
-        self, *, fail_from: int | None = None, fail_on: frozenset[int] = frozenset()
+        self,
+        *,
+        fail_from: int | None = None,
+        fail_on: frozenset[int] = frozenset(),
+        refuse_on: frozenset[int] = frozenset(),
     ) -> None:
-        self.calls = 0
+        self.inputs: list[str] = []
         self.fail_from = fail_from
         self.fail_on = fail_on
-        self.users: list[str] = []
+        self.refuse_on = refuse_on
 
-    def generate(
-        self, system: str, user: str, *, json_schema: Mapping[str, Any] | None, **_: Any
-    ) -> LLMResponse:
-        self.calls += 1
+    @property
+    def calls(self) -> int:
+        return len(self.inputs)
+
+    def decide(self, input_text: str, questions: Mapping[str, str]) -> DecisionAnswer:
+        self.inputs.append(input_text)
         failing = self.fail_from is not None and self.calls >= self.fail_from
         if failing or self.calls in self.fail_on:
-            raise TeacherUnavailableError(503, "high demand")
-        self.users.append(user)
-        items = json.loads(user[user.index("[") :])
-        answer = {"labels": [{"alias": item["alias"], "aspects": ["content"]} for item in items]}
-        return LLMResponse(json.dumps(answer), 100, 50, "STOP")
+            raise DecisionUnavailableError(503, "high demand")
+        if self.calls in self.refuse_on:
+            raise DecisionError(400, f"blocked: {SENTINEL_TEXT}", code="safety")
+        return DecisionAnswer({k: 0.9 if k == "content" else 0.05 for k in questions}, 2_700)
+
+
+def teacher(decider: FakeDecider) -> SpotcheckTeacher:
+    return SpotcheckTeacher(decider, LABELLER)
+
+
+def spotcheck(engine: Engine, decider: FakeDecider, **overrides: Any) -> Any:
+    arguments: dict[str, Any] = {
+        "run_id": RUN_ID,
+        "teacher": teacher(decider),
+        "deadline": float("inf"),
+        "clock": lambda: 0.0,
+        "sleep": lambda _: None,
+    }
+    return run_spotcheck(engine, **{**arguments, **overrides})
 
 
 def seed(engine: Engine, n: int = 250) -> None:
@@ -104,235 +129,122 @@ def test_the_holdout_split_is_stable_and_about_a_fifth() -> None:
     assert [is_holdout(i) for i in range(50)] == [is_holdout(i) for i in range(50)]
 
 
+def test_the_teacher_is_asked_as_it_was_for_the_training_labels() -> None:
+    review = ReviewIn(review_id=1, game="Hades", voted_up=False, text="It crashes")
+
+    class Unsure(FakeDecider):
+        def decide(self, input_text: str, questions: Mapping[str, str]) -> DecisionAnswer:
+            super().decide(input_text, questions)
+            assert questions == prompt_d4().questions
+            return DecisionAnswer({k: 0.3 for k in questions}, 2_700)
+
+    decider = Unsure()
+
+    # 0.3 is a yes only where the cut-off is lower.
+    assert teacher(decider).topics(review) == frozenset(TEACHER_OWN_CUTOFFS)
+    assert decider.inputs == [prompt_d4().input_for(review)]
+
+
+def test_the_rules_name_changes_with_a_cutoff(monkeypatch: pytest.MonkeyPatch) -> None:
+    before = teacher_rule_hash()
+    assert len(before) == 64  # the column's width
+    monkeypatch.setattr(topics_v2, "TEACHER_CUTOFF", 0.5)
+    assert teacher_rule_hash() != before
+
+
 @pytest.mark.integration
-def test_two_hundred_new_reviews_in_ten_batches(migrated_engine: Engine) -> None:
+def test_the_nights_draw_is_labeled_one_request_a_review(migrated_engine: Engine) -> None:
     seed(migrated_engine)
-    teacher = FakeTeacher()
+    decider = FakeDecider()
 
-    outcome = run_spotcheck(
-        migrated_engine, run_id=RUN_ID,
-        teacher=SpotcheckTeacher(TextLabeller(teacher), "gemma-4-31b-it"),
-        deadline=float("inf"), clock=lambda: 0.0,
-    )  # fmt: skip
+    outcome = spotcheck(migrated_engine, decider)
 
-    assert (outcome.drawn, outcome.labeled, outcome.stopped) == (
-        SPOTCHECK_SIZE,
-        SPOTCHECK_SIZE,
-        None,
-    )
-    assert teacher.calls == 10
+    assert (outcome.drawn, outcome.labeled) == (SPOTCHECK_SIZE, SPOTCHECK_SIZE)
+    assert (outcome.refused, outcome.stopped) == (0, None)
+    assert decider.calls == SPOTCHECK_SIZE
     with migrated_engine.connect() as connection:
         labels = read_teacher_labels(connection, source="spotcheck")
-    assert len(labels) == SPOTCHECK_SIZE
-    assert 9_999 not in {label.recommendation_id for label in labels}
+    ids = {label.recommendation_id for label in labels}
+    assert len(ids) == len(labels) == SPOTCHECK_SIZE
+    assert 9_999 not in ids
+    assert {(label.model, label.prompt_hash) for label in labels} == {
+        (LABELLER, teacher_rule_hash())
+    }
     assert all(label.aspects == frozenset({"content"}) for label in labels)
 
 
 @pytest.mark.integration
-def test_an_outage_keeps_the_batches_already_labeled(
+def test_an_outage_keeps_the_reviews_already_labeled(
     migrated_engine: Engine, caplog: pytest.LogCaptureFixture
 ) -> None:
     seed(migrated_engine)
-    teacher = FakeTeacher(fail_from=4)
+    decider = FakeDecider(fail_from=31)
     pauses: list[float] = []
 
     with caplog.at_level(logging.INFO, logger="patchpulse.pipeline.spotcheck"):
-        outcome = run_spotcheck(
-            migrated_engine, run_id=RUN_ID, teacher=SpotcheckTeacher(TextLabeller(teacher), "m"),
-            deadline=float("inf"), clock=lambda: 0.0, sleep=pauses.append,
-        )  # fmt: skip
+        outcome = spotcheck(migrated_engine, decider, sleep=pauses.append)
 
-    assert outcome.labeled == 60
-    assert outcome.stopped == "outage"
-    assert teacher.calls == 3 + SPOTCHECK_OUTAGE_TRIES  # the fourth batch, tried and given up
+    assert (outcome.labeled, outcome.stopped) == (30, "outage")
+    assert decider.calls == 30 + SPOTCHECK_OUTAGE_TRIES  # one review, tried and given up
     assert pauses == [SPOTCHECK_OUTAGE_PAUSE_S] * (SPOTCHECK_OUTAGE_TRIES - 1)
-    # The first night's line said only "stopped (outage)": the reason is in it now.
     assert "stopped (outage: 503: high demand)" in caplog.text
-    # Night 62 (19 Nov) said "the teacher is unavailable" with two teachers: the line names it.
-    assert "spot-check: m is unavailable (503: high demand); try 2 of 3 in 20 s" in caplog.text
+    assert f"{LABELLER} is unavailable (503: high demand); try 2 of 3 in 20 s" in caplog.text
     with migrated_engine.connect() as connection:
-        assert len(read_teacher_labels(connection)) == 60
+        assert len(read_teacher_labels(connection)) == 30
 
 
 @pytest.mark.integration
-def test_a_passing_outage_is_waited_out_and_the_batch_tried_again(migrated_engine: Engine) -> None:
-    # The first night (19 Nov): one 503 from an overloaded Gemma ended the spot-check at once,
-    # 0 of 200 labeled, and the month's retrain had no recent labels to judge on.
+def test_a_passing_outage_is_waited_out_and_only_its_review_asked_again(
+    migrated_engine: Engine,
+) -> None:
+    # The first night (19 Nov): one 503 ended the spot-check at once, with nothing labeled, and
+    # the month's retrain had no recent labels to judge on.
     seed(migrated_engine)
-    teacher = FakeTeacher(fail_on=frozenset({4}))
+    decider = FakeDecider(fail_on=frozenset({4}))
     pauses: list[float] = []
 
-    outcome = run_spotcheck(
-        migrated_engine, run_id=RUN_ID, teacher=SpotcheckTeacher(TextLabeller(teacher), "m"),
-        deadline=float("inf"), clock=lambda: 0.0, sleep=pauses.append,
-    )  # fmt: skip
+    outcome = spotcheck(migrated_engine, decider, sleep=pauses.append)
 
     assert (outcome.labeled, outcome.stopped) == (SPOTCHECK_SIZE, None)
-    assert teacher.calls == 11
+    assert decider.calls == SPOTCHECK_SIZE + 1
+    assert decider.inputs[3] == decider.inputs[4]
     assert pauses == [SPOTCHECK_OUTAGE_PAUSE_S]
 
 
 @pytest.mark.integration
 def test_an_outage_never_pauses_past_the_deadline(migrated_engine: Engine) -> None:
     seed(migrated_engine)
-    teacher = FakeTeacher(fail_from=1)
+    decider = FakeDecider(fail_from=1)
     now = [0.0]
 
     def pause(seconds: float) -> None:
         now[0] += seconds
 
-    outcome = run_spotcheck(
-        migrated_engine, run_id=RUN_ID, teacher=SpotcheckTeacher(TextLabeller(teacher), "m"),
-        deadline=1.5 * SPOTCHECK_OUTAGE_PAUSE_S, clock=lambda: now[0], sleep=pause,
-    )  # fmt: skip
+    outcome = spotcheck(
+        migrated_engine,
+        decider,
+        deadline=1.5 * SPOTCHECK_OUTAGE_PAUSE_S,
+        clock=lambda: now[0],
+        sleep=pause,
+    )
 
-    assert teacher.calls == 2  # a second pause would end past the deadline
+    assert decider.calls == 2  # a second pause would end past the deadline
     assert now[0] == SPOTCHECK_OUTAGE_PAUSE_S
     assert (outcome.labeled, outcome.stopped) == (0, "outage")
 
 
-SERVER_MODEL_ID, GOOGLE_MODEL_ID = "gemma-31b", "gemma-4-31b-it"
-
-
 @pytest.mark.integration
-def test_a_server_outage_hands_the_night_to_the_backup(
+def test_a_refused_review_is_skipped_and_its_message_never_logged(
     migrated_engine: Engine, caplog: pytest.LogCaptureFixture
 ) -> None:
-    # Seif, 19 Nov: the friend's server first, Google's Gemma when it's down (ADR-020 amended).
     seed(migrated_engine)
-    server, google = FakeTeacher(fail_from=1), FakeTeacher()
-    pauses: list[float] = []
 
-    with caplog.at_level(logging.INFO, logger="patchpulse.pipeline.spotcheck"):
-        outcome = run_spotcheck(
-            migrated_engine, run_id=RUN_ID,
-            teacher=SpotcheckTeacher(TextLabeller(server), SERVER_MODEL_ID),
-            backup=SpotcheckTeacher(TextLabeller(google), GOOGLE_MODEL_ID), deadline=float("inf"),
-            clock=lambda: 0.0, sleep=pauses.append,
-        )  # fmt: skip
+    outcome = spotcheck(migrated_engine, FakeDecider(refuse_on=frozenset({2})))
 
-    assert (outcome.labeled, outcome.stopped) == (SPOTCHECK_SIZE, None)
-    # One try with Google's copy ready behind it, no pause, and never again tonight.
-    assert (server.calls, pauses) == (1, [])
-    assert google.calls == 10
-    assert f"{SERVER_MODEL_ID} is unavailable" in caplog.text
-    assert f"{GOOGLE_MODEL_ID} labels the rest of the night" in caplog.text
-
-
-@pytest.mark.integration
-def test_the_backup_waits_out_its_own_outage(migrated_engine: Engine) -> None:
-    # The last teacher in line keeps the pause and the tries.
-    seed(migrated_engine)
-    server, google = FakeTeacher(fail_from=1), FakeTeacher(fail_on=frozenset({1}))
-    pauses: list[float] = []
-
-    outcome = run_spotcheck(
-        migrated_engine, run_id=RUN_ID,
-        teacher=SpotcheckTeacher(TextLabeller(server), SERVER_MODEL_ID),
-        backup=SpotcheckTeacher(TextLabeller(google), GOOGLE_MODEL_ID), deadline=float("inf"),
-        clock=lambda: 0.0, sleep=pauses.append,
-    )  # fmt: skip
-
-    assert (outcome.labeled, outcome.stopped) == (SPOTCHECK_SIZE, None)
-    assert (server.calls, google.calls) == (1, 11)
-    assert pauses == [SPOTCHECK_OUTAGE_PAUSE_S]
-
-
-@pytest.mark.integration
-def test_each_label_names_the_teacher_that_gave_it(migrated_engine: Engine) -> None:
-    seed(migrated_engine)
-    server, google = FakeTeacher(fail_from=4), FakeTeacher()
-
-    run_spotcheck(
-        migrated_engine, run_id=RUN_ID,
-        teacher=SpotcheckTeacher(TextLabeller(server), SERVER_MODEL_ID),
-        backup=SpotcheckTeacher(TextLabeller(google), GOOGLE_MODEL_ID), deadline=float("inf"),
-        clock=lambda: 0.0, sleep=lambda _: None,
-    )  # fmt: skip
-
-    with migrated_engine.connect() as connection:
-        labels = read_teacher_labels(connection, source="spotcheck")
-    assert Counter(label.model for label in labels) == {SERVER_MODEL_ID: 60, GOOGLE_MODEL_ID: 140}
-
-
-@pytest.mark.integration
-def test_the_backup_failing_too_ends_the_night_as_an_outage(migrated_engine: Engine) -> None:
-    seed(migrated_engine)
-    server, google = FakeTeacher(fail_from=1), FakeTeacher(fail_from=1)
-
-    outcome = run_spotcheck(
-        migrated_engine, run_id=RUN_ID,
-        teacher=SpotcheckTeacher(TextLabeller(server), SERVER_MODEL_ID),
-        backup=SpotcheckTeacher(TextLabeller(google), GOOGLE_MODEL_ID), deadline=float("inf"),
-        clock=lambda: 0.0, sleep=lambda _: None,
-    )  # fmt: skip
-
-    assert (outcome.labeled, outcome.stopped) == (0, "outage")
-    assert (server.calls, google.calls) == (1, SPOTCHECK_OUTAGE_TRIES)
-
-
-class StalledTeacher(FakeTeacher):
-    """Fails every request after `seconds` (a server that accepts and never answers)."""
-
-    def __init__(self, seconds: float) -> None:
-        super().__init__(fail_from=1)
-        self.now = 0.0
-        self.seconds = seconds
-
-    def generate(self, system: str, user: str, **kwargs: Any) -> LLMResponse:
-        self.now += self.seconds
-        return super().generate(system, user, **kwargs)
-
-
-@pytest.mark.integration
-def test_the_backup_never_starts_past_the_deadline(migrated_engine: Engine) -> None:
-    seed(migrated_engine)
-    server, google = StalledTeacher(seconds=60.0), FakeTeacher()
-
-    outcome = run_spotcheck(
-        migrated_engine, run_id=RUN_ID,
-        teacher=SpotcheckTeacher(TextLabeller(server), SERVER_MODEL_ID),
-        backup=SpotcheckTeacher(TextLabeller(google), GOOGLE_MODEL_ID), deadline=30.0,
-        clock=lambda: server.now, sleep=lambda _: None,
-    )  # fmt: skip
-
-    assert (server.calls, google.calls) == (1, 0)
-    assert (outcome.labeled, outcome.stopped) == (0, "outage")
-
-
-@pytest.mark.integration
-def test_a_hanging_server_leaves_the_backup_its_time(migrated_engine: Engine) -> None:
-    # Night 62 (19 Nov): the server took the full 90 s read timeout on its first and third
-    # tries; with the pauses, they ran past the 4-minute budget and Google's copy never started.
-    seed(migrated_engine)
-    server, google = StalledTeacher(seconds=90.0), FakeTeacher()
-
-    def pause(seconds: float) -> None:
-        server.now += seconds
-
-    outcome = run_spotcheck(
-        migrated_engine, run_id=RUN_ID,
-        teacher=SpotcheckTeacher(TextLabeller(server), SERVER_MODEL_ID),
-        backup=SpotcheckTeacher(TextLabeller(google), GOOGLE_MODEL_ID), deadline=240.0,
-        clock=lambda: server.now, sleep=pause,
-    )  # fmt: skip
-
-    assert (server.calls, google.calls) == (1, 10)
-    assert (outcome.labeled, outcome.stopped) == (SPOTCHECK_SIZE, None)
-
-
-@pytest.mark.integration
-def test_the_deadline_stops_between_batches(migrated_engine: Engine) -> None:
-    seed(migrated_engine)
-    ticks = iter(range(100))
-
-    outcome = run_spotcheck(
-        migrated_engine, run_id=RUN_ID, teacher=SpotcheckTeacher(TextLabeller(FakeTeacher()), "m"),
-        deadline=3.0, clock=lambda: float(next(ticks)),
-    )  # fmt: skip
-
-    assert outcome.stopped == "deadline"
-    assert 0 < outcome.labeled < SPOTCHECK_SIZE
+    assert (outcome.labeled, outcome.refused) == (SPOTCHECK_SIZE - 1, 1)
+    assert outcome.stopped is None
+    assert "refused (safety)" in caplog.text
+    assert SENTINEL_TEXT not in caplog.text
 
 
 def drawn_ids(engine: Engine, seed_value: int) -> list[int]:
@@ -357,15 +269,14 @@ def test_a_night_cut_short_labels_a_random_part_of_the_draw(migrated_engine: Eng
     seed(migrated_engine)
     ticks = iter(range(100))
 
-    outcome = run_spotcheck(
-        migrated_engine, run_id=RUN_ID, teacher=SpotcheckTeacher(TextLabeller(FakeTeacher()), "m"),
-        deadline=3.0, clock=lambda: float(next(ticks)),
-    )  # fmt: skip
+    outcome = spotcheck(
+        migrated_engine, FakeDecider(), deadline=20.0, clock=lambda: float(next(ticks))
+    )
 
     with migrated_engine.connect() as connection:
         labels = read_teacher_labels(connection, source="spotcheck")
     labelled = sorted(label.recommendation_id for label in labels)
-    assert outcome.stopped == "deadline"
+    assert (outcome.labeled, outcome.stopped) == (len(labelled), "deadline")
     assert 0 < len(labelled) < SPOTCHECK_SIZE
     lowest = sorted(drawn_ids(migrated_engine, RUN_ID))[: len(labelled)]
     assert labelled != lowest  # not just the earliest-posted reviews of the night
@@ -378,10 +289,7 @@ def test_spotcheck_labels_hold_no_text(
     seed(migrated_engine)
     caplog.set_level(logging.DEBUG)
 
-    run_spotcheck(
-        migrated_engine, run_id=RUN_ID, teacher=SpotcheckTeacher(TextLabeller(FakeTeacher()), "m"),
-        deadline=float("inf"), clock=lambda: 0.0,
-    )  # fmt: skip
+    spotcheck(migrated_engine, FakeDecider())
 
     columns = [
         c["name"] for c in inspect(migrated_engine).get_columns("teacher_label", schema="raw")
@@ -420,15 +328,12 @@ def test_weekly_agreement_compares_the_champion_with_the_teacher(migrated_engine
         ]
         + [score_row(i, CREATED, model_version="other", aspects=[]) for i in range(1, 41)],
     )
-    run_spotcheck(
-        migrated_engine, run_id=RUN_ID, teacher=SpotcheckTeacher(TextLabeller(FakeTeacher()), "m"),
-        deadline=float("inf"), clock=lambda: 0.0,
-    )  # fmt: skip
+    spotcheck(migrated_engine, FakeDecider())
     today = datetime.now(UTC).date()
 
     with migrated_engine.connect() as connection:
         rows = weekly_agreement(
-            connection, (today - timedelta(days=7), today), scored_as=CHAMPION, labeller="m"
+            connection, (today - timedelta(days=7), today), scored_as=CHAMPION, labeller=LABELLER
         )
 
     by_name = {row.metric: row for row in rows}
@@ -450,6 +355,7 @@ def reference(agreement: float = 0.75) -> Reference:
         teacher_agreement_macro_f1=agreement,
         sample_ids=[],
         n=1,
+        teacher_model=LABELLER,
     )
 
 
@@ -475,7 +381,7 @@ def test_agreement_alert_uses_the_upper_bound() -> None:
         for o in teacher_outcomes(
             [week_row(0.6, 0.69)],
             reference(),
-            labeller=GEMMA_FAMILY,
+            labeller=LABELLER,
             last_label_at=now,
             first_label_at=now - timedelta(days=30),
             now=now,
@@ -487,7 +393,7 @@ def test_agreement_alert_uses_the_upper_bound() -> None:
         for o in teacher_outcomes(
             [week_row(0.6, 0.71)],
             reference(),
-            labeller=GEMMA_FAMILY,
+            labeller=LABELLER,
             last_label_at=now,
             first_label_at=now - timedelta(days=30),
             now=now,
@@ -500,15 +406,15 @@ def test_agreement_alert_uses_the_upper_bound() -> None:
 
 
 def test_agreement_not_compared_across_labellers() -> None:
-    """The transition week (ADR-025): Decision 1's labels against a reference measured on Gemma's
-    say nothing, however low, and the body says why."""
+    """A week labelled by another model than the reference's says nothing, however low its
+    agreement, and the body says why (ADR-025)."""
     now = datetime(2026, 11, 23, 3, 0)
 
     outcomes = {
         o.rule_id: o
         for o in teacher_outcomes(
             [week_row(0.1, 0.2)],
-            reference(),  # no teacher_model: measured against Gemma
+            reference(),
             labeller="gemini-decision-1",
             last_label_at=now,
             first_label_at=now - timedelta(days=30),
@@ -519,8 +425,9 @@ def test_agreement_not_compared_across_labellers() -> None:
 
     dropped = outcomes["agreement_dropped"]
     assert dropped.breached is None
-    assert "gemma-4-31b" in dropped.body
+    assert LABELLER in dropped.body
     assert "gemini-decision-1" in dropped.body
+    _check_body(dropped.body)  # a refused body would stop the whole monitoring stage
 
 
 def test_teacher_unavailable_waits_a_week_after_the_first_label() -> None:
@@ -531,7 +438,7 @@ def test_teacher_unavailable_waits_a_week_after_the_first_label() -> None:
         outcomes = teacher_outcomes(
             [],
             reference(),
-            labeller=GEMMA_FAMILY,
+            labeller=LABELLER,
             last_label_at=last,
             first_label_at=first,
             now=now,
@@ -545,233 +452,36 @@ def test_teacher_unavailable_waits_a_week_after_the_first_label() -> None:
     assert unavailable(now - timedelta(days=8), now - timedelta(days=30)) is True
 
 
-class SlowInvalidTeacher(FakeTeacher):
-    """Answers every request with something that never validates, `seconds` each."""
-
-    def __init__(self, seconds: float) -> None:
-        super().__init__()
-        self.now = 0.0
-        self.seconds = seconds
-
-    def generate(self, system: str, user: str, **_: Any) -> LLMResponse:
-        self.calls += 1
-        self.now += self.seconds
-        return LLMResponse("not json", 100, 5, "STOP")
+def settings(*, key: bool = True) -> Settings:
+    return Settings.model_construct(gemini_api_key=SecretStr("k-test") if key else None)
 
 
-@pytest.mark.integration
-def test_a_failing_batch_is_not_split_past_the_deadline(migrated_engine: Engine) -> None:
-    # Final review C1 (18 Nov): a batch that never validates is relabeled one review at a time,
-    # up to 40 requests; past the deadline that fallback must not start.
-    seed(migrated_engine)
-    teacher = SlowInvalidTeacher(seconds=60.0)
-
-    outcome = run_spotcheck(
-        migrated_engine, run_id=RUN_ID, teacher=SpotcheckTeacher(TextLabeller(teacher), "m"),
-        deadline=30.0, clock=lambda: teacher.now,
-    )  # fmt: skip
-
-    assert teacher.calls == 2  # the batch and its repair, then nothing
-    assert outcome.stopped == "deadline"
-
-
-def test_the_spotcheck_client_never_retries_a_stalled_request(tmp_path: Path) -> None:
-    from pydantic import SecretStr
-
-    from patchpulse.config import Settings
-    from patchpulse.pipeline.spotcheck import make_spotcheck_client
-
-    settings = Settings.model_construct(gemini_api_key=SecretStr("k-test"))
-    client = make_spotcheck_client(
-        settings,
-        None,  # type: ignore[arg-type]  # the client is built, never asked
-        state_path=tmp_path / "s.json",
-        clock=lambda: CREATED,
-    )
-
-    assert client.retry_errors is False  # type: ignore[attr-defined]
-
-
-def gemma_models() -> TeacherModels:
-    """The repo's models without the `spotcheck` key: Gemma's server, then Google's copy."""
-    return load_model_config().model_copy(update={"spotcheck": None})
-
-
-def teacher_settings(*, server: bool, google: bool) -> Any:
-    from pydantic import SecretStr
-
-    from patchpulse.config import Settings
-
-    return Settings.model_construct(
-        gemini_api_key=SecretStr("k-test") if google else None,
-        llm_server_url="https://llm.example.net/v1" if server else None,
-        llm_server_key=SecretStr("s-test") if server else None,
-    )
-
-
-def test_the_nightly_asks_the_server_first_and_keeps_google_as_the_backup(tmp_path: Path) -> None:
-    import httpx2
-
-    from patchpulse.labeling.openai_compat import OpenAICompatClient
-    from patchpulse.pipeline.spotcheck import SERVER_TIMEOUT, spotcheck_teachers
-
-    first, backup = spotcheck_teachers(
-        teacher_settings(server=True, google=True), None,  # type: ignore[arg-type]
-        state_path=tmp_path / "s.json", clock=lambda: CREATED, models=gemma_models(),
-    )  # fmt: skip
-
-    assert first.model_id == SERVER_MODEL_ID
-    assert isinstance(first.labeller, TextLabeller)
-    assert isinstance(first.labeller.client, OpenAICompatClient)
-    # an outage is the spot-check's to wait out or hand over
-    assert first.labeller.client.max_attempts == 1
-    assert first.labeller.client.timeout == SERVER_TIMEOUT
-    assert isinstance(SERVER_TIMEOUT, httpx2.Timeout)
-    assert SERVER_TIMEOUT.connect == 10.0
-    assert backup is not None
-    assert backup.model_id == GOOGLE_MODEL_ID
-    assert isinstance(backup.labeller, TextLabeller)
-    assert backup.labeller.client.retry_errors is False  # type: ignore[attr-defined]
-
-
-@pytest.mark.parametrize(
-    ("server", "google", "first_model"),
-    [(True, False, SERVER_MODEL_ID), (False, True, GOOGLE_MODEL_ID)],
-    ids=["server only", "google only"],
-)
-def test_one_teacher_has_no_backup(
-    tmp_path: Path, server: bool, google: bool, first_model: str
-) -> None:
-    from patchpulse.pipeline.spotcheck import spotcheck_teachers
-
-    first, backup = spotcheck_teachers(
-        teacher_settings(server=server, google=google), None,  # type: ignore[arg-type]
-        state_path=tmp_path / "s.json", clock=lambda: CREATED, models=gemma_models(),
-    )  # fmt: skip
-
-    assert (first.model_id, backup) == (first_model, None)
-
-
-def test_no_teacher_names_both_settings(tmp_path: Path) -> None:
-    from patchpulse.pipeline.spotcheck import spotcheck_teachers
-
-    with pytest.raises(ValueError, match=r"PP_LLM_SERVER_URL.*PP_GEMINI_API_KEY"):
-        spotcheck_teachers(
-            teacher_settings(server=False, google=False), None,  # type: ignore[arg-type]
-            state_path=tmp_path / "s.json", clock=lambda: CREATED, models=gemma_models(),
-        )  # fmt: skip
-
-
-class FakeDecider:
-    """Answers `content` for every review; raises an outage on the given calls."""
-
-    def __init__(self, *, fail_on: frozenset[int] = frozenset()) -> None:
-        self.calls = 0
-        self.fail_on = fail_on
-
-    def decide(self, input_text: str, questions: Mapping[str, str]) -> DecisionAnswer:
-        self.calls += 1
-        if self.calls in self.fail_on:
-            raise DecisionUnavailableError(503, "overloaded")
-        probs = {key: 0.9 if key == "content" else 0.05 for key in questions}
-        return DecisionAnswer(probs, input_tokens=1_900)
-
-
-def decision_teacher(decider: FakeDecider) -> SpotcheckTeacher:
-    return SpotcheckTeacher(DecisionLabeller(decider), "gemini-decision-1")
-
-
-def test_decision_labeller_is_alone(tmp_path: Path) -> None:
-    """ADR-025: with the repo's `spotcheck` key, Decision 1 labels the night with no backup, even
-    with the friend's server configured."""
-    from patchpulse.labeling.decisions import DecisionClient
-    from patchpulse.pipeline.spotcheck import spotcheck_teachers
-
-    first, backup = spotcheck_teachers(
-        teacher_settings(server=True, google=True), None,  # type: ignore[arg-type]
+def test_the_nightly_asks_decision_2_on_the_whole_free_quota(tmp_path: Path) -> None:
+    made = make_teacher(
+        settings(), None,  # type: ignore[arg-type]  # the client is built, never asked
         state_path=tmp_path / "s.json", clock=lambda: CREATED,
     )  # fmt: skip
 
-    assert backup is None
-    assert first.model_id == "gemini-decision-1"
-    assert isinstance(first.labeller, DecisionLabeller)
-    client = first.labeller.client
-    assert isinstance(client, DecisionClient)
-    assert client.max_attempts == SPOTCHECK_ATTEMPTS
-    assert client.retry_errors is False
+    assert made.model_id == LABELLER == current_labeller(load_model_config())
+    assert isinstance(made.client, DecisionClient)
+    assert made.client.max_attempts == SPOTCHECK_ATTEMPTS
+    assert made.client.retry_errors is False  # an outage is the spot-check's to wait out
+    assert made.client.limiter.tokens_per_minute == 50_000
 
 
-def test_decision_labeller_needs_the_gemini_key(tmp_path: Path) -> None:
-    from patchpulse.pipeline.spotcheck import spotcheck_teachers
+def test_the_teacher_needs_the_gemini_key_and_a_configured_labeller(tmp_path: Path) -> None:
+    models = load_model_config().model_copy(update={"spotcheck": None})
 
     with pytest.raises(ValueError, match="PP_GEMINI_API_KEY"):
-        spotcheck_teachers(
-            teacher_settings(server=True, google=False), None,  # type: ignore[arg-type]
+        make_teacher(
+            settings(key=False), None,  # type: ignore[arg-type]
             state_path=tmp_path / "s.json", clock=lambda: CREATED,
         )  # fmt: skip
-
-
-def test_without_spotcheck_key_behaviour_is_unchanged(tmp_path: Path) -> None:
-    from patchpulse.pipeline.spotcheck import spotcheck_teachers
-
-    first, backup = spotcheck_teachers(
-        teacher_settings(server=True, google=True), None,  # type: ignore[arg-type]
-        state_path=tmp_path / "s.json", clock=lambda: CREATED, models=gemma_models(),
-    )  # fmt: skip
-
-    assert backup is not None
-    assert (first.model_id, backup.model_id) == (SERVER_MODEL_ID, GOOGLE_MODEL_ID)
-    assert current_labeller(gemma_models()) == GEMMA_FAMILY
-
-
-def test_labeller_families() -> None:
-    config = load_model_config()
-    gemma = (config.candidates["selfhosted-gemma-4-31b"].id, config.candidates["gemma-4-31b"].id)
-
-    assert sorted(family_ids(GEMMA_FAMILY)) == sorted(gemma)
-    assert {labeller_family(model_id) for model_id in gemma} == {GEMMA_FAMILY}
-    assert labeller_family("gemini-decision-1") == "gemini-decision-1"
-    assert family_ids("gemini-decision-1") == ("gemini-decision-1",)
-    assert current_labeller(config) == "gemini-decision-1"
-
-
-@pytest.mark.integration
-def test_spotcheck_stores_decision_labels_under_its_model_and_hash(migrated_engine: Engine) -> None:
-    seed(migrated_engine, n=30)
-    decider = FakeDecider()
-
-    outcome = run_spotcheck(
-        migrated_engine, run_id=RUN_ID, teacher=decision_teacher(decider),
-        deadline=float("inf"), clock=lambda: 0.0,
-    )  # fmt: skip
-
-    assert (outcome.labeled, outcome.stopped) == (30, None)
-    assert decider.calls == 30  # one request a review
-    with migrated_engine.connect() as connection:
-        labels = read_teacher_labels(connection, source="spotcheck")
-    assert {(label.model, label.prompt_hash) for label in labels} == {
-        ("gemini-decision-1", decision_prompt_hash())
-    }
-    assert all(label.aspects == frozenset({"content"}) for label in labels)
-
-
-@pytest.mark.integration
-def test_decision_outage_mid_batch_retries_without_duplicates(migrated_engine: Engine) -> None:
-    seed(migrated_engine, n=20)
-    decider = FakeDecider(fail_on=frozenset({5}))
-    pauses: list[float] = []
-
-    outcome = run_spotcheck(
-        migrated_engine, run_id=RUN_ID, teacher=decision_teacher(decider),
-        deadline=float("inf"), clock=lambda: 0.0, sleep=pauses.append,
-    )  # fmt: skip
-
-    assert (outcome.labeled, outcome.stopped) == (20, None)
-    assert pauses == [SPOTCHECK_OUTAGE_PAUSE_S]
-    with migrated_engine.connect() as connection:
-        labels = read_teacher_labels(connection, source="spotcheck")
-    ids = [label.recommendation_id for label in labels]
-    assert len(ids) == len(set(ids)) == 20
+    with pytest.raises(ValueError, match="no spot-check labeller"):
+        make_teacher(
+            settings(), None,  # type: ignore[arg-type]
+            state_path=tmp_path / "s.json", clock=lambda: CREATED, models=models,
+        )  # fmt: skip
 
 
 def week_of_labels(engine: Engine, models: Mapping[int, str]) -> None:
@@ -804,31 +514,16 @@ def agreement_for(engine: Engine, labeller: str) -> dict[str, MetricRow]:
 def test_weekly_agreement_uses_one_labeller(migrated_engine: Engine) -> None:
     seed(migrated_engine, n=40)
     week_of_labels(
-        migrated_engine, {i: "gemma-31b" if i <= 20 else "gemini-decision-1" for i in range(1, 41)}
+        migrated_engine, {i: "gemini-decision-1" if i <= 20 else LABELLER for i in range(1, 41)}
     )
 
-    rows = agreement_for(migrated_engine, "gemini-decision-1")
+    rows = agreement_for(migrated_engine, LABELLER)
 
     assert rows["macro_f1"].n == 20
-    labeller = rows["labeller.gemini-decision-1"]
+    labeller = rows[f"labeller.{LABELLER}"]
     assert (labeller.family, labeller.scope, labeller.value, labeller.n) == (
         "agreement",
         "week",
         None,
         20,
     )
-
-
-@pytest.mark.integration
-def test_gemma_family_pools_both_copies(migrated_engine: Engine) -> None:
-    seed(migrated_engine, n=40)
-    week_of_labels(
-        migrated_engine,
-        {i: SERVER_MODEL_ID if i <= 20 else GOOGLE_MODEL_ID for i in range(1, 41)},
-    )
-
-    rows = agreement_for(migrated_engine, GEMMA_FAMILY)
-
-    assert rows["macro_f1"].n == 40
-    assert rows[f"labeller.{GEMMA_FAMILY}"].n == 40
-    assert agreement_for(migrated_engine, "gemini-decision-1") == {}

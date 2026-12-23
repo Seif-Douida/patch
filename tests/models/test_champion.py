@@ -10,9 +10,9 @@ import numpy as np
 import pytest
 from pydantic import ValidationError
 from tiny_encoder import write_tiny_encoder
-from toy_reviews import toy_reviews
+from toy_reviews import SMALL_S0, toy_reviews
 
-from patchpulse.labeling.taxonomy import TAXONOMY_VERSION
+from patchpulse.labeling.taxonomy import ASPECTS, TAXONOMY_VERSION
 from patchpulse.models.artifact import MODEL_FILE, load_scorer, read_artifact, sha256_file
 from patchpulse.models.champion import (
     REGISTERED_MODEL,
@@ -38,13 +38,22 @@ def models(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> dict[str, Path]:
     monkeypatch.setenv("MLFLOW_TRACKING_URI", f"sqlite:///{(tmp_path / 'mlflow.db').as_posix()}")
     texts, labels = toy_reviews(200, seed=21)
     s0 = Path("build/models/s0-20261013T000000Z")
-    save_s0(train_s0(texts, labels), s0, thresholds=np.full(10, 0.5), version="20261013T000000Z")
+    save_s0(
+        train_s0(texts, labels, params=SMALL_S0),
+        s0,
+        thresholds=np.full(len(ASPECTS), 0.5),
+        version="20261013T000000Z",
+    )
     write_tiny_encoder(tmp_path / "encoder")
     encoder = OnnxEncoder(tmp_path / "encoder")
     head = train_s1a(encoder.embed(clean_texts(texts)), labels)
     s1a = Path("build/models/s1a-20261013T000000Z")
     save_s1a(
-        head, tmp_path / "encoder", s1a, thresholds=np.full(10, 0.5), version="20261013T000000Z"
+        head,
+        tmp_path / "encoder",
+        s1a,
+        thresholds=np.full(len(ASPECTS), 0.5),
+        version="20261013T000000Z",
     )
     return {"s0": s0, "s1a": s1a}
 
@@ -75,7 +84,10 @@ def test_champion_pin_is_validated_and_the_checksum_checked_on_download(
 
     artifact = download_champion(pin, tmp_path / "champion")
     assert artifact.family == "s0"
-    assert load_scorer(tmp_path / "champion").predict_proba(["fps drops"]).shape == (1, 10)
+    assert load_scorer(tmp_path / "champion").predict_proba(["fps drops"]).shape == (
+        1,
+        len(ASPECTS),
+    )
 
     wrong = pin.model_copy(update={"model_json_sha256": "0" * 64})
     with pytest.raises(ChampionError, match=r"model\.json"):

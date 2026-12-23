@@ -1,7 +1,7 @@
 """The teacher: an LLM labels reviews by aspect (plan Task 8, spec §7.3).
 
-- **Prompt:** the system prompt is `prompts/v1.md`, which is public and uses only invented
-  examples. `prompt_hash()` identifies it, with the cleaning version, in the label cache.
+- **Prompt:** the system prompt is `prompts/v1.md` (taxonomy v1), which is public and uses only
+  invented examples. `prompt_hash()` identifies it, with the cleaning version, in the label cache.
 - **Envelope:** reviews are cleaned (`clean_text`) and sent as a JSON array, at most 20 at a time,
   each under a short alias so the model never echoes long ids. JSON escaping means no review can
   close the array or pass for an instruction outside it.
@@ -31,7 +31,7 @@ from pydantic import BaseModel, ConfigDict, ValidationError
 
 from patchpulse.labeling.limits import QuotaExhaustedError
 from patchpulse.labeling.llm import LLMResponse, TeacherRequestError, TeacherUnavailableError
-from patchpulse.labeling.taxonomy import ASPECTS
+from patchpulse.labeling.taxonomy import V1_ASPECTS
 from patchpulse.models.text import CLEANING_VERSION, clean_text
 
 if TYPE_CHECKING:  # pandas: the jobs image's spot-check batches and labels without it
@@ -60,7 +60,7 @@ ANSWER_SCHEMA: dict[str, Any] = {
                     "alias": {"type": "integer"},
                     "aspects": {
                         "type": "array",
-                        "items": {"type": "string", "enum": list(ASPECTS)},
+                        "items": {"type": "string", "enum": list(V1_ASPECTS)},
                     },
                 },
                 "required": ["alias", "aspects"],
@@ -232,9 +232,9 @@ def parse_answer(text: str, aliases: Sequence[int]) -> dict[int, frozenset[str]]
         mismatches = [f"missing aliases {missing}"] if missing else []
         mismatches += [f"unexpected aliases {extra}"] if extra else []
         raise AnswerError("; ".join(mismatches))
-    unknown = sorted({code for item in answer.labels for code in item.aspects} - set(ASPECTS))
+    unknown = sorted({code for item in answer.labels for code in item.aspects} - set(V1_ASPECTS))
     if unknown:
-        raise AnswerError(f"unknown aspect codes {unknown}; use only {', '.join(ASPECTS)}")
+        raise AnswerError(f"unknown aspect codes {unknown}; use only {', '.join(V1_ASPECTS)}")
     labels: dict[int, frozenset[str]] = {}
     for item in answer.labels:
         labels[item.alias] = resolve_off_topic(frozenset(item.aspects))

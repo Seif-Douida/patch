@@ -36,6 +36,10 @@
     trainset ...       Topics v2's training set: see patchpulse.models.trainset_cli.
     retrieval ...      Phase 3's commands: see patchpulse.retrieval.cli.
 
+`gold`, `teacher` and `silver` made October's data, labelled with taxonomy v1's ten aspects. The
+model the site uses is trained and scored by `trainset` and `testset`, on the current 15; `train`
+and `evaluate` expect labels in those 15 and refuse October's files.
+
 Exit codes: 0 success, 1 the command failed, 2 bad configuration or a refused action.
 """
 
@@ -111,15 +115,17 @@ from patchpulse.labeling.silver import (
     IDS_FILE,
     LABELS_FILE,
     SILVER_DIR,
+    SILVER_LABELS,
     SILVER_SIZE,
     label_silver,
     label_silver_until_done,
     prevalence_report,
     sample_silver,
     split_holdout,
+    write_silver_csv,
     write_silver_ids,
 )
-from patchpulse.labeling.taxonomy import ASPECTS
+from patchpulse.labeling.taxonomy import V1_ASPECTS
 from patchpulse.labeling.teacher import (
     PROMPT_VERSION,
     TextModel,
@@ -321,7 +327,7 @@ REPORTS_DIR = Path("reports/aspects")
 
 def _gold_agreement(settings: LabSettings) -> int:
     audit = [int(i) for i in pd.read_csv(settings.gold_dir / AUDIT_FILE)["review_id"]]
-    seif = read_labels(settings.gold_dir / SEIF_LABELS_FILE)
+    seif = read_labels(settings.gold_dir / SEIF_LABELS_FILE, V1_ASPECTS)
     unlabeled = [i for i in audit if i not in seif]
     if unlabeled:
         print(
@@ -330,12 +336,15 @@ def _gold_agreement(settings: LabSettings) -> int:
             file=sys.stderr,
         )
         return 2
-    report = agreement(read_labels(settings.gold_dir / CLAUDE_LABELS_FILE), seif, audit)
+    claude = read_labels(settings.gold_dir / CLAUDE_LABELS_FILE, V1_ASPECTS)
+    report = agreement(claude, seif, audit, V1_ASPECTS)
     # Seif's blind re-label of 30 of his 150 (ADR-019): reported once all 30 are in.
     relabel_path = settings.gold_dir / SEIF_RELABEL_FILE
-    relabel = read_labels(relabel_path) if relabel_path.exists() else {}
+    relabel = read_labels(relabel_path, V1_ASPECTS) if relabel_path.exists() else {}
     reliability = (
-        self_agreement(seif, relabel, list(relabel)) if len(relabel) >= RELABEL_SIZE else None
+        self_agreement(seif, relabel, list(relabel), V1_ASPECTS)
+        if len(relabel) >= RELABEL_SIZE
+        else None
     )
     REPORTS_DIR.mkdir(parents=True, exist_ok=True)
     path = REPORTS_DIR / "gold-agreement.md"
@@ -377,7 +386,7 @@ def _teacher_bakeoff(settings: LabSettings, *, names: list[str] | None) -> int:
     sample = pd.read_csv(settings.gold_dir / SAMPLE_FILE)
     dev = sorted(int(i) for i in sample.loc[sample["split"] == "dev", "review_id"])
     reviews = review_inputs(load_snapshot(settings.data_dir), dev)
-    gold = read_labels(settings.gold_dir / CLAUDE_LABELS_FILE)
+    gold = read_labels(settings.gold_dir / CLAUDE_LABELS_FILE, V1_ASPECTS)
     result = run_bakeoff(
         candidates,
         reviews,
@@ -431,11 +440,7 @@ def _silver_sample(settings: LabSettings, *, seed: int, n: int, force: bool) -> 
 
 
 def _silver_export_labels(settings: LabSettings) -> int:
-    """The silver labels for git (Phase 7 design D5): what the retrain in Azure trains on."""
-    # Lazy: retrain_data reaches the pipeline's SQL modules, which the deploy's champion
-    # download (this CLI, ml group only) doesn't install.
-    from patchpulse.models.retrain_data import SILVER_LABELS, write_silver_csv
-
+    """October's silver labels for git (Phase 7 design D5)."""
     labels = pd.read_parquet(settings.data_dir / SILVER_DIR / LABELS_FILE)
     written = write_silver_csv(
         {str(k): v for k, v in row.items()} for row in labels.to_dict("records")
@@ -514,7 +519,7 @@ def _decision_test(settings: LabSettings, *, check: bool, smoke: bool) -> int:
     language = snapshot.reviews.set_index("review_id")["language"]
     result = run_decision_test(
         review_inputs(snapshot, dev),
-        read_labels(settings.gold_dir / CLAUDE_LABELS_FILE),
+        read_labels(settings.gold_dir / CLAUDE_LABELS_FILE, V1_ASPECTS),
         labeller=DecisionLabeller(client),
         cache=cache,
         baseline=baseline,
@@ -555,7 +560,7 @@ def _decision_smoke(settings: LabSettings, model: ModelConfig) -> int:
     except (TeacherRequestError, TeacherUnavailableError, QuotaExhaustedError) as error:
         print(f"patchpulse-ml: the smoke request failed: {error}", file=sys.stderr)
         return 1
-    for code in ASPECTS:
+    for code in V1_ASPECTS:
         print(f"{code} {answer.noul[code]:.2f}")
     print(f"tokens {answer.input_tokens}")
     return 0

@@ -37,7 +37,7 @@ from patchpulse.labeling.decision_labeller import (
 )
 from patchpulse.labeling.decisions import CONTENT_BLOCKS, Decider, DecisionAnswer, refusal_code
 from patchpulse.labeling.llm import TeacherRequestError
-from patchpulse.labeling.taxonomy import ASPECTS
+from patchpulse.labeling.taxonomy import V1_ASPECTS
 from patchpulse.labeling.teacher import PROMPT_VERSION, ReviewIn, label_reviews_with, prompt_hash
 from patchpulse.labeling.teachers import ModelConfig
 from patchpulse.models.metrics import bootstrap_ci, macro_f1, paired_bootstrap_ci, prf
@@ -147,8 +147,8 @@ def _scored(
     result = CandidateResult(
         name=name,
         model_id=model_id,
-        f1={c: float(v) for c, v in zip(ASPECTS, scores.f1, strict=True)},
-        support={c: int(v) for c, v in zip(ASPECTS, scores.support, strict=True)},
+        f1={c: float(v) for c, v in zip(V1_ASPECTS, scores.f1, strict=True)},
+        support={c: int(v) for c, v in zip(V1_ASPECTS, scores.support, strict=True)},
         macro_f1=macro_f1(truth, predicted),
         macro_f1_ci=bootstrap_ci(
             macro_f1_scorer(truth, predicted), len(ids), samples=samples, seed=seed
@@ -157,8 +157,8 @@ def _scored(
         calls=calls,
         labeled=len(labels),
         missing=len(ids) - len(labels),
-        precision={c: float(v) for c, v in zip(ASPECTS, scores.precision, strict=True)},
-        recall={c: float(v) for c, v in zip(ASPECTS, scores.recall, strict=True)},
+        precision={c: float(v) for c, v in zip(V1_ASPECTS, scores.precision, strict=True)},
+        recall={c: float(v) for c, v in zip(V1_ASPECTS, scores.recall, strict=True)},
     )
     return result, predicted
 
@@ -268,7 +268,7 @@ def render_decision_report(result: DecisionTestResult) -> str:
         f"aspect, yes at a probability of at least {YES_CUTOFF}. The baseline, {baseline.name} "
         f"(`{baseline.model_id}`), is scored from its cached prompt {PROMPT_VERSION} labels (hash "
         f"`{result.baseline_prompt_hash[:12]}`); it was asked nothing. Truth: Claude's gold "
-        f"labels. Cleaning {CLEANING_VERSION}. Macro-F1 averages all {len(ASPECTS)} aspects; an "
+        f"labels. Cleaning {CLEANING_VERSION}. Macro-F1 averages all {len(V1_ASPECTS)} aspects; an "
         "aspect with no gold positives in dev scores 0 for both. A review without a label counts "
         "as no aspect.",
         "",
@@ -291,7 +291,7 @@ def render_decision_report(result: DecisionTestResult) -> str:
         f"| Aspect | Gold positives | {decision.name} P | R | F1 | {baseline.name} P | R | F1 |",
         "|---|---|---|---|---|---|---|---|",
     ]
-    for code in ASPECTS:
+    for code in V1_ASPECTS:
         cells = " | ".join(
             f"{c.precision.get(code, 0.0):.2f} | {c.recall.get(code, 0.0):.2f} | "
             f"{c.f1.get(code, 0.0):.2f}"

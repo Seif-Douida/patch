@@ -24,7 +24,7 @@ describe("Home", () => {
     expect(header.textContent).toBe("Most mentioned in negative reviews (30 days)");
     expect(document.body.textContent).not.toMatch(/complaint/i);
     expect(
-      screen.getByText(/^The most mentioned aspect leaves out off-topic and the aspects/),
+      screen.getByText(/^The most mentioned aspect leaves out fun and enjoyment/),
     ).toBeTruthy();
   });
 });

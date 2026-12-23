@@ -62,8 +62,8 @@ candidates:
     system_instruction: false
     use_fraction: 1.0
   # Gemini Decision 2 (Dec 2026): same endpoint, price and free limits (Google's rate-limits page,
-  # 22 Dec 2026). Google says its probabilities differ from Decision 1's, so its yes/no cut-off is
-  # tuned on gold dev (labeling/topics_pilot.py). Bulk labelling leaves a tenth of each project's
+  # 22 Dec 2026). Google says its probabilities differ from Decision 1's, so its yes/no cut-offs
+  # were chosen in the pilot (labeling/topics_v2.py). Bulk labelling leaves a tenth of a project's
   # quota to its other work, and sends at an even pace: Google refused every burst of requests that
   # differ only by their review (22 Dec 2026).
   gemini-decision-2:
@@ -97,8 +97,7 @@ judge:
 online_judge:
   chain: [gemini-decision-1]
 
-# The nightly spot-check's labeller (ADR-025, 7 Dec 2026): Gemini Decision 1 alone, with no
-# backup, so a week's agreement never mixes two labellers. Without this key the spot-check asks
-# Gemma (the friend's server, then Google's copy).
+# The nightly spot-check's labeller: Gemini Decision 2, which made the 15-topic training labels,
+# alone, with no backup, so a week's agreement never mixes two labellers.
 spotcheck:
-  labeller: gemini-decision-1
+  labeller: gemini-decision-2

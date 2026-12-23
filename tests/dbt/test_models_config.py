@@ -9,7 +9,8 @@ from pathlib import Path
 
 import yaml
 
-from patchpulse.labeling.taxonomy import ASPECTS, TAXONOMY_VERSION
+from patchpulse.labeling.taxonomy import ASPECTS, NEW_ASPECT, TAXONOMY_VERSION
+from patchpulse.pipeline.runner import ASPECT_TABLES, REBUILD_ASPECTS
 
 DBT = Path(__file__).resolve().parents[2] / "dbt"
 SEASONS = ("Spring", "Summer", "Autumn", "Winter")
@@ -96,3 +97,25 @@ def test_aspect_seed_matches_the_taxonomy() -> None:
     assert all(row["name"] and row["description"] for row in rows)
     project = yaml.safe_load((DBT / "dbt_project.yml").read_text(encoding="utf-8"))
     assert project["vars"]["aspects"] == list(ASPECTS)
+
+
+def test_the_aspect_models_read_the_current_taxonomys_scores_only() -> None:
+    macro = (DBT / "macros" / "aspect_changes.sql").read_text(encoding="utf-8")
+    assert f"{{{{ score }}}}.p_{NEW_ASPECT} is not null" in macro
+    for path in (DBT / "models").rglob("*.sql"):
+        sql = path.read_text(encoding="utf-8")
+        reads = len(re.findall(r"from \{\{ source\('raw', 'review_aspect_score'\) \}\}", sql))
+        assert sql.count("in_current_taxonomy(") == reads, path.name
+
+
+def test_the_nightly_rebuilds_the_tables_that_hold_aspects() -> None:
+    variable = "rebuild_aspects"
+    assert ("--vars", f"{{{variable}: true}}") == REBUILD_ASPECTS
+    project = yaml.safe_load((DBT / "dbt_project.yml").read_text(encoding="utf-8"))
+    assert project["vars"][variable] is False
+    rebuilt = {
+        path.stem
+        for path in (DBT / "models").rglob("*.sql")
+        if f"full_refresh=(true if var('{variable}') else none)" in path.read_text(encoding="utf-8")
+    }
+    assert rebuilt == set(ASPECT_TABLES)

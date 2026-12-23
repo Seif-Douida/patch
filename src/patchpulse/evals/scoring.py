@@ -5,8 +5,9 @@ names is read by a fixed rule, frozen before the first graded run (SCORING_VERSI
 
 1. A refusal is `refused`.
 2. Otherwise the first supported explanation in the order H1, H3, H2, H4 names it: H1 `patch`;
-   H3 `off_topic`, or `platform_policy` when the platform-policy aspect rose more than the
-   off-topic aspect among negative reviews (the run's own aspect breakdown); H2 `pricing_sale`;
+   H3 `off_topic`, or `platform_policy` when complaints about access and DRM or about the
+   developer rose more, among negative reviews, than the ones that give no reason (the run's own
+   aspect breakdown; until 22 Dec 2026, version s1 read the two old aspects); H2 `pricing_sale`;
    H4 `audience_shift`, which no incident has. H1 can't be supported together with H2 or H3 (the
    gate blocks it near a sale or under a review bomb), so the order only settles H2, H3 and H4
    ties, and a review bomb is the more specific explanation than a sale's mix.
@@ -31,8 +32,9 @@ from patchpulse.agent.rules import HypothesisResult
 from patchpulse.agent.tools import Trace
 from patchpulse.agent.verifier import CAUSAL_LEXICON
 from patchpulse.evals.incidents import Category, Incident
+from patchpulse.labeling.taxonomy import NO_REASON
 
-SCORING_VERSION = "s1"
+SCORING_VERSION = "s2"
 
 Predicted = Category | Literal["audience_shift", "undetermined", "refused"]
 _ORDER: tuple[tuple[str, Predicted], ...] = (
@@ -43,6 +45,7 @@ _ORDER: tuple[tuple[str, Predicted], ...] = (
 )
 MODEL_TOOLS = frozenset({"search_reviews", "get_patch_notes"})
 NOT_RECORDED = "wasn't recorded"  # a replay miss, not a call the model got wrong
+POLICY_ASPECTS = ("access_drm", "developer_trust")
 PATCH_WORDS = re.compile(r"\b(?:patch|update|hotfix)", re.IGNORECASE)
 
 
@@ -50,14 +53,15 @@ def _status(hypotheses: Sequence[HypothesisResult], code: str) -> str | None:
     return next((h.status for h in hypotheses if h.code == code), None)
 
 
-def _negative_change(trace: Trace, aspect: str) -> float | None:
-    """An aspect's change among negative reviews, from the run's first aspect breakdown."""
+def _policy_rose_more(trace: Trace) -> bool:
+    """Among negative reviews, from the run's first aspect breakdown."""
     call = next((c for c in trace.calls if c.tool == "aspect_breakdown"), None)
-    try:
-        change = call.result["aspects"][aspect]["negative"]["change"] if call else None
-    except (KeyError, TypeError):
-        return None
-    return None if change is None else float(change)
+    if call is None or "error" in call.result:
+        return False
+    policy = [call.result["aspects"][code]["negative"]["change"] for code in POLICY_ASPECTS]
+    known = [change for change in policy if change is not None]
+    no_reason = call.result[NO_REASON]["negative"]["change"]
+    return bool(known) and (no_reason is None or max(known) > no_reason)
 
 
 def predicted_category(result: Report | Refusal, trace: Trace) -> Predicted:
@@ -66,11 +70,8 @@ def predicted_category(result: Report | Refusal, trace: Trace) -> Predicted:
     for code, category in _ORDER:
         if _status(result.hypotheses, code) != "supported":
             continue
-        if code == "H3":
-            policy = _negative_change(trace, "platform_policy")
-            off_topic = _negative_change(trace, "off_topic")
-            if policy is not None and (off_topic is None or policy > off_topic):
-                return "platform_policy"
+        if code == "H3" and _policy_rose_more(trace):
+            return "platform_policy"
         return category
     return "no_change" if _status(result.hypotheses, "H5") == "supported" else "undetermined"
 

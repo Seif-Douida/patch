@@ -80,12 +80,13 @@ def report(hyps: list[HypothesisResult], *, claims: tuple[Claim, ...] = (),
     )
 
 
-def aspects_call(policy: float | None, off_topic: float | None) -> ToolCall:
+def aspects_call(policy: float | None, no_reason: float | None) -> ToolCall:
     result = {
         "aspects": {
-            "platform_policy": {"negative": {"change": policy}},
-            "off_topic": {"negative": {"change": off_topic}},
-        }
+            "access_drm": {"negative": {"change": None}},
+            "developer_trust": {"negative": {"change": policy}},
+        },
+        "no_reason": {"negative": {"change": no_reason}},
     }
     return ToolCall("r.1", "aspect_breakdown", {}, result)
 

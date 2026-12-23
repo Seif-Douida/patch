@@ -41,7 +41,7 @@ from patchpulse.ingest.load import (
 from patchpulse.ingest.models import NewsItem, PriceSnapshot, ReviewRecord
 from patchpulse.ingest.patches import classify
 from patchpulse.ingest.prices import fill_one_day_gaps
-from patchpulse.labeling.taxonomy import ASPECTS
+from patchpulse.labeling.taxonomy import ASPECTS, NO_REASON
 from patchpulse.pipeline.dbt import run_dbt
 
 pytestmark = pytest.mark.integration
@@ -234,6 +234,7 @@ def built(new_database: Callable[[], Settings], tmp_path_factory: pytest.TempPat
         estimate(7, Method.ITS, -9.0, sample=Sample.ESTABLISHED),
         estimate(7, Method.ITS, 12.0, outcome=VOLUME),
         estimate(7, Method.ITS, 6.5, outcome=aspect_outcome("performance")),
+        estimate(7, Method.ITS, 1.5, outcome=aspect_outcome("off_topic")),  # an old taxonomy's
     ]
     later = [estimate(7, Method.ITS, -2.0, salt="new inputs")]  # supersedes the first ITS row
     with admin.begin() as connection:
@@ -313,6 +314,7 @@ def test_bundle_matches_the_marts(built: Built) -> None:
         assert {
             (a.date, a.aspect, a.neg_mentions, a.neg_scored, a.pos_mentions, a.pos_scored)
             for a in game.aspects
+            if a.aspect != NO_REASON
         } == {(day_of(key), *rest) for key, *rest in aspects[appid]}
     performance = next(
         a for a in games[GAME_A].aspects if (a.date, a.aspect) == (DAY1.date(), "performance")
@@ -320,6 +322,10 @@ def test_bundle_matches_the_marts(built: Built) -> None:
     assert performance.neg_mentions / performance.neg_scored == 0.5  # review 3 of 3 and 4
     assert performance.pos_mentions / performance.pos_scored == 1.0
     assert {a.date for a in games[GAME_A].aspects} == {DAY1.date()}  # today's scores left out
+    # One row a day for the reviews that mention no aspect.
+    (none,) = [a for a in games[GAME_A].aspects if a.aspect == NO_REASON]
+    assert (none.neg_mentions, none.neg_scored) == (1, 2)  # review 4
+    assert (none.pos_mentions, none.pos_scored) == (0, performance.pos_scored)
 
     buckets = by_game(
         built.rows(
@@ -353,7 +359,8 @@ def test_bundle_matches_the_marts(built: Built) -> None:
     assert games[GAME_B].patches == ()
 
     stored = built.rows(
-        "SELECT bundle_id, outcome, sample, horizon, method, run_id FROM app.patch_effect"
+        "SELECT bundle_id, outcome, sample, horizon, method, run_id FROM app.patch_effect "
+        "WHERE outcome <> 'aspect:off_topic'"
     )
     latest: dict[tuple[Any, ...], int] = {}
     for r in stored:

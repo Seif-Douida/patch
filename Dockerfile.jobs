@@ -61,8 +61,8 @@ RUN python -c "import patchpulse.pipeline.spotcheck, patchpulse.pipeline.monitor
 # pp-retrain (Phase 7, design D5): its labels (ids and labels only, the text comes from SQL), the
 # trainer, MLflow and the registry. It writes the model it registers and the reports it logs, so
 # those two directories are the app user's; the rest of /app stays read-only.
-COPY data/gold/sample.csv data/gold/labels_claude.csv ./data/gold/
-COPY data/silver/labels.csv ./data/silver/labels.csv
+COPY data/gold/v2/sample.csv data/gold/v2/labels_claude.csv ./data/gold/v2/
+COPY data/silver/v2/labels.csv ./data/silver/v2/labels.csv
 RUN python -c "import patchpulse.models.retrain, patchpulse.models.promotion, mlflow"
 RUN mkdir -p /app/build/models /app/reports/retrain && chown -R app:app /app/build /app/reports
 USER app

@@ -15,15 +15,30 @@ export const MIN_COMPLAINT_SUPPORT = 30;
  * share has the same colour in every game and for both polarities. */
 export const SHARE_LEVELS = [0.05, 0.1, 0.2, 0.3] as const;
 
+/** The heatmap's last row: scored reviews that mention no aspect. */
+export const NO_REASON = "no_reason";
+
 export const ASPECT_LABELS: Record<string, string> = {
   performance: "Performance",
   stability_bugs: "Stability and bugs",
-  gameplay_balance: "Gameplay and balance",
+  balance_difficulty: "Balance and difficulty",
+  gameplay_design: "Gameplay and level design",
+  enjoyment: "Fun and enjoyment",
   content: "Content",
+  mods: "Mods",
   monetization: "Monetization",
   online_servers: "Online and servers",
-  story_world: "Story and world",
+  community: "Community and co-op",
+  story_characters: "Story and characters",
+  graphics_sound: "Graphics and sound",
   ux_controls: "UX and controls",
+  access_drm: "Access and DRM",
+  developer_trust: "Developer trust",
+  [NO_REASON]: "Gives no reason",
+  // The four aspects replaced in December 2026: the live data has them until its first night with
+  // the ones above.
+  gameplay_balance: "Gameplay and balance",
+  story_world: "Story and world",
   platform_policy: "Platform and policy",
   off_topic: "Off topic",
 };
@@ -43,6 +58,19 @@ export function weakAspects(model: AspectModel | null | undefined): Set<string> 
 }
 
 export const WEAK_NOTE = `* Detected less reliably: F1 under ${MIN_ASPECT_F1} on our test set.`;
+
+/** The series with the reviews that give no reason as one more row; as it is without them. */
+export function withNoReason(series: AspectSeries): AspectSeries {
+  if (!series.days.some((day) => day.none)) return series;
+  return {
+    codes: [...series.codes, NO_REASON],
+    days: series.days.map((day) => ({
+      ...day,
+      neg: [...day.neg, day.none?.[0] ?? 0],
+      pos: [...day.pos, day.none?.[1] ?? 0],
+    })),
+  };
+}
 
 /** The colour level (1-5) of a share; null for a week without one. */
 export function shareLevel(share: number | null): number | null {
