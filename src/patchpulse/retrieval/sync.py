@@ -67,6 +67,7 @@ FIELD_BATCH = 2_048  # field updates: ~140 operations, ~2.2 s a request on the l
 # The fields that can change while a review's version stays the same.
 CHANGEABLE = ("aspects", "aspect_model_version", "rules_version")
 ADOPT_PAGE = 2_000
+READ = 10_000  # rows of a plan read at a time: as fast as all at once, in less memory
 # Passages per ONNX run while upserting. ONNX Runtime keeps its arena at the largest run: in the
 # jobs image, 32 passages of up to 512 tokens took pp-nightly past its 2 GiB (20 Oct, exit 137);
 # 8 peaked at 995 MiB on the 256 longest index texts, as fast as 32.
@@ -168,8 +169,10 @@ class SyncStats:
 def plan_sync(connection: Connection, *, collection: str) -> SyncPlan:
     """Compare core.review_index with the collection's mirror rows."""
     changes: dict[str, list[int]] = {"upsert": [], "update": [], "delete": []}
-    for change, review_id in connection.execute(text(_PLAN), {"collection": collection}):
-        changes[change].append(int(review_id))
+    result = connection.execute(text(_PLAN), {"collection": collection})
+    for part in result.partitions(READ):
+        for change, review_id in part:
+            changes[change].append(int(review_id))
     return SyncPlan(
         upserts=changes["upsert"],
         field_updates=changes["update"],
@@ -181,7 +184,7 @@ def _rows(connection: Connection, ids: Sequence[int]) -> list[dict[str, Any]]:
     """The target's rows for these ids, in their order."""
     found = {
         int(row["review_id"]): dict(row)
-        for row in connection.execute(text(_ROWS), {"ids": json.dumps(list(ids))}).mappings()
+        for row in connection.execute(text(_ROWS), {"ids": json.dumps(list(ids))}).mappings().all()
     }
     missing = [rid for rid in ids if rid not in found]
     if missing:
@@ -224,7 +227,7 @@ def _points(
     ids = [int(row["review_id"]) for row in rows]
     found = {
         int(rid): str(body)
-        for rid, body in connection.execute(text(_TEXTS), {"ids": json.dumps(ids)})
+        for rid, body in connection.execute(text(_TEXTS), {"ids": json.dumps(ids)}).all()
     }
     missing = [rid for rid in ids if rid not in found]
     if missing:
@@ -321,7 +324,11 @@ def adopt(
     until `deadline`. Returns how many it recorded."""
     with engine.connect() as connection:
         unknown = [
-            int(rid) for rid in connection.scalars(text(_UNKNOWN), {"collection": collection})
+            int(rid)
+            for part in connection.scalars(text(_UNKNOWN), {"collection": collection}).partitions(
+                READ
+            )
+            for rid in part
         ]
     adopted = 0
     for start in range(0, len(unknown), page):

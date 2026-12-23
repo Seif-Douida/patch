@@ -342,7 +342,7 @@ def build_monitoring(
 ) -> bytes:
     runs = [
         RunRow(int(r.run_id), r.started_at, r.finished_at, str(r.status), durations(r.stages))
-        for r in connection.execute(text(_RUNS_SQL), {"runs": RUNS})
+        for r in connection.execute(text(_RUNS_SQL), {"runs": RUNS}).all()
     ]
     last_success: datetime | None = connection.execute(text(_LAST_SUCCESS_SQL)).scalar_one()
     quality: list[tuple[str, str, int]] = []
@@ -350,7 +350,7 @@ def build_monitoring(
         statement = text(_QUALITY_SQL).bindparams(bindparam("runs", expanding=True))
         quality = [
             (str(r.check_name), str(r.severity), int(r.n))
-            for r in connection.execute(statement, {"runs": [run.run_id for run in runs]})
+            for r in connection.execute(statement, {"runs": [run.run_id for run in runs]}).all()
         ]
     metrics = {
         family: read_metrics(connection, family=family)

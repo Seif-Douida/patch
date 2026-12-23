@@ -77,7 +77,7 @@ def read_inputs(connection: Connection, *, today: date) -> EffectInputs:
             tuple(g.strip() for g in (r.genres or "").split(",") if g.strip()),
             str(r.role),
         )
-        for r in connection.execute(text("SELECT appid, genres, role FROM core.dim_game"))
+        for r in connection.execute(text("SELECT appid, genres, role FROM core.dim_game")).all()
     }
     reviewed = _by_game(
         connection.execute(
@@ -86,7 +86,7 @@ def read_inputs(connection: Connection, *, today: date) -> EffectInputs:
                 "WHERE date_key <= :last"
             ),
             through,
-        )
+        ).all()
     )
     # A tracked game's days run from its first review to yesterday; a day without reviews is 0.
     spans = {
@@ -103,7 +103,7 @@ def read_inputs(connection: Connection, *, today: date) -> EffectInputs:
                 "GROUP BY game_key, date_key"
             ).bindparams(bindparam("buckets", expanding=True)),
             {**through, "buckets": list(ESTABLISHED_BUCKETS)},
-        )
+        ).all()
     )
     aspects: dict[int, dict[str, DayCounts]] = defaultdict(lambda: defaultdict(dict))
     for r in connection.execute(
@@ -112,7 +112,7 @@ def read_inputs(connection: Connection, *, today: date) -> EffectInputs:
             "FROM mart.daily_aspect_share WHERE date_key <= :last"
         ),
         through,
-    ):
+    ).all():
         aspects[int(r.game_key)][str(r.aspect_key)][_day(int(r.date_key))] = (
             int(r.n_neg_mentions),
             int(r.n_neg_scored),
@@ -124,7 +124,7 @@ def read_inputs(connection: Connection, *, today: date) -> EffectInputs:
                 "FROM mart.daily_comparison_counts WHERE date_key <= :last"
             ),
             through,
-        )
+        ).all()
     )
     patches: dict[int, list[Patch]] = defaultdict(list)
     for r in connection.execute(
@@ -132,18 +132,20 @@ def read_inputs(connection: Connection, *, today: date) -> EffectInputs:
             "SELECT patch_id, game_key, date_key FROM core.fact_patch "
             "WHERE is_treatment_candidate = 1 ORDER BY game_key, date_key, patch_id"
         )
-    ):
+    ).all():
         patches[int(r.game_key)].append(Patch(str(r.patch_id), int(r.game_key), _day(r.date_key)))
     discounts: dict[int, set[date]] = defaultdict(set)
     known_from = today  # no price snapshot yet: every discount is unknown
     for r in connection.execute(
         text("SELECT game_key, date_key, discount_pct FROM core.fact_price_snapshot WHERE ok = 1")
-    ):
+    ).all():
         day = _day(int(r.date_key))
         known_from = min(known_from, day)
         if r.discount_pct:
             discounts[int(r.game_key)].add(day)
-    sales = connection.execute(text("SELECT [date] FROM core.dim_date WHERE is_steam_sale = 1"))
+    sales = connection.execute(
+        text("SELECT [date] FROM core.dim_date WHERE is_steam_sale = 1")
+    ).all()
     return EffectInputs(
         series={
             a: from_counts(a, first, end, reviewed[a], missing_is_zero=True)

@@ -143,7 +143,7 @@ def new_reviews(
     """Up to `n` reviews first seen in this run (their latest version), drawn with `seed` and kept
     in the draw's random order, so a night cut short labels a random part of it, not the
     earliest-posted reviews."""
-    ids = [int(row[0]) for row in connection.execute(text(_CANDIDATES), {"run": run_id})]
+    ids = [int(row[0]) for row in connection.execute(text(_CANDIDATES), {"run": run_id}).all()]
     if not ids:
         return []
     rng = np.random.default_rng(seed)

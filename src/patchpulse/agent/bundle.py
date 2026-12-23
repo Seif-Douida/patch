@@ -216,7 +216,7 @@ def build_bundle(
         int(r.appid): (str(r.name), str(r.genres))
         for r in connection.execute(
             text("SELECT appid, name, genres FROM core.dim_game WHERE role <> 'donor'")
-        )
+        ).all()
     }
     # Through today: the nightly takes today's price before this stage, and it fills yesterday
     # (the nightly runs every other night, so yesterday has no price of its own).
@@ -227,7 +227,7 @@ def build_bundle(
             "FROM mart.daily_game_sentiment WHERE date_key <= :today"
         ),
         {"today": _key(today)},
-    ):
+    ).all():
         if int(r.game_key) in with_today:
             discount = None if r.discount_pct is None else int(r.discount_pct)
             with_today[int(r.game_key)].append(
@@ -251,7 +251,7 @@ def build_bundle(
             "WHERE date_key <= :last AND n_neg_scored + n_pos_scored > 0"
         ),
         through,
-    ):
+    ).all():
         if int(r.game_key) in aspects:
             aspects[int(r.game_key)].append(
                 AspectRow(
@@ -270,7 +270,7 @@ def build_bundle(
             "FROM mart.daily_playtime_sentiment WHERE date_key <= :last"
         ),
         through,
-    ):
+    ).all():
         if int(r.game_key) in buckets:
             buckets[int(r.game_key)].append(
                 BucketRow(
@@ -287,7 +287,7 @@ def build_bundle(
                 "SELECT patch_id, game_key, gid, published_at, date_key, title, patch_type, "
                 "is_treatment_candidate FROM core.fact_patch"
             )
-        )
+        ).all()
         if int(r.game_key) in games
     ]
     bundle_of = {
