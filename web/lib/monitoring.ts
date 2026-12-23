@@ -164,7 +164,7 @@ export const DATA_CHECKS: Record<string, DataCheck> = {
   },
   effects_skipped: {
     name: "Patch estimates not updated",
-    meaning: "Re-estimating the patches failed, so the night before's estimates stayed",
+    meaning: "The patches couldn't be re-estimated that night, so the night before's estimates stayed",
   },
   effects_bundle_failed: {
     name: "A patch not re-estimated",
