@@ -43,6 +43,7 @@ from patchpulse.pipeline.indexing import IndexOutcome, run_index
 from patchpulse.pipeline.reports import ReportsOutcome, run_reports
 from patchpulse.pipeline.runner import (
     BASIC_REPORTS,
+    BUNDLE_GRACE_S,
     DBT_RETRY_WAIT_S,
     HISTORY_RESERVE_S,
     NIGHT_RESERVE_S,
@@ -974,6 +975,30 @@ def test_effects_stage_gets_its_budget_and_the_nights_end(env: Env) -> None:
     }
 
 
+def test_a_late_night_starts_neither_the_estimates_nor_the_index(env: Env, tmp_path: Path) -> None:
+    # Run 91 (23 Dec 2026): dbt ended past the night's end, both stages still read their inputs for
+    # minutes, and Azure killed the job before the site went out.
+    effects, index = FakeEffects([]), FakeIndex([])
+
+    result = env.run(
+        settings=with_qdrant(env.settings, tmp_path),
+        dbt=ok_dbt,
+        export=stub_export,
+        effects=effects,
+        index=index,
+        clock=LateClock(NIGHT_END),
+    )
+
+    assert result.status == "succeeded"
+    assert (effects.limits, index.calls) == ([], [])
+    late = {"skipped": "no time left tonight"}
+    assert (result.stages["effects"], result.stages["index"]) == (late, late)
+    findings = env.rows("SELECT check_name, severity FROM ops.data_quality_result")
+    assert {("effects_skipped", "warn"), ("index_skipped", "warn")} <= {tuple(f) for f in findings}
+    assert env.publisher.alerts == []  # nothing is wrong with Qdrant
+    assert len(env.publisher.calls) == 1
+
+
 def test_effects_stage_is_off_at_a_budget_of_0(env: Env) -> None:
     effects = FakeEffects([])
 
@@ -1095,6 +1120,28 @@ def test_bundle_and_reports_run_after_effects(env: Env) -> None:
         "patches": {"p0": "p0", "p1": "p1", "p2": "p1"},
     }
     assert len(env.publisher.calls) == 1
+
+
+@pytest.mark.parametrize(("past", "built"), [(0, True), (1, False)], ids=["fits", "too late"])
+def test_the_bundle_only_starts_if_the_site_can_still_go_out(
+    env: Env, past: float, built: bool
+) -> None:
+    reports = FakeReports([tonight()])
+
+    result = env.run(
+        settings=with_gemini(env.settings),
+        dbt=ok_dbt,
+        export=stub_export,
+        bundle=fixture_bundle,
+        reports=reports,
+        clock=LateClock(NIGHT_END + BUNDLE_GRACE_S + past),
+    )
+
+    assert result.status == "succeeded"
+    assert len(env.publisher.calls) == 1
+    assert (len(reports.bundles), len(env.publisher.branches)) == ((1, 1) if built else (0, 0))
+    if not built:
+        assert result.stages["bundle"] == {"skipped": "no time left tonight"}
 
 
 def test_a_failing_report_is_a_warning_and_the_night_publishes(env: Env) -> None:

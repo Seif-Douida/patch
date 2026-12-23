@@ -45,6 +45,10 @@ publish.
     can't be recorded in ops.pipeline_run (the database gone for good mid-run) is still reported,
     as failed.
 
+A night that runs late skips steps 8 and 9 once its budgeted time is over (NIGHT_RESERVE_S before
+the job's end), and steps 10 to 12 from BUNDLE_GRACE_S later: each is a warning, and the site still
+goes out before Azure stops the job.
+
 Raw data is committed page by page, so what was fetched is kept even when a later stage fails.
 
 `run_history` is the nightly's step 5 alone, for a new game's history: started by hand, back to
@@ -112,17 +116,21 @@ RAW_RETENTION = timedelta(days=30)
 # weeks cost at most 120 requests (~5 minutes at the pipeline's pace) and close the gap in a few
 # nights; a game up to date costs one.
 COUNT_DAYS_A_NIGHT = 4
-# pp-nightly's replicaTimeout (infra/modules/jobs.bicep; a guard test keeps them equal). The
-# budgeted stages (backfill, score, effects, index) stop at NIGHT_SECONDS - NIGHT_RESERVE_S,
-# whatever their own budgets, so a killed job never takes the night's export and publish with it.
-# The reserve covers what runs after them or between them, measured on 20 Oct (run 25): dbt 167 s,
-# export and publish 62 s, the index's last batch and reconciliation up to ~110 s; doubled. Phase 5
-# adds the bundle and its publish, and the last report the reports stage started (a stage that
-# straddles the night's end is the only one that overruns it).
 # Stored posts relabelled per statement batch after a classifier version bump.
 RECLASSIFY_CHUNK = 1_000
+# pp-nightly's replicaTimeout (infra/modules/jobs.bicep; a guard test keeps them equal). The
+# budgeted stages (backfill, score, effects, index) stop at NIGHT_SECONDS - NIGHT_RESERVE_S,
+# whatever their own budgets, and effects and index don't start after it: a killed job takes the
+# night's export and publish with it, as run 91 did (23 Dec 2026, dbt 1,141 s after three games'
+# history arrived). Measured 9-21 Dec with 12 games: the job's start before the run's clock 90 s,
+# the index's last batch and reconciliation up to ~110 s, bundle through publish up to 350 s
+# (outside the reports' and online evals' own budgets), with room for 15 games.
 NIGHT_SECONDS = 2_700
-NIGHT_RESERVE_S = 600
+NIGHT_RESERVE_S = 720
+JOB_START_S = 90
+LAST_STAGES_S = 420  # bundle through publish
+# The bundle may start this long after the night's end; later, the site goes out without it.
+BUNDLE_GRACE_S = NIGHT_RESERVE_S - JOB_START_S - LAST_STAGES_S
 # A history run has nothing to do after its download but record it: this covers the job's start
 # (about 90 s before the run's clock) and the last page.
 HISTORY_RESERVE_S = 240
@@ -629,7 +637,7 @@ def _run_stages(
         run.stages["monitor"] = _monitor(run, settings, publisher, monitor, now, clock)
 
     with run.stage("bundle"):
-        agent_bundle, dumped, run.stages["bundle"] = _bundle(run, bundle, now, settings)
+        agent_bundle, dumped, run.stages["bundle"] = _bundle(run, bundle, now, settings, clock)
 
     with run.stage("reports"):
         run.stages["reports"] = _reports(
@@ -707,6 +715,8 @@ def _effects(
         reason = "turned off (PP_EFFECTS_BUDGET_MINUTES is 0)"
         log.info("effects stage skipped: %s", reason)
         return {"skipped": reason}
+    if clock() >= run.night_end:  # reading its inputs alone takes minutes
+        return _too_late(run, "effects_skipped")
     try:
         if effects is None:
             # Imported here: the stage needs the `causal` group, which an older image may lack.
@@ -737,6 +747,13 @@ def _effects(
     return asdict(outcome)
 
 
+def _too_late(run: _Run, check: str) -> dict[str, Any]:
+    """The record of a stage that waits a night so that the site still goes out."""
+    reason = "no time left tonight"
+    _warn(run, check, reason)
+    return {"skipped": reason}
+
+
 def _warn(run: _Run, check: str, detail: str) -> None:
     log.warning("%s: %s", check, detail)
     with run.engine.begin() as connection:
@@ -746,9 +763,15 @@ def _warn(run: _Run, check: str, detail: str) -> None:
 
 
 def _bundle(
-    run: _Run, builder: BundleBuilder | None, now: datetime, settings: Settings
+    run: _Run,
+    builder: BundleBuilder | None,
+    now: datetime,
+    settings: Settings,
+    clock: Callable[[], float],
 ) -> tuple[Bundle | None, bytes, dict[str, Any]]:
     """The agent's bundle, its gzip file and the stage's record; never raises."""
+    if clock() > run.night_end + BUNDLE_GRACE_S:
+        return None, b"", _too_late(run, "bundle_skipped")
     try:
         # Imported here: the bundle needs the `causal` group, which an older image may lack.
         from patchpulse.agent.bundle import build_bundle, dump_bundle
@@ -896,6 +919,8 @@ def _index(
     if reason:
         log.info("index stage skipped: %s", reason)
         return {"skipped": reason}
+    if clock() >= run.night_end:  # reconciling takes minutes too; Qdrant is fine, so no alert
+        return _too_late(run, "index_skipped")
     try:
         if index is None:
             # Imported here: the stage needs the `retrieval` group, which an older image may lack.

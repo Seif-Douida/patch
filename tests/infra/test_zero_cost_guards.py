@@ -19,7 +19,7 @@ from typing import Any
 import pytest
 
 from patchpulse.monitoring.cost_guard import MAX_JOB_SECONDS
-from patchpulse.pipeline.runner import NIGHT_RESERVE_S, NIGHT_SECONDS
+from patchpulse.pipeline.runner import BUNDLE_GRACE_S, NIGHT_RESERVE_S, NIGHT_SECONDS
 
 MAIN_BICEP = Path(__file__).resolve().parents[2] / "infra" / "main.bicep"
 
@@ -321,6 +321,8 @@ def test_the_runner_ends_the_night_before_the_job_timeout(resources: list[dict[s
     nightly, _ = nightly_env(resources)
     assert literal_number(nightly["properties"]["configuration"]["replicaTimeout"]) == NIGHT_SECONDS
     assert NIGHT_RESERVE_S >= 8 * 60
+    # The index's last batch and reconciliation (110 s with 12 games) must not cost the bundle.
+    assert BUNDLE_GRACE_S >= 180
 
 
 def test_stage_budgets_leave_time_for_the_rest(resources: list[dict[str, Any]]) -> None:
