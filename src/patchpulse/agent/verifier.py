@@ -33,6 +33,7 @@ from dataclasses import dataclass
 from typing import Any, Literal
 
 from patchpulse.agent.gate import (
+    AFTER_AWARDS,
     CLOSE_UPDATE,
     CONFOUNDED,
     NOT_VALIDATED,
@@ -100,6 +101,8 @@ HEDGE_REASONS = {
     VOLUME_SPIKE: "reviews came in a burst that the method can't tell apart from the patch",
     CLOSE_UPDATE: "another update came out less than 14 days before, which the method can't tell "
     "apart from this one",
+    AFTER_AWARDS: "the Steam Awards week fell in the 28 days before, and after it the method "
+    "raises too many false alarms",
     REVIEW_BOMB: "a review bomb hit in the same days, which the method can't tell apart from the "
     "patch",
 }

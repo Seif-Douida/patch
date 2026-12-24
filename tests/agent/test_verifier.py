@@ -14,12 +14,13 @@ import pytest
 from agent_fixtures import GAME, PATCH_DAY, estimate, game_data, make_bundle
 
 from patchpulse.agent.bundle import Bundle
-from patchpulse.agent.gate import BLOCKERS, REVIEW_BOMB, causal_gate
+from patchpulse.agent.gate import BLOCKERS, NO_ESTIMATE, REVIEW_BOMB, causal_gate
 from patchpulse.agent.report import Claim, DateWindow, Finding, Report, public_copy
 from patchpulse.agent.rules import CoreEvidence, decide
 from patchpulse.agent.tools import Tools, Trace
 from patchpulse.agent.verifier import (
     CAUSAL_LEXICON,
+    HEDGE_REASONS,
     LEAK_WORDS,
     NO_ESTIMATE_CITED,
     CausalCheck,
@@ -361,6 +362,11 @@ BLOCKED_ROWS = {
         True,
         "its",
     ),
+    "after_awards": (
+        replace(estimate(7, "its", -9.0), flags=frozenset({"after_awards"})),
+        True,
+        "its",
+    ),
     "review_bomb": (estimate(7, "its", -9.0), True, "its"),  # allowed but for H3
 }
 
@@ -391,6 +397,11 @@ def test_causal_claim_needs_the_gate(blocker: str) -> None:
         assert reworded.reworded
         assert reworded.text == hedge(row, gate)
         assert reworded.claim_type == "comparative"
+
+
+def test_every_blocker_says_why_in_its_own_words() -> None:
+    # Without an estimate the claim is withheld, so there is nothing to reword.
+    assert set(HEDGE_REASONS) == set(BLOCKERS) - {NO_ESTIMATE}
 
 
 def test_failed_causal_claim_with_an_estimate_is_reworded() -> None:

@@ -15,6 +15,7 @@ game's twin.
   The statistic is the absolute mean residual, aimed at a level shift; the mean absolute residual
   gave intervals three times as wide on simulated panels (median 14.5 points against 5.0, both
   covering ~0.87), and ran off the grid on 1 panel in 10.
+- **Steam Awards weeks** aren't counted, before or after the patch (ADR-007 amendment 3).
 """
 
 from __future__ import annotations
@@ -27,6 +28,7 @@ from datetime import date, timedelta
 import numpy as np
 from scipy.optimize import nnls
 
+from patchpulse.causal.awards import COVERED, covers_most, first_day_before, without_awards
 from patchpulse.causal.its import Kind, NoEstimate
 from patchpulse.causal.series import DailySeries, FloatArray, too_thin
 
@@ -82,7 +84,7 @@ class _Panel:
 def _values(
     series: DailySeries, first: date, end: date, kind: Kind
 ) -> tuple[FloatArray, FloatArray]:
-    part = series.require_span(first, end)
+    part = without_awards(series.require_span(first, end))
     totals = part.totals.astype(np.float64)
     if kind == "share":
         y = part.share()
@@ -142,12 +144,14 @@ def synth_effect(
     """The patch's effect over `horizon` days from `start`: the mean gap between the game and its
     twin after the patch."""
     end = start + timedelta(days=horizon - 1)
-    first = start - timedelta(days=pre_days)
+    first = first_day_before(start, pre_days)
     if end > treated.last_day:
         return NoEstimate("window not complete")
+    if covers_most(start, horizon):
+        return NoEstimate(COVERED)
     if first < treated.first_day:
         return NoEstimate("pre-period under 28 days")
-    if too_thin(treated, first, end):
+    if too_thin(without_awards(treated), first, end):
         return NoEstimate("too few reviews (median under 10 a day)")
     panel = _panel(treated, donors, first, end, start, kind)
     if not panel.appids:
@@ -227,7 +231,7 @@ def conformal_interval(
     panel = _panel(
         treated,
         donors,
-        start - timedelta(days=PRE_DAYS),
+        first_day_before(start, PRE_DAYS),
         start + timedelta(days=horizon - 1),
         start,
         kind,

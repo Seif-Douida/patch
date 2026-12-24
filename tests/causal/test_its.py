@@ -23,7 +23,7 @@ from patchpulse.causal.its import (
 from patchpulse.causal.placebos import conformal_critical, placebo_starts
 from patchpulse.causal.series import DailySeries
 
-FIRST = date(2026, 3, 2)  # a Monday
+FIRST = date(2026, 1, 5)  # a Monday; its 300 days hold no Steam Awards week
 START = FIRST + timedelta(days=56)
 
 
@@ -319,3 +319,43 @@ def test_calibration_reads_nothing_from_the_patch_window() -> None:
     assert before.placebos == after.placebos
     assert before.placebos == 36
     assert after.effect < before.effect - 5
+
+
+# The Steam Awards week (ADR-007 amendment 3).
+
+AWARDS_FIRST = date(2025, 1, 6)
+AWARDS_WEEK = (date(2025, 11, 24), date(2025, 12, 1))
+
+
+def through_awards(*, lift: float, factor: int, days: int = 360) -> DailySeries:
+    """A steady game whose share and reviews jump in the Steam Awards week of 2025."""
+    rng = np.random.default_rng(4)
+    totals = np.full(days, 120, dtype=np.int64)
+    positives = rng.binomial(totals, 0.75).astype(np.int64)
+    for i in range(days):
+        if AWARDS_WEEK[0] <= AWARDS_FIRST + timedelta(days=i) <= AWARDS_WEEK[1]:
+            totals[i] = 120 * factor
+            positives[i] = round(totals[i] * (0.75 + lift))
+    return DailySeries(1, AWARDS_FIRST, positives, totals, np.ones(days, dtype=bool))
+
+
+@pytest.mark.parametrize("kind", ["share", "volume"])
+@pytest.mark.parametrize("start", [date(2025, 11, 20), date(2025, 12, 5), date(2025, 12, 12)])
+def test_an_awards_week_changes_no_estimate(start: date, kind: Any) -> None:
+    def estimate(series: DailySeries) -> ItsResult | NoEstimate:
+        busy = {AWARDS_WEEK[0] + timedelta(days=k) for k in range(8)}  # the calendar holds it
+        return calibrated_its_effect(series, start, 7, [], kind, busy_days=busy)
+
+    lifted = estimate(through_awards(lift=0.15, factor=9))
+
+    assert isinstance(lifted, ItsResult)
+    assert lifted == estimate(through_awards(lift=0.0, factor=1))
+    assert lifted.n_pre == 28
+
+
+def test_no_estimate_when_the_awards_week_covers_most_of_the_horizon() -> None:
+    series = through_awards(lift=0.1, factor=5)
+
+    found = calibrated_its_effect(series, date(2025, 11, 21), 7, [], "share", busy_days=set())
+
+    assert found == NoEstimate("the Steam Awards week covers most of the days after the patch")

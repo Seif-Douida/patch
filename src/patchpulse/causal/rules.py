@@ -3,7 +3,8 @@
 A comparison game qualifies when it shares the treated game's genre group, had no patch of its own
 from 28 days before to 13 days after the start (the twin's fit window and the longest horizon: a
 patch while the twin is fitted distorts it; stricter than the spec's "±window", Seif 2026-10-21),
-has data on every day of that span and a median of at least 20 reviews a day over it.
+has data on every day of that span and a median of at least 20 reviews a day over it. The 28 days
+are those outside a Steam Awards week, as in the fits (`awards`).
 """
 
 from __future__ import annotations
@@ -14,6 +15,7 @@ from enum import StrEnum
 
 import numpy as np
 
+from patchpulse.causal.awards import first_day_before
 from patchpulse.causal.bundles import Bundle
 from patchpulse.causal.series import DailySeries
 
@@ -36,7 +38,7 @@ def genre_group(genres: Iterable[str]) -> GenreGroup:
 
 def own_fit_window_clear(bundle: Bundle, game_bundles: Sequence[Bundle]) -> bool:
     """No other bundle of the treated game starts in the 28 days before this one."""
-    earliest = bundle.start - timedelta(days=FIT_DAYS)
+    earliest = first_day_before(bundle.start, FIT_DAYS)
     return not any(
         other.appid == bundle.appid
         and other.bundle_id != bundle.bundle_id
@@ -47,7 +49,8 @@ def own_fit_window_clear(bundle: Bundle, game_bundles: Sequence[Bundle]) -> bool
 
 def donor_span(bundle: Bundle) -> tuple[date, date]:
     """The days a comparison game must be clean and complete on: the fit window and 14 days."""
-    return bundle.start - timedelta(days=FIT_DAYS), bundle.start + timedelta(days=POST_DAYS - 1)
+    first = first_day_before(bundle.start, FIT_DAYS)
+    return first, bundle.start + timedelta(days=POST_DAYS - 1)
 
 
 def patch_free_donors(

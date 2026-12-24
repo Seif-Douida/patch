@@ -95,13 +95,20 @@ def test_the_config_round_trips(tmp_path: Path) -> None:
 
     unset = read_causal_config(path)
     written = CausalConfig(
-        "synth", "e1", "ab" * 32, validated=True, spike_causal_ok=True, close_causal_ok=True
+        "synth",
+        "e1",
+        "ab" * 32,
+        validated=True,
+        spike_causal_ok=True,
+        close_causal_ok=True,
+        awards_causal_ok=True,
     )
     write_causal_config(written, path)
 
     assert (unset.default_method, unset.benchmarked, unset.validated) == ("its", False, False)
     assert unset.spike_causal_ok is False  # blocked until the real run says otherwise
     assert unset.close_causal_ok is False
+    assert unset.awards_causal_ok is False
     assert read_causal_config(path) == written
     assert read_causal_config(path).benchmarked
 
@@ -240,11 +247,12 @@ def test_the_real_run_records_an_unvalidated_default(
 
 
 @pytest.mark.usefixtures("few_trials")
-def test_the_real_run_records_both_verdicts(
+def test_the_real_run_records_every_verdict(
     local_mlflow: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     # Phase 5's V4 (Seif's option C): causal wording on spike windows follows the benchmark, and
-    # so does an update soon after another (ADR-007 amendment 2).
+    # so do an update soon after another and one after a Steam Awards week (ADR-007 amendments 2
+    # and 3).
     paths = toy_data(local_mlflow)
     asked: list[str] = []
 
@@ -252,24 +260,38 @@ def test_the_real_run_records_both_verdicts(
         asked.append(f"spike {method}")
         return Verdict(trials=24, false_alarms=0.0833, allowed=True)
 
-    def close(trials: object, method: str) -> Verdict:
-        asked.append(f"close {method}")
-        return Verdict(trials=24, false_alarms=0.125, allowed=False)
+    def other(trials: object, method: str) -> Verdict:
+        asked.append(f"{trials} {method}")
+        return Verdict(trials=24, false_alarms=0.1, allowed=trials == "after awards")
+
+    monkeypatch.setattr(causal_cli, "close_windows", lambda *args: "soon after another")
+    monkeypatch.setattr(causal_cli, "awards_windows", lambda *args: "after awards")
+    monkeypatch.setattr(causal_cli, "before_awards_windows", lambda *args: "before awards")
+    monkeypatch.setattr(causal_cli, "untouched_trials", lambda windows, *args, **kwargs: windows)
+    shown: list[object] = []
+
+    def render(*args: object, before_awards: object) -> str:
+        shown.append(before_awards)
+        return "report"
+
+    monkeypatch.setattr(causal_cli, "render_benchmark_report", render)
 
     monkeypatch.setattr(
         causal_cli, "choose_default", lambda trials: Choice("synth", True, "eligible: synth", {})
     )
     monkeypatch.setattr(causal_cli, "spike_verdict", spike)
-    monkeypatch.setattr(causal_cli, "close_verdict", close)
+    monkeypatch.setattr(causal_cli, "verdict", other)
     monkeypatch.setattr(causal_cli, "tracking_run", lambda *args, **kwargs: nullcontext())
     monkeypatch.setattr("mlflow.log_metrics", lambda *args, **kwargs: None)
     monkeypatch.setattr("mlflow.log_artifact", lambda *args, **kwargs: None)
 
     assert run_benchmark(paths, per_cell=1, seed=3, dry_run=False) == 0
 
-    assert asked == ["spike synth", "close synth"]
+    assert asked == ["spike synth", "soon after another synth", "after awards synth"]
+    assert shown == ["before awards"]  # reported, no verdict of its own
     assert read_causal_config(paths.config).spike_causal_ok is True
     assert read_causal_config(paths.config).close_causal_ok is False
+    assert read_causal_config(paths.config).awards_causal_ok is True
 
 
 def test_a_game_only_shown_is_tried_but_never_compared_with(
@@ -297,7 +319,7 @@ def test_a_game_only_shown_is_tried_but_never_compared_with(
 
     monkeypatch.setattr(causal_cli, "run_trials", trials)
     monkeypatch.setattr(causal_cli, "placebo_in_space", lambda *args, **kwargs: [])
-    monkeypatch.setattr(causal_cli, "close_update_trials", lambda *args, **kwargs: [])
+    monkeypatch.setattr(causal_cli, "untouched_trials", lambda *args, **kwargs: [])
 
     run_benchmark(paths, per_cell=1, seed=3, dry_run=True)
 

@@ -62,7 +62,7 @@ class ReportInputs:
     horizon: int
     calls: tuple[tuple[str, str, str], ...]  # (tool, args, result) as canonical JSON
     estimates: tuple[str, ...]  # the served estimate rows' fingerprints at the horizon
-    gate: tuple[bool, bool]  # the causal config's validated and spike_causal_ok
+    gate: tuple[bool, ...]  # the causal config's verdicts, which the causal gate reads
     thresholds: tuple[float, ...]
     prompt_version: str
 
@@ -114,7 +114,12 @@ def report_inputs(
         horizon=horizon,
         calls=tuple(calls),
         estimates=tuple(estimates),
-        gate=(bundle.causal.validated, bundle.causal.spike_causal_ok),
+        gate=(
+            bundle.causal.validated,
+            bundle.causal.spike_causal_ok,
+            bundle.causal.close_causal_ok,
+            bundle.causal.awards_causal_ok,
+        ),
         thresholds=_THRESHOLDS,
         prompt_version=prompt_version,
     )

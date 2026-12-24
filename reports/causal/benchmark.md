@@ -8,7 +8,7 @@ method's error and 90% interval behaviour, measured where the truth is known.
 | trials per cell | 200 |
 | seed | 20261021 |
 | snapshot (max run id) | 93 |
-| effects version | e3 |
+| effects version | e4 |
 | tracked games | 15 |
 | comparison games | 30 |
 | quiet windows | 1705 |
@@ -71,9 +71,9 @@ The current form of interrupted time series was chosen among four on windows sta
 | Positive share | synth | no | 8263 | -0.19 | 2.43 | 91% | 7% |
 | Positive share | synth | yes | 923 | +0.35 | 2.50 | 89% | 15% |
 | Volume | its | no | 2973 | -6.71 | 19.98 | 99% | 1% |
-| Volume | its | yes | 278 | +49.93 | 71.60 | 62% | 29% |
+| Volume | its | yes | 278 | +49.93 | 71.60 | 63% | 28% |
 | Volume | synth | no | 3128 | -2.34 | 18.59 | 94% | 3% |
-| Volume | synth | yes | 285 | +47.96 | 70.22 | 63% | 31% |
+| Volume | synth | yes | 285 | +47.96 | 70.22 | 64% | 30% |
 
 Causal wording on volume-spike windows (Phase 5): blocked. The default method raised false alarms on 19% of 113 spike-window trials at an injected 0 (allowed: at most 10% over at least 20 trials).
 
@@ -82,6 +82,30 @@ Causal wording on volume-spike windows (Phase 5): blocked. The default method ra
 Dates 1 to 13 days after an update of the game, with none on them or in the 14 days from them, and nothing injected: the site's `close_update` flag. The level before the date rests on the few days since the last update, so ordinary swings look like effects more often. Synthetic control isn't possible there, so both methods serve interrupted time series. These dates aren't in the rule above.
 
 Causal wording on an update that came 1 to 13 days after another: allowed. The default method raised false alarms on 7% of 320 trials (allowed: at most 10% over at least 20 trials).
+
+## After a Steam Awards week
+
+Dates 1 to 28 days after the week Steam Awards nominations open, when almost every game's share rises, with no update on them and nothing injected: the site's `after_awards` flag. The week itself is never counted (ADR-007 amendment 3). The quiet windows hold no sale, so these dates aren't in the rule above. They come from 22 Decembers of a game, so neighbouring dates share their reviews.
+
+| Days | Method | Trials | False alarms | RMSE (points) |
+|---|---|---|---|---|
+| 7 | its | 110 | 11% | 2.55 |
+| 7 | synth | 150 | 7% | 2.36 |
+| 14 | its | 108 | 16% | 2.58 |
+| 14 | synth | 148 | 11% | 2.24 |
+
+Causal wording on an update 1 to 28 days after a Steam Awards week: blocked. The default method raised false alarms on 13% of 218 trials (allowed: at most 10% over at least 20 trials).
+
+## Just before a Steam Awards week
+
+Dates whose days after run into the week, with no update on them and nothing injected. The estimate rests on the days left, at least half of them; with fewer there is none. They come from 29 Novembers of a game.
+
+| Days | Method | Trials | False alarms | RMSE (points) |
+|---|---|---|---|---|
+| 7 | its | 61 | 7% | 4.30 |
+| 7 | synth | 80 | 10% | 3.78 |
+| 14 | its | 136 | 7% | 1.84 |
+| 14 | synth | 173 | 6% | 1.97 |
 
 ## By the game's reviews a day
 
@@ -93,7 +117,7 @@ Positive share, every effect, shape and horizon.
 | under 50 | synth | 2551 | 90% | 7% | 3.24 |
 | 50-150 | its | 3777 | 85% | 10% | 2.40 |
 | 50-150 | synth | 3964 | 89% | 8% | 2.45 |
-| over 150 | its | 2326 | 87% | 7% | 0.98 |
+| over 150 | its | 2326 | 87% | 6% | 0.98 |
 | over 150 | synth | 2671 | 93% | 7% | 1.23 |
 
 ## Positive share (points)
@@ -105,22 +129,22 @@ A range that leaves out 0 is a false alarm at an effect of 0 and a change seen a
 | its | 7 | -35 | fade | -15.92 | 182 | +0.06 | +2.67 | 81% | - | 99% |
 | its | 7 | -35 | ramp | -19.99 | 182 | -0.66 | +3.17 | 75% | - | 100% |
 | its | 7 | -35 | step | -34.97 | 181 | -0.26 | +3.35 | 70% | - | 100% |
-| its | 7 | -20 | fade | -9.10 | 188 | +0.27 | +2.81 | 83% | - | 81% |
+| its | 7 | -20 | fade | -9.10 | 188 | +0.27 | +2.81 | 82% | - | 81% |
 | its | 7 | -20 | ramp | -11.43 | 181 | -0.51 | +3.20 | 86% | - | 92% |
 | its | 7 | -20 | step | -20.00 | 184 | -0.27 | +3.08 | 80% | - | 100% |
-| its | 7 | -10 | fade | -4.55 | 178 | -0.09 | +2.55 | 89% | - | 59% |
-| its | 7 | -10 | ramp | -5.71 | 184 | -0.68 | +2.89 | 86% | - | 77% |
+| its | 7 | -10 | fade | -4.55 | 178 | -0.09 | +2.55 | 89% | - | 58% |
+| its | 7 | -10 | ramp | -5.71 | 184 | -0.68 | +2.89 | 85% | - | 77% |
 | its | 7 | -10 | step | -10.00 | 180 | -0.38 | +2.70 | 85% | - | 89% |
 | its | 7 | -5 | fade | -2.28 | 180 | -0.27 | +2.32 | 93% | - | 43% |
-| its | 7 | -5 | ramp | -2.86 | 180 | -0.46 | +2.32 | 89% | - | 54% |
-| its | 7 | -5 | step | -5.00 | 182 | -0.19 | +2.75 | 86% | - | 71% |
-| its | 7 | -2 | fade | -0.91 | 188 | -0.34 | +2.14 | 93% | - | 18% |
+| its | 7 | -5 | ramp | -2.86 | 180 | -0.46 | +2.32 | 90% | - | 54% |
+| its | 7 | -5 | step | -5.00 | 182 | -0.19 | +2.75 | 86% | - | 70% |
+| its | 7 | -2 | fade | -0.91 | 188 | -0.34 | +2.14 | 93% | - | 19% |
 | its | 7 | -2 | ramp | -1.14 | 182 | -0.34 | +2.61 | 92% | - | 16% |
 | its | 7 | -2 | step | -2.00 | 184 | -0.50 | +2.52 | 87% | - | 32% |
 | its | 7 | +0 | none | +0.00 | 552 | -0.24 | +2.42 | 94% | 6% | - |
 | its | 7 | +5 | fade | +2.09 | 180 | -0.43 | +2.62 | 90% | - | 38% |
 | its | 7 | +5 | ramp | +2.66 | 183 | -0.27 | +2.50 | 92% | - | 43% |
-| its | 7 | +5 | step | +4.36 | 178 | -0.45 | +2.42 | 92% | - | 66% |
+| its | 7 | +5 | step | +4.36 | 178 | -0.45 | +2.42 | 92% | - | 67% |
 | its | 7 | +10 | fade | +3.64 | 180 | -0.28 | +2.48 | 88% | - | 66% |
 | its | 7 | +10 | ramp | +4.50 | 181 | +0.10 | +2.09 | 94% | - | 66% |
 | its | 7 | +10 | step | +6.76 | 177 | -0.32 | +2.29 | 88% | - | 88% |
@@ -197,12 +221,12 @@ A range that leaves out 0 is a false alarm at an effect of 0 and a change seen a
 
 | Method | Horizon | Effect | Shape | True average | n | Bias | RMSE | Coverage | False alarms | Seen |
 |---|---|---|---|---|---|---|---|---|---|---|
-| its | 7 | -25 | fade | -11.69 | 186 | -1.86 | +25.37 | 96% | - | 17% |
-| its | 7 | -25 | ramp | -14.58 | 177 | -3.41 | +25.95 | 95% | - | 25% |
-| its | 7 | -25 | step | -25.00 | 184 | -2.39 | +16.69 | 98% | - | 44% |
-| its | 7 | -10 | fade | -4.60 | 187 | -2.18 | +31.64 | 94% | - | 7% |
-| its | 7 | -10 | ramp | -5.76 | 177 | -0.63 | +34.26 | 96% | - | 8% |
-| its | 7 | -10 | step | -10.00 | 186 | +4.04 | +33.35 | 95% | - | 12% |
+| its | 7 | -25 | fade | -11.69 | 186 | -1.86 | +25.37 | 97% | - | 16% |
+| its | 7 | -25 | ramp | -14.58 | 177 | -3.41 | +25.95 | 96% | - | 24% |
+| its | 7 | -25 | step | -25.00 | 184 | -2.39 | +16.69 | 98% | - | 43% |
+| its | 7 | -10 | fade | -4.60 | 187 | -2.18 | +31.64 | 95% | - | 7% |
+| its | 7 | -10 | ramp | -5.76 | 177 | -0.63 | +34.26 | 96% | - | 7% |
+| its | 7 | -10 | step | -10.00 | 186 | +4.04 | +33.35 | 96% | - | 12% |
 | its | 7 | +0 | none | +0.00 | 550 | -3.83 | +27.39 | 96% | 4% | - |
 | its | 14 | -25 | fade | -6.55 | 184 | -1.79 | +27.55 | 97% | - | 5% |
 | its | 14 | -25 | ramp | -19.96 | 173 | -1.83 | +23.27 | 94% | - | 21% |
@@ -212,9 +236,9 @@ A range that leaves out 0 is a false alarm at an effect of 0 and a change seen a
 | its | 14 | -10 | step | -10.00 | 183 | +4.17 | +31.32 | 95% | - | 8% |
 | its | 14 | +0 | none | +0.00 | 538 | -3.64 | +28.59 | 97% | 3% | - |
 | synth | 7 | -25 | fade | -11.69 | 190 | +1.25 | +23.60 | 92% | - | 17% |
-| synth | 7 | -25 | ramp | -14.58 | 188 | +1.04 | +24.62 | 95% | - | 27% |
+| synth | 7 | -25 | ramp | -14.58 | 188 | +1.04 | +24.62 | 96% | - | 27% |
 | synth | 7 | -25 | step | -25.00 | 189 | +0.20 | +15.63 | 93% | - | 54% |
-| synth | 7 | -10 | fade | -4.60 | 193 | +1.51 | +29.66 | 91% | - | 13% |
+| synth | 7 | -10 | fade | -4.60 | 193 | +1.51 | +29.66 | 92% | - | 13% |
 | synth | 7 | -10 | ramp | -5.76 | 185 | +2.28 | +33.16 | 91% | - | 11% |
 | synth | 7 | -10 | step | -10.00 | 192 | +7.81 | +32.50 | 92% | - | 15% |
 | synth | 7 | +0 | none | +0.00 | 576 | +0.17 | +25.36 | 94% | 6% | - |
@@ -230,8 +254,8 @@ A range that leaves out 0 is a false alarm at an effect of 0 and a change seen a
 
 | Method | Trials | False alarms |
 |---|---|---|
-| its | 3406 | 8% |
-| synth | 3871 | 7% |
+| its | 3319 | 8% |
+| synth | 3769 | 7% |
 
 ## Limitations
 
@@ -239,4 +263,5 @@ A range that leaves out 0 is a false alarm at an effect of 0 and a change seen a
 - Aspect shares among negative reviews use the same interrupted time series but aren't benchmarked separately; their counts are thinner, so their intervals are wider.
 - Patch dates come from a rules classifier (rules-v1): a missed patch can leave a "quiet" window or a comparison game contaminated.
 - Game-specific discounts are known only since 30 Sep 2026; quiet windows avoid Steam's seasonal sales but not earlier game discounts (the volume-spike table shows their weight).
+- Steam Awards weeks are left out of every fit. There have been three since the history starts, so how well that works rests on three Decembers.
 - Injected effects are level shifts, 7-day ramps or drops and rises that fade within about a week; real ones can take other shapes.

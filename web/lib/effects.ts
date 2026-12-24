@@ -111,6 +111,12 @@ function flagNotes(flags: readonly string[], discountsFrom: string | null): stri
       "Another patch came out less than 14 days before, so part of the change may be that one's.",
     );
   }
+  if (flags.includes("after_awards")) {
+    notes.push(
+      "The Steam Awards week in the month before isn't counted: it lifts almost every game's " +
+        "reviews.",
+    );
+  }
   return notes; // `binned` (quiet days grouped in threes) changes nothing a reader acts on
 }
 

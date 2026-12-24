@@ -17,9 +17,9 @@ from patchpulse.causal.benchmark import (
     Choice,
     QuietWindow,
     Trial,
+    awards_windows,
+    before_awards_windows,
     choose_default,
-    close_update_trials,
-    close_verdict,
     close_windows,
     inject,
     placebo_in_space,
@@ -28,6 +28,8 @@ from patchpulse.causal.benchmark import (
     run_trials,
     spike_verdict,
     summarise,
+    untouched_trials,
+    verdict,
 )
 from patchpulse.causal.its import ItsResult, NoEstimate, calibrated_its_effect
 from patchpulse.causal.series import DailySeries
@@ -311,7 +313,7 @@ def test_a_close_window_is_estimated_as_the_site_does() -> None:
     series = inputs.series[TREATED]
     patches = {TREATED: [at(121)]}  # 9 days before: synthetic control can't be fitted
 
-    trials = close_update_trials(
+    trials = untouched_trials(
         [QuietWindow(TREATED, at(130))],
         {TREATED: series},
         inputs.donors,
@@ -464,6 +466,7 @@ def test_report_states_the_rule_and_the_limitations() -> None:
         trials,
         [],
         [],
+        [],
         {"seed": 7, "per_cell": 20, "data_version": 15, "effects_version": "e1"},
     )
 
@@ -484,7 +487,7 @@ def test_report_splits_the_metrics_by_volume_spike() -> None:
     ]
     trials = calm + spiky
 
-    report = render_benchmark_report(choose_default(trials), trials, [], [], {"seed": 7})
+    report = render_benchmark_report(choose_default(trials), trials, [], [], [], {"seed": 7})
 
     assert "## Windows with a volume spike" in report
     assert "50% of the trials" in report
@@ -536,7 +539,7 @@ def test_report_compares_the_methods_on_the_same_trials() -> None:
     ]
     trials = its + calibrated("synth", miss=2, alarms=1, error=0.5)
 
-    report = render_benchmark_report(choose_default(trials), trials, [], [], {"seed": 7})
+    report = render_benchmark_report(choose_default(trials), trials, [], [], [], {"seed": 7})
 
     assert "## Both methods on the same trials" in report
     assert "36 positive-share trials where both methods had an estimate" in report
@@ -553,7 +556,7 @@ def test_report_shows_the_trials_only_synthetic_control_can_estimate() -> None:
     ]
     trials = its + calibrated("synth", miss=1, alarms=1, error=0.5)
 
-    report = render_benchmark_report(choose_default(trials), trials, [], [], {"seed": 7})
+    report = render_benchmark_report(choose_default(trials), trials, [], [], [], {"seed": 7})
 
     section = report.split("## Where only synthetic control has a range")[1].split("\n## ")[0]
     assert "| 5 | 67% | 50% | 0.50 |" in section
@@ -564,17 +567,86 @@ def test_close_verdict_needs_twenty_trials_and_ten_percent() -> None:
         bounds = [(0.2, 0.9) if i < alarms else (-1.0, 1.0) for i in range(n)]
         return [trial(method, 0.0, 0.5, lo, hi, shape="none") for lo, hi in bounds]
 
-    assert close_verdict(at_zero(20, 2) + at_zero(5, 5, "its"), "synth").allowed
-    assert not close_verdict(at_zero(20, 3), "synth").allowed
-    assert not close_verdict(at_zero(19, 0), "synth").allowed
-    assert not close_verdict([], "synth").allowed
+    assert verdict(at_zero(20, 2) + at_zero(5, 5, "its"), "synth").allowed
+    assert not verdict(at_zero(20, 3), "synth").allowed
+    assert not verdict(at_zero(19, 0), "synth").allowed
+    assert not verdict([], "synth").allowed
+
+
+def test_awards_windows_are_the_dates_the_site_would_flag_and_not_refuse() -> None:
+    first = date(2025, 9, 1)
+    series = {TREATED: steady(TREATED, first=FIRST, days=150)}
+    series = {TREATED: replace(series[TREATED], first_day=first)}
+    sale = {date(2025, 11, 24) + timedelta(days=k) for k in range(8)}
+    sale |= {date(2025, 12, 18) + timedelta(days=k) for k in range(19)}
+    update = date(2025, 12, 10)
+
+    def starts(updates: list[date]) -> list[date]:
+        found = awards_windows(series, {TREATED: updates}, frozenset(sale))
+        return [w.start for w in found]
+
+    # From 4 days after the week, up to 4 days before the winter sale: nearer dates are refused.
+    every = [date(2025, 12, 5) + timedelta(days=k) for k in range(10)]
+    assert starts([]) == every
+    # An earlier update doesn't rule a date out, one in its first 14 days does, and a date within
+    # a week of the update would join it.
+    assert starts([date(2025, 11, 20)]) == every
+    assert starts([update]) == []
+    assert starts([date(2025, 12, 1)]) == every[3:]
+
+
+def test_the_report_says_whether_updates_after_an_awards_week_may_be_credited() -> None:
+    trials = calibrated("its", miss=2, alarms=1, error=1.0)
+    awards = [t for t in calibrated("its", miss=0, alarms=2, error=1.0) if t.effect_pts == 0]
+    awards = [replace(t, horizon=7 if i < 8 else 14) for i, t in enumerate(awards)]
+
+    report = render_benchmark_report(choose_default(trials), trials, [], [], awards, {"seed": 7})
+
+    assert "## After a Steam Awards week" in report
+    assert "| 7 | its | 8 | 25% | 1.00 |" in report
+    assert "| 14 | its | 12 | 0% | 1.00 |" in report
+    assert (
+        "Causal wording on an update 1 to 28 days after a Steam Awards week: allowed. The default "
+        "method raised false alarms on 10% of 20 trials (allowed: at most 10% over at least 20 "
+        "trials)." in report
+    )
+
+
+def test_dates_whose_days_after_run_into_an_awards_week_are_tried_apart() -> None:
+    series = {TREATED: replace(steady(TREATED, first=FIRST, days=150), first_day=date(2025, 9, 1))}
+    sale = frozenset(date(2025, 11, 24) + timedelta(days=k) for k in range(8))
+
+    def starts(updates: list[date]) -> list[date]:
+        found = before_awards_windows(series, {TREATED: updates}, sale)
+        return [w.start for w in found]
+
+    # The 13th day before the week is the first whose 14 days reach it; from the 3rd day before,
+    # the site refuses the date for the sale.
+    every = [date(2025, 11, 11) + timedelta(days=k) for k in range(10)]
+    assert starts([]) == every
+    assert starts([date(2025, 11, 1)]) == every
+    assert starts([date(2025, 11, 24)]) == []
+
+
+def test_the_report_shows_the_estimates_that_lose_days_to_an_awards_week() -> None:
+    trials = calibrated("its", miss=2, alarms=1, error=1.0)
+    quiet = [t for t in calibrated("its", miss=0, alarms=2, error=1.0) if t.effect_pts == 0]
+    near = [replace(t, horizon=7, start=date(2025, 11, 20)) for t in quiet]
+    whole = [replace(t, horizon=7, start=date(2025, 11, 14)) for t in quiet]  # ends on the 20th
+
+    report = render_benchmark_report(
+        choose_default(trials), trials, [], [], [], {"seed": 7}, before_awards=near + whole
+    )
+
+    assert "## Just before a Steam Awards week" in report
+    assert "| 7 | its | 20 | 10% | 1.00 |" in report
 
 
 def test_report_says_whether_close_updates_may_be_credited() -> None:
     trials = calibrated("its", miss=2, alarms=1, error=1.0)
     close = [t for t in calibrated("its", miss=0, alarms=3, error=1.0) if t.effect_pts == 0]
 
-    report = render_benchmark_report(choose_default(trials), trials, [], close, {"seed": 7})
+    report = render_benchmark_report(choose_default(trials), trials, [], close, [], {"seed": 7})
 
     assert "## Soon after another update" in report
     assert (
@@ -592,7 +664,7 @@ def test_report_shows_the_windows_no_design_was_chosen_on() -> None:
     ]
     trials = old + new
 
-    report = render_benchmark_report(choose_default(trials), trials, [], [], {"seed": 7})
+    report = render_benchmark_report(choose_default(trials), trials, [], [], [], {"seed": 7})
 
     assert "## Windows no design was chosen on" in report
     assert "| before 1 April 2026 | its | 40 | 90% | 5% | 1.00 |" in report

@@ -304,7 +304,7 @@ MONTH_BEFORE = (LAST - timedelta(days=34), LAST - timedelta(days=7))
 
 
 def test_the_splits_ranges_come_from_the_games_own_weeks() -> None:
-    game = swinging_game(400)
+    game = swinging_game(300)  # 37 past weeks, none near a Steam Awards week
 
     result = Tools(make_bundle(game), Trace()).decompose_change(GAME, LAST_WEEK, MONTH_BEFORE)
 
@@ -321,12 +321,12 @@ def test_the_splits_ranges_come_from_the_games_own_weeks() -> None:
         return decompose(counts(MONTH_BEFORE), counts(LAST_WEEK))
 
     now = split(0)
-    past = [split(k) for k in range(1, 53)]
+    past = [split(k) for k in range(1, 38)]
     swing = math.sqrt(np.mean([s.total**2 - s.errors["total"] ** 2 for s in past]))
     assert swing > now.errors["total"]  # its weeks swing by more than sampling does
     ratios = sorted(abs(s.total) / math.hypot(s.errors["total"], swing) for s in past)
-    half = ratios[math.ceil(0.9 * 53) - 1] * math.hypot(now.errors["total"], swing)
-    assert result["compared_with"] == {"weeks": 52, "quiet": True}
+    half = ratios[math.ceil(0.9 * 38) - 1] * math.hypot(now.errors["total"], swing)
+    assert result["compared_with"] == {"weeks": 37, "quiet": True}
     assert result["intervals"]["total"] == [
         round(now.total - half, 2),
         round(now.total + half, 2),

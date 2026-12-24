@@ -8,8 +8,9 @@ For each bundle and each complete horizon (7 days; 14 when no other patch lands 
   the game in its fit window, fewer than 5 qualifying comparison games, a twin that didn't track).
 
 Each row carries the flags (a sale or discount nearby, discounts unknown, a volume spike, another
-update shortly before, binned days) and a fingerprint of exactly what it was computed from, so a
-row is recomputed only when its inputs change, or when EFFECTS_VERSION does.
+update shortly before, a Steam Awards week in the four weeks before, binned days) and a
+fingerprint of exactly what it was computed from, so a row is recomputed only when its inputs
+change, or when EFFECTS_VERSION does.
 """
 
 from __future__ import annotations
@@ -24,20 +25,21 @@ from typing import NamedTuple
 
 import numpy as np
 
+from patchpulse.causal.awards import after_awards, first_day_before, without_awards
 from patchpulse.causal.bundles import Bundle, Patch, bundle_patches, window_complete
 from patchpulse.causal.its import (
-    CALIBRATION_DAYS,
     POSITIVE_SHARE,
     VOLUME,
     Kind,
     NoEstimate,
     aspect_outcome,
     calibrated_its_effect,
+    reads_from,
 )
 from patchpulse.causal.rules import (
     FIT_DAYS,
     MIN_DONORS,
-    POST_DAYS,
+    donor_span,
     eligible_donors,
     genre_group,
     own_fit_window_clear,
@@ -45,9 +47,10 @@ from patchpulse.causal.rules import (
 from patchpulse.causal.series import DailySeries
 from patchpulse.causal.synth import conformal_interval, placebo_p_value, synth_effect
 
-EFFECTS_VERSION = "e3"  # bump when the maths or a threshold changes: every row is recomputed
+EFFECTS_VERSION = "e4"  # bump when the maths or a threshold changes: every row is recomputed
 # e2 (22 Oct 2026): interrupted time series' interval calibrated on the game's own past.
 # e3 (24 Dec 2026): interrupted time series fitted on the days before only; close updates flagged.
+# e4 (24 Dec 2026): Steam Awards weeks left out of every fit and horizon.
 HORIZONS = (7, 14)
 SALE_WINDOW_DAYS = 3
 SPIKE_SDS = 3.0
@@ -159,7 +162,7 @@ def _arrays(series: DailySeries | None) -> tuple[object, ...]:
 
 def flags_for(bundle: Bundle, horizon: int, inputs: EffectInputs) -> frozenset[str]:
     """The bundle's flags for a horizon: `confounded`, `discounts_unknown`, `volume_spike`,
-    `close_update`."""
+    `close_update`, `after_awards`."""
     flags: set[str] = set()
     near = {
         bundle.start + timedelta(days=k) for k in range(-SALE_WINDOW_DAYS, SALE_WINDOW_DAYS + 1)
@@ -173,6 +176,8 @@ def flags_for(bundle: Bundle, horizon: int, inputs: EffectInputs) -> frozenset[s
         flags.add("volume_spike")
     if close_update([p.day for p in inputs.patches.get(bundle.appid, ())], bundle.start):
         flags.add("close_update")
+    if after_awards(bundle.start):
+        flags.add("after_awards")
     return frozenset(flags)
 
 
@@ -184,8 +189,10 @@ def close_update(patch_days: Iterable[date], start: date) -> bool:
 
 def volume_spike(series: DailySeries, start: date, horizon: int) -> bool:
     """A day in the horizon with reviews 3 SD above the 28 days before (log scale), given at least
-    7 days of data before. The benchmark splits its trials by this same test."""
-    pre = _clipped(series, start - timedelta(days=FIT_DAYS), start - timedelta(1))
+    7 days of data before; awards weeks aren't counted. The benchmark splits its trials by this
+    same test."""
+    series = without_awards(series)
+    pre = _clipped(series, first_day_before(start, FIT_DAYS), start - timedelta(1))
     post = _clipped(series, start, start + timedelta(days=horizon - 1))
     if pre is None or post is None or pre.observed.sum() < 7:
         return False
@@ -263,8 +270,7 @@ def _its_plan(
     busy: frozenset[date],
 ) -> _Plan:
     key = EstimateKey(bundle.bundle_id, outcome, sample, horizon, Method.ITS)
-    # The placebo dates' fits read up to CALIBRATION_DAYS before the patch.
-    history = bundle.start - timedelta(days=CALIBRATION_DAYS)
+    history = reads_from(bundle.start)
     window = _clipped(series, history, bundle.start + timedelta(days=horizon - 1))
     busy_before = sorted(d for d in busy if history <= d < bundle.start)
     print_ = fingerprint(
@@ -301,8 +307,7 @@ def _synth_plan(
 ) -> _Plan:
     key = EstimateKey(bundle.bundle_id, outcome, Sample.ALL, horizon, Method.SYNTH)
     treated = inputs.series[bundle.appid]
-    first = bundle.start - timedelta(days=FIT_DAYS)
-    last = bundle.start + timedelta(days=POST_DAYS - 1)
+    first, last = donor_span(bundle)
     # A comparison game qualifies on its days to start + 13 whatever the horizon, so until they
     # have ended the row only says when; its fingerprint holds still until then.
     ready = last <= inputs.last_complete_day

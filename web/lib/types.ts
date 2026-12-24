@@ -90,7 +90,8 @@ export type HorizonEffect = {
   lo90: number | null; // the 90% range
   hi90: number | null;
   method: CausalMethod | null;
-  flags: string[]; // "confounded", "discounts_unknown", "volume_spike", "close_update", "binned"
+  // "confounded", "discounts_unknown", "volume_spike", "close_update", "after_awards", "binned"
+  flags: string[];
   reason: string | null; // an EffectReasonCode, or the estimator's words; null with an effect
 };
 

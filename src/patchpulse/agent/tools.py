@@ -9,7 +9,8 @@ when one is given: Phase 6's record/replay cache, which records or replays what 
 can't be answered (an untracked game, an unknown patch, a bad range) returns `{"error": ...}`,
 recorded like any result. Shares, intervals and effects are in percent or percentage points,
 rounded to 2 places; intervals are 90%. decompose_change's allow for how much the game's own past
-weeks differ (ADR-029); the others count sampling only. Phase 4's `serve` is reused as it is.
+weeks differ (ADR-029); the others count sampling only. A baseline window never counts the days of
+a Steam Awards week, which lifts almost every game's share. Phase 4's `serve` is reused as it is.
 """
 
 from __future__ import annotations
@@ -22,6 +23,7 @@ from math import sqrt
 from typing import Any, Protocol
 
 import numpy as np
+from numpy.typing import NDArray
 
 from patchpulse.agent.bundle import Bundle, GameData
 from patchpulse.agent.llm_cache import ToolNotRecordedError
@@ -34,6 +36,7 @@ from patchpulse.agent.search import (
     snippet,
 )
 from patchpulse.agent.tracing import Observer
+from patchpulse.causal.awards import first_day_before, is_awards_day, ordinary_days
 from patchpulse.causal.decompose import (
     BUCKETS,
     PARTS,
@@ -231,12 +234,19 @@ class Tools:
         return self._call("list_patches", {"appid": appid, "start": _iso(start), "end": _iso(end)})
 
     def sentiment_timeseries(
-        self, appid: int, start: date, end: date, granularity: str = "day"
+        self,
+        appid: int,
+        start: date,
+        end: date,
+        granularity: str = "day",
+        *,
+        leave_out_awards: bool = False,
     ) -> Result:
-        return self._call(
-            "sentiment_timeseries",
-            {"appid": appid, "start": _iso(start), "end": _iso(end), "granularity": granularity},
-        )
+        """`leave_out_awards`: count no day of a Steam Awards week, as a baseline window does."""
+        args = {"appid": appid, "start": _iso(start), "end": _iso(end), "granularity": granularity}
+        if leave_out_awards:
+            args["leave_out_awards"] = True
+        return self._call("sentiment_timeseries", args)
 
     def aspect_breakdown(self, appid: int, window: Window, baseline_window: Window) -> Result:
         return self._call(
@@ -439,12 +449,13 @@ class Tools:
         granularity = args["granularity"]
         if granularity not in ("day", "week"):
             raise ToolError(f"granularity must be day or week, not {granularity!r}")
+        leave_out = args.get("leave_out_awards", False)
         step = 1 if granularity == "day" else 7
         points = []
         start = first
         while start <= last:
             end = min(start + timedelta(days=step - 1), last)
-            points.append(self._period(game, (start, end)))
+            points.append(self._period(game, (start, end), leave_out))
             start = end + timedelta(days=1)
         return {
             "appid": game.appid,
@@ -452,20 +463,21 @@ class Tools:
             "end": args["end"],
             "granularity": granularity,
             "points": points,
-            "total": self._period(game, (first, last)),
+            "total": self._period(game, (first, last), leave_out),
         }
 
     @staticmethod
-    def _period(game: GameData, window: Window) -> Result:
-        days = [d for d in game.days if _within(d.date, window)]
+    def _period(game: GameData, window: Window, leave_out_awards: bool) -> Result:
+        def counted(day: date) -> bool:
+            return _within(day, window) and not (leave_out_awards and is_awards_day(day))
+
+        days = [d for d in game.days if counted(d.date)]
         positives = sum(d.positives for d in days)
         totals = sum(d.totals for d in days)
-        new = sum(
-            b.totals for b in game.buckets if b.bucket == NEW_PLAYERS and _within(b.date, window)
-        )
+        new = sum(b.totals for b in game.buckets if b.bucket == NEW_PLAYERS and counted(b.date))
         interval = wilson(positives, totals)
         known = [d.discount for d in days if d.discount is not None]
-        span = (window[1] - window[0]).days + 1
+        span = ordinary_days(*window) if leave_out_awards else (window[1] - window[0]).days + 1
         return {
             "start": _iso(window[0]),
             "end": _iso(window[1]),
@@ -490,7 +502,7 @@ class Tools:
         sums: dict[tuple[str, str, str], list[int]] = defaultdict(lambda: [0, 0])
         for a in game.aspects:
             for period, span in (("window", window), ("baseline", baseline)):
-                if _within(a.date, span):
+                if _within(a.date, span) and (period == "window" or not is_awards_day(a.date)):
                     for polarity, mentions, scored in (
                         ("negative", a.neg_mentions, a.neg_scored),
                         ("positive", a.pos_mentions, a.pos_scored),
@@ -568,17 +580,21 @@ class Tools:
         if game.appid not in self._sums:
             self._sums[game.appid] = _BucketSums(game)
         sums = self._sums[game.appid]
-        before, after = sums.counts(baseline), sums.counts(window)
+        before, after = sums.counts(baseline, leave_out_awards=True), sums.counts(window)
         try:
             split = decompose(before, after)
         except ValueError as error:  # an empty window
             raise ToolError(str(error)) from error
 
+        gap, days = window[0] - baseline[1], ordinary_days(*baseline)
+
         def changes_at(start: date) -> dict[str, Change] | None:
-            """The same comparison, as far back as `start` is from the window."""
-            back = window[0] - start
-            then = sums.counts((baseline[0] - back, baseline[1] - back))
-            week = sums.counts((start, window[1] - back))
+            """The same comparison for the window from `start`: as many ordinary days before it."""
+            first = first_day_before(start - gap + timedelta(days=1), days)
+            if first < sums.first_day:
+                return None
+            then = sums.counts((first, start - gap), leave_out_awards=True)
+            week = sums.counts((start, start + (window[1] - window[0])))
             return _changes(decompose(then, week), then, week) if then and week else None
 
         ordinary = ordinary_weeks(
@@ -586,7 +602,7 @@ class Tools:
             window[0],
             (window[1] - window[0]).days + 1,
             _busy_days(game),
-            sums.first_day + (window[0] - baseline[0]),
+            sums.first_day + gap + timedelta(days=days - 1),
         )
         changes = _changes(split, before, after)
         intervals: dict[str, list[float | None]] = {name: [None, None] for name in changes}
@@ -644,10 +660,19 @@ class _BucketSums:
         for b in game.buckets:
             row = (b.date - self.first_day).days + 1
             self._sums[b.bucket][row] += (b.positives, b.totals)
+        awards = [i + 1 for i in range(self._length) if is_awards_day(self._day(i))]
+        self._ordinary: dict[str, NDArray[np.int64]] = {}
         for name, daily in self._sums.items():
             self._sums[name] = daily.cumsum(axis=0)
+            daily[awards] = 0
+            self._ordinary[name] = daily.cumsum(axis=0)
 
-    def counts(self, window: Window) -> dict[str, tuple[int, int]]:
+    def _day(self, index: int) -> date:
+        return self.first_day + timedelta(days=index)
+
+    def counts(
+        self, window: Window, *, leave_out_awards: bool = False
+    ) -> dict[str, tuple[int, int]]:
         """The buckets with reviews in the window."""
         if not self._sums:
             return {}
@@ -655,7 +680,8 @@ class _BucketSums:
             min(max((day - self.first_day).days, 0), self._length)
             for day in (window[0], window[1] + timedelta(days=1))
         )
-        found = {bucket: sums[end] - sums[start] for bucket, sums in self._sums.items()}
+        source = self._ordinary if leave_out_awards else self._sums
+        found = {bucket: sums[end] - sums[start] for bucket, sums in source.items()}
         return {bucket: (int(p), int(n)) for bucket, (p, n) in found.items() if n > 0}
 
 

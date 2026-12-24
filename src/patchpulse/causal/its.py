@@ -5,7 +5,8 @@ Weighted least squares on the daily outcome over the 28 days before the patch: a
 effects and a step for each earlier patch inside them. The effect is the mean gap between the
 horizon's days and that projection. Nothing after the patch enters the fit or the error (ADR-007
 amendment 2): fitted together, a drop that recovered within days bent the trend and widened its own
-range, and 35-point crashes went unseen.
+range, and 35-point crashes went unseen. Days in a Steam Awards week are never counted, before or
+after (amendment 3, `awards`).
 
 The error is one noise level, the long-run variance of the days before (neighbouring days are
 alike), applied to the projection and to the horizon's days at their review counts. The same fit at
@@ -22,6 +23,7 @@ from typing import Literal
 
 import numpy as np
 
+from patchpulse.causal.awards import COVERED, covers_most, first_day_before, without_awards
 from patchpulse.causal.placebos import (
     MIN_PLACEBOS,
     PLACEBO_LOOKBACK_DAYS,
@@ -38,7 +40,11 @@ Kind = Literal["share", "volume"]
 
 PRE_DAYS = 28
 MIN_PRE_DAYS = 21
-CALIBRATION_DAYS = PLACEBO_LOOKBACK_DAYS + PRE_DAYS  # how far before the patch an estimate reads
+
+
+def reads_from(start: date) -> date:
+    """The first day an estimate at `start` reads: the days before its earliest placebo date."""
+    return first_day_before(start - timedelta(days=PLACEBO_LOOKBACK_DAYS), PRE_DAYS)
 
 
 def aspect_outcome(code: str) -> str:
@@ -144,12 +150,15 @@ class _Fit:
 def _fit(
     series: DailySeries, start: date, horizon: int, earlier_starts: Sequence[date], kind: Kind
 ) -> _Fit | NoEstimate:
-    """The horizon's mean gap to the projection of the days before `start`, and its error."""
+    """The horizon's mean gap to the projection of the days before `start`, and its error. The
+    series has no data in the awards weeks (`without_awards`)."""
     end = start + timedelta(days=horizon - 1)
     if end > series.last_day:
         return NoEstimate("window not complete")
+    if covers_most(start, horizon):
+        return NoEstimate(COVERED)
     too_short = NoEstimate(f"pre-period under {MIN_PRE_DAYS} days with reviews")
-    first = max(series.first_day, start - timedelta(days=PRE_DAYS))
+    first = max(series.first_day, first_day_before(start, PRE_DAYS))
     if first >= start:
         return too_short
     if too_thin(series, first, end):
@@ -214,6 +223,7 @@ def calibrated_its_effect(
 ) -> ItsResult | NoEstimate:
     """The patch's effect over `horizon` days from `start` (the patch day included), with a range
     from the same fit at the game's quiet past dates, which read nothing from `start` on."""
+    series = without_awards(series)
     fit = _fit(series, start, horizon, earlier_starts, kind)
     if isinstance(fit, NoEstimate):
         return fit

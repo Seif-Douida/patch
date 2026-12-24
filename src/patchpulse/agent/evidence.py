@@ -12,9 +12,12 @@ from datetime import date, timedelta
 from patchpulse.agent.bundle import Bundle, PatchRow
 from patchpulse.agent.rules import CoreEvidence
 from patchpulse.agent.tools import Tools
+from patchpulse.causal.awards import first_day_before
 
 HORIZONS = (7, 14)
-BASELINE_DAYS = 28  # the days before the window, as Phase 4's fit window
+# The days before the window it's compared with, Steam Awards weeks left out (ADR-029 amendment 1).
+# Two weeks, as the site's topic table: with four, a crash long over still bent the comparison.
+BASELINE_DAYS = 14
 NEAR_START_DAYS = 3  # a sale or discount within 3 days of the start (Phase 4's flags)
 DAILY_UP_TO_DAYS = 14  # a window up to two weeks is shown by day, a longer one by week
 
@@ -46,7 +49,7 @@ def bundle_scope(bundle: Bundle, bundle_id: str, horizon: int) -> Scope:
             return Scope(
                 appid=game.appid,
                 window=(start, start + timedelta(days=horizon - 1)),
-                baseline=(start - timedelta(days=BASELINE_DAYS), start - timedelta(days=1)),
+                baseline=(first_day_before(start, BASELINE_DAYS), start - timedelta(days=1)),
                 start=start,
                 bundle_id=bundle_id,
                 horizon=horizon,
@@ -70,7 +73,7 @@ def core_evidence(tools: Tools, scope: Scope, *, causal_tool: bool = True) -> Co
     by = "day" if days_in(window) <= DAILY_UP_TO_DAYS else "week"
     window_series = tools.sentiment_timeseries(appid, *window, by)
     last("window")
-    baseline_series = tools.sentiment_timeseries(appid, *baseline, "week")
+    baseline_series = tools.sentiment_timeseries(appid, *baseline, "week", leave_out_awards=True)
     last("baseline")
     near = (
         scope.start - timedelta(days=NEAR_START_DAYS),

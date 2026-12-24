@@ -9,6 +9,8 @@ import pytest
 from agent_fixtures import estimate
 
 from patchpulse.agent.gate import (
+    AFTER_AWARDS,
+    AWARDS_CAVEAT,
     CLOSE_CAVEAT,
     CLOSE_UPDATE,
     CONFOUNDED,
@@ -28,7 +30,11 @@ from patchpulse.causal.store import StoredEstimate
 
 
 def config(
-    *, validated: bool = True, spike_ok: bool = False, close_ok: bool = False
+    *,
+    validated: bool = True,
+    spike_ok: bool = False,
+    close_ok: bool = False,
+    awards_ok: bool = False,
 ) -> CausalConfig:
     return CausalConfig(
         "its",
@@ -37,6 +43,7 @@ def config(
         validated=validated,
         spike_causal_ok=spike_ok,
         close_causal_ok=close_ok,
+        awards_causal_ok=awards_ok,
     )
 
 
@@ -92,6 +99,8 @@ def blocked(reason: str) -> Gate:
         (row(flags=("confounded", "volume_spike")), config(), blocked(CONFOUNDED)),
         (row(flags=("close_update",)), config(), blocked(CLOSE_UPDATE)),
         (row(flags=("close_update", "volume_spike")), config(), blocked(VOLUME_SPIKE)),
+        (row(flags=("after_awards",)), config(close_ok=True), blocked(AFTER_AWARDS)),
+        (row(flags=("after_awards", "close_update")), config(), blocked(CLOSE_UPDATE)),
     ],
 )
 def test_each_gate_condition(case: StoredEstimate, settings: CausalConfig, expected: Gate) -> None:
@@ -114,6 +123,13 @@ def test_a_close_update_follows_its_own_verdict() -> None:
     assert causal_gate(both, config(spike_ok=True, close_ok=True)) == Gate(
         True, f"{SPIKE_CAVEAT} {CLOSE_CAVEAT}", None
     )
+
+
+def test_an_update_after_an_awards_week_follows_its_own_verdict() -> None:
+    after = row(flags=("after_awards",))
+
+    assert causal_gate(after, config(awards_ok=True)) == Gate(True, AWARDS_CAVEAT, None)
+    assert causal_gate(after, config(spike_ok=True, close_ok=True)) == blocked(AFTER_AWARDS)
 
 
 def test_unknown_discounts_get_the_note() -> None:

@@ -359,3 +359,52 @@ def test_volume_rows_are_percent_changes() -> None:
     volume = find(rows, VOLUME, Method.ITS)
     assert volume.effect is not None
     assert abs(volume.effect) < 15  # volume didn't change in this world
+
+
+def test_an_update_after_an_awards_week_is_flagged() -> None:
+    def flagged(start: date) -> bool:
+        return "after_awards" in flags_for(Bundle(TREATED, start, ("p1",), True), 7, world())
+
+    assert flagged(date(2025, 12, 12))
+    assert not flagged(date(2025, 12, 30))
+    assert not flagged(PATCH_DAY)
+
+
+def test_an_awards_week_isnt_a_volume_spike() -> None:
+    first, days = date(2025, 10, 1), 80
+    totals = np.full(days, 100, dtype=np.int64)
+    for k in range(8):
+        totals[(date(2025, 11, 24) - first).days + k] = 900
+    series = DailySeries(TREATED, first, totals // 2, totals, np.ones(days, dtype=bool))
+    jump = series.totals.copy()
+    jump[series.index_of(date(2025, 12, 7))] = 400
+    jumped = replace(series, totals=jump)
+
+    assert not volume_spike(series, date(2025, 11, 20), 7)  # the week falls in its horizon
+    # Hidden before by the week's own peak in the days before.
+    assert volume_spike(jumped, date(2025, 12, 5), 7)
+
+
+def test_the_fingerprint_covers_the_days_an_awards_week_adds() -> None:
+    # A year before the start plus 28 days lands after the week of 2025: 8 more days are read.
+    start = date(2026, 12, 15)
+    first = date(2025, 10, 1)
+    days = (date(2026, 12, 31) - first).days + 1
+    base = steady(TREATED, first=first, days=days, seed=3)
+    bundle = Bundle(TREATED, start, ("p1",), True)
+
+    def print_of(changed: date | None) -> str:
+        series = base
+        if changed is not None:
+            positives = base.positives.copy()
+            positives[base.index_of(changed)] -= 5
+            series = replace(base, positives=positives)
+        inputs = replace(
+            world(treated=series, patches=[Patch("p1", TREATED, start)]),
+            last_complete_day=date(2026, 12, 31),
+        )
+        return find(estimate_bundle(bundle, inputs), POSITIVE_SHARE, Method.ITS, 7).fingerprint
+
+    earliest = date(2025, 11, 10)  # 28 days outside the week before 16 December 2025
+    assert print_of(earliest) != print_of(None)
+    assert print_of(earliest - timedelta(days=1)) == print_of(None)

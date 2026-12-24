@@ -11,7 +11,8 @@ quiet stretches of review history, so each method's error and interval behaviour
   control falls back to interrupted time series when it would); the effect-0 trials on tracked
   games are the placebo-in-time runs. Placebo-in-space runs both methods on comparison games at
   the tracked games' real patch dates.
-- **Close updates:** both methods, no injection, on dates 1 to 13 days after a game's update.
+- **Close updates and awards weeks:** both methods, no injection, on dates 1 to 13 days after a
+  game's update, and on dates 1 to 28 days after a Steam Awards week or just before one.
 - **The default** follows ADR-007's rule, fixed before any run.
 
 Every trial has its own seed, so the results don't depend on the number of processes.
@@ -22,15 +23,16 @@ from __future__ import annotations
 import logging
 import math
 from collections import defaultdict
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from concurrent.futures import ProcessPoolExecutor
 from dataclasses import dataclass, replace
 from datetime import date, timedelta
 
 import numpy as np
 
+from patchpulse.causal.awards import after_awards, first_day_before, ordinary_days
 from patchpulse.causal.bundles import JOIN_DAYS, Bundle, Patch, bundle_patches
-from patchpulse.causal.estimate import close_update, volume_spike
+from patchpulse.causal.estimate import SALE_WINDOW_DAYS, close_update, volume_spike
 from patchpulse.causal.its import (
     POSITIVE_SHARE,
     VOLUME,
@@ -63,16 +65,17 @@ NO_SHAPE = "none"  # an effect of 0
 HELD_OUT_FROM = date(2026, 4, 1)
 COVERAGE_RANGE = (0.85, 0.95)
 MAX_FPR = 0.10
-# The causal gate (V4): causal wording on volume-spike windows (Seif's option C, 25 Oct) and soon
-# after another update (ADR-007 amendment 2) is allowed only if the default method's false alarms
-# there stay within ADR-007's own bar.
+# The causal gate (V4): causal wording on volume-spike windows (Seif's option C, 25 Oct), soon
+# after another update and after a Steam Awards week (ADR-007 amendments 2 and 3) is allowed only
+# if the default method's false alarms there stay within ADR-007's own bar.
 VERDICT_MIN_TRIALS = 20
 VERDICT_MAX_FPR = 0.10
 
 
 @dataclass(frozen=True)
 class QuietWindow:
-    """A date to try the methods at: `quiet_windows` and `close_windows` list them."""
+    """A date to try the methods at: `quiet_windows` and the other `_windows` functions list
+    them."""
 
     appid: int
     start: date
@@ -124,7 +127,7 @@ class Verdict:
     allowed: bool
 
 
-def _verdict(trials: Iterable[Trial], method: str) -> Verdict:
+def verdict(trials: Iterable[Trial], method: str) -> Verdict:
     """`method`'s positive-share trials without an effect, as served, both horizons pooled: allowed
     when at least VERDICT_MIN_TRIALS have an estimate and at most VERDICT_MAX_FPR of them excluded
     0."""
@@ -144,12 +147,7 @@ def _verdict(trials: Iterable[Trial], method: str) -> Verdict:
 
 def spike_verdict(trials: Sequence[Trial], method: str) -> Verdict:
     """The verdict on the trials whose window had a volume spike."""
-    return _verdict((t for t in trials if t.volume_spike), method)
-
-
-def close_verdict(trials: Sequence[Trial], method: str) -> Verdict:
-    """The verdict on `close_update_trials`."""
-    return _verdict(trials, method)
+    return verdict((t for t in trials if t.volume_spike), method)
 
 
 def _clean(series: DailySeries, first: date, last: date) -> bool:
@@ -183,6 +181,36 @@ def quiet_windows(
     return windows
 
 
+def _dates_between_updates(
+    series: Mapping[int, DailySeries],
+    patches: Mapping[int, Sequence[date]],
+    pre: int,
+    post: int,
+    wanted: Callable[[date, Sequence[date]], bool],
+) -> list[QuietWindow]:
+    """The `wanted` dates (given the date and the game's update days) on which an update could
+    have come out and none did: none follows in the `post` days from the date, and a date in the 7
+    days from a bundle's first patch is left out, since its patch would join that bundle. Data on
+    every day read."""
+    windows: list[QuietWindow] = []
+    for appid in sorted(series):
+        data = series[appid]
+        days = sorted(patches.get(appid, ()))
+        starts = [b.start for b in _bundles(appid, days)]
+        start = data.first_day + timedelta(days=pre)
+        while start + timedelta(days=post - 1) <= data.last_day:
+            last = start + timedelta(days=post - 1)
+            if (
+                wanted(start, days)
+                and not any(start - timedelta(days=JOIN_DAYS) < s <= start for s in starts)
+                and not any(start <= d <= last for d in days)
+                and _clean(data, first_day_before(start, pre), last)
+            ):
+                windows.append(QuietWindow(appid, start))
+            start += timedelta(days=1)
+    return windows
+
+
 def close_windows(
     series: Mapping[int, DailySeries],
     patches: Mapping[int, Sequence[date]],
@@ -192,27 +220,56 @@ def close_windows(
     post: int = POST_DAYS,
 ) -> list[QuietWindow]:
     """The dates the site would flag `close_update` had an update come out on them: another came 1
-    to 13 days before, and none follows in the 14 days from the date. A date in the 7 days from a
-    bundle's first patch is left out: its patch would join that bundle. Sales and missing days
-    rule a date out as they do for the quiet windows."""
-    windows: list[QuietWindow] = []
-    for appid in sorted(series):
-        data = series[appid]
-        days = sorted(patches.get(appid, ()))
-        starts = [b.start for b in _bundles(appid, days)]
-        start = data.first_day + timedelta(days=pre)
-        while start + timedelta(days=post - 1) <= data.last_day:
-            first, last = start - timedelta(days=pre), start + timedelta(days=post - 1)
-            if (
-                close_update(days, start)
-                and not any(start - timedelta(days=JOIN_DAYS) < s <= start for s in starts)
-                and not any(start <= d <= last for d in days)
-                and not any(first <= d <= last for d in sale_days)
-                and _clean(data, first, last)
-            ):
-                windows.append(QuietWindow(appid, start))
-            start += timedelta(days=1)
-    return windows
+    to 13 days before. Sales rule a date out as they do for the quiet windows."""
+
+    def wanted(start: date, days: Sequence[date]) -> bool:
+        first, last = start - timedelta(days=pre), start + timedelta(days=post - 1)
+        return close_update(days, start) and not any(first <= d <= last for d in sale_days)
+
+    return _dates_between_updates(series, patches, pre, post, wanted)
+
+
+def awards_windows(
+    series: Mapping[int, DailySeries],
+    patches: Mapping[int, Sequence[date]],
+    sale_days: frozenset[date],
+    *,
+    pre: int = FIT_DAYS,
+    post: int = POST_DAYS,
+) -> list[QuietWindow]:
+    """The dates the site would flag `after_awards`, a Steam Awards week in the 28 days before,
+    and not refuse for a sale within 3 days (ADR-007 amendment 3)."""
+
+    def wanted(start: date, days: Sequence[date]) -> bool:
+        return after_awards(start) and not _beside_a_sale(start, sale_days)
+
+    return _dates_between_updates(series, patches, pre, post, wanted)
+
+
+def before_awards_windows(
+    series: Mapping[int, DailySeries],
+    patches: Mapping[int, Sequence[date]],
+    sale_days: frozenset[date],
+    *,
+    pre: int = FIT_DAYS,
+    post: int = POST_DAYS,
+) -> list[QuietWindow]:
+    """The dates whose `post` days run into a Steam Awards week, where an estimate rests on the days
+    left, and that the site would not refuse for a sale within 3 days (ADR-007 amendment 3)."""
+
+    def wanted(start: date, days: Sequence[date]) -> bool:
+        return _loses_days(start, post) and not _beside_a_sale(start, sale_days)
+
+    return _dates_between_updates(series, patches, pre, post, wanted)
+
+
+def _beside_a_sale(start: date, sale_days: frozenset[date]) -> bool:
+    span = range(-SALE_WINDOW_DAYS, SALE_WINDOW_DAYS + 1)
+    return any(start + timedelta(days=k) in sale_days for k in span)
+
+
+def _loses_days(start: date, horizon: int) -> bool:
+    return ordinary_days(start, start + timedelta(days=horizon - 1)) < horizon
 
 
 def _bundles(appid: int, days: Sequence[date]) -> list[Bundle]:
@@ -331,7 +388,7 @@ def _estimate(
     group = genre_group(groups[treated.appid])
     chosen = eligible_donors(bundle, group, candidates, patch_days, pool)
     # Synthetic control isn't fitted over another update of the game (rules.own_fit_window_clear).
-    clear = not any(start - timedelta(days=FIT_DAYS) <= day for day in earlier)
+    clear = not any(first_day_before(start, FIT_DAYS) <= day for day in earlier)
     if clear and len(chosen) >= MIN_DONORS:
         donors = {a: pool[a] for a in chosen}
         fit = synth_effect(treated, donors, start, horizon, kind)
@@ -471,7 +528,7 @@ def run_trials(
     return _run(jobs, world, processes)
 
 
-def close_update_trials(
+def untouched_trials(
     windows: Sequence[QuietWindow],
     series: Mapping[int, DailySeries],
     donors: Mapping[int, DailySeries],
@@ -484,8 +541,8 @@ def close_update_trials(
     horizons: Sequence[int] = (7, 14),
     processes: int = 1,
 ) -> list[Trial]:
-    """Both methods at up to `count` of `close_windows`' dates (seeded, each once): no update came
-    out on them and nothing is injected, so any interval excluding 0 is a false alarm."""
+    """Both methods at up to `count` of the dates (seeded, each once): no update came out on them
+    and nothing is injected, so any interval excluding 0 is a false alarm."""
     order = np.random.default_rng(seed).permutation(len(windows))[:count]
     jobs = [
         _Job(n, windows[i].appid, windows[i].start, POSITIVE_SHARE, 0.0, NO_SHAPE, seed)
@@ -511,11 +568,12 @@ def placebo_in_space(
     jobs: list[_Job] = []
     for start in sorted(set(patch_dates)):
         for appid in sorted(donors):
-            first = start - timedelta(days=FIT_DAYS + LINGER_DAYS)
+            fitted = first_day_before(start, FIT_DAYS)
+            first = fitted - timedelta(days=LINGER_DAYS)
             last = start + timedelta(days=horizon - 1)
             if any(first <= d <= last for d in patch_days.get(appid, ())):
                 continue
-            if not _clean(donors[appid], start - timedelta(days=FIT_DAYS), last):
+            if not _clean(donors[appid], fitted, last):
                 continue
             jobs.append(_Job(len(jobs), appid, start, POSITIVE_SHARE, 0.0, NO_SHAPE, seed))
     return _run(jobs, _World(donors, donors, groups, patch_days, sale_days, (horizon,)), processes)
@@ -702,25 +760,25 @@ def _spike_section(trials: Sequence[Trial], default: str) -> list[str]:
                     f"{'-' if rmse is None else f'{rmse:.2f}'} | {_fmt(coverage, True)} | "
                     f"{_fmt(fpr, True)} |"
                 )
-    verdict = spike_verdict(trials, default)
+    spikes = spike_verdict(trials, default)
     lines += [
         "",
         _verdict_line(
-            "volume-spike windows (Phase 5)", verdict, "spike-window trials at an injected 0"
+            "volume-spike windows (Phase 5)", spikes, "spike-window trials at an injected 0"
         ),
         "",
     ]
     return lines
 
 
-def _verdict_line(where: str, verdict: Verdict, trials: str) -> str:
+def _verdict_line(where: str, found: Verdict, trials: str) -> str:
     measured = (
         f"no {trials}"
-        if verdict.false_alarms is None
-        else f"false alarms on {_fmt(verdict.false_alarms, True)} of {verdict.trials} {trials}"
+        if found.false_alarms is None
+        else f"false alarms on {_fmt(found.false_alarms, True)} of {found.trials} {trials}"
     )
     return (
-        f"Causal wording on {where}: {'allowed' if verdict.allowed else 'blocked'}. The default "
+        f"Causal wording on {where}: {'allowed' if found.allowed else 'blocked'}. The default "
         f"method raised {measured} (allowed: at most {100 * VERDICT_MAX_FPR:.0f}% over at least "
         f"{VERDICT_MIN_TRIALS} trials)."
     )
@@ -738,11 +796,62 @@ def _close_section(close: Sequence[Trial], default: str) -> list[str]:
         "",
         _verdict_line(
             "an update that came 1 to 13 days after another",
-            close_verdict(close, default),
+            verdict(close, default),
             "trials",
         ),
         "",
     ]
+
+
+def _awards_section(awards: Sequence[Trial], default: str) -> list[str]:
+    seasons = {(t.appid, t.start.year) for t in awards if t.estimate is not None}
+    lines = [
+        "## After a Steam Awards week",
+        "",
+        "Dates 1 to 28 days after the week Steam Awards nominations open, when almost every game's "
+        "share rises, with no update on them and nothing injected: the site's `after_awards` "
+        "flag. The week itself is never counted (ADR-007 amendment 3). The quiet windows hold no "
+        "sale, so these dates aren't in the rule above. They come from "
+        f"{len(seasons)} Decembers of a game, so neighbouring dates share their reviews.",
+        "",
+        *_untouched_table(awards),
+        "",
+        _verdict_line(
+            "an update 1 to 28 days after a Steam Awards week", verdict(awards, default), "trials"
+        ),
+        "",
+    ]
+    return lines
+
+
+def _before_awards_section(trials: Sequence[Trial]) -> list[str]:
+    cut = [t for t in trials if _loses_days(t.start, t.horizon)]
+    seasons = {(t.appid, t.start.year) for t in cut if t.estimate is not None}
+    return [
+        "## Just before a Steam Awards week",
+        "",
+        "Dates whose days after run into the week, with no update on them and nothing injected. "
+        "The estimate rests on the days left, at least half of them; with fewer there is none. "
+        f"They come from {len(seasons)} Novembers of a game.",
+        "",
+        *_untouched_table(cut),
+        "",
+    ]
+
+
+def _untouched_table(trials: Sequence[Trial]) -> list[str]:
+    """One row per horizon and method, on dates where nothing was injected."""
+    lines = ["| Days | Method | Trials | False alarms | RMSE (points) |", "|---|---|---|---|---|"]
+    for horizon in sorted({t.horizon for t in trials}):
+        for method in sorted({t.method for t in trials}):
+            n, _, rmse, _, fpr = _pooled(
+                [t for t in trials if (t.horizon, t.method) == (horizon, method)]
+            )
+            lines.append(
+                f"| {horizon} | {method} | {n} | {_fmt(fpr, True)} | "
+                f"{'-' if rmse is None else f'{rmse:.2f}'} |"
+            )
+    return lines
 
 
 def _held_out_section(trials: Sequence[Trial]) -> list[str]:
@@ -800,7 +909,10 @@ def render_benchmark_report(
     trials: Sequence[Trial],
     placebos: Sequence[Trial],
     close: Sequence[Trial],
+    awards: Sequence[Trial],
     meta: Mapping[str, object],
+    *,
+    before_awards: Sequence[Trial] = (),
 ) -> str:
     lines = [
         "# Phase 4 causal benchmark",
@@ -854,6 +966,10 @@ def render_benchmark_report(
         lines += _spike_section(trials, choice.method)
     if close:
         lines += _close_section(close, choice.method)
+    if awards:
+        lines += _awards_section(awards, choice.method)
+    if before_awards:
+        lines += _before_awards_section(before_awards)
     if trials:
         lines += _tier_section(trials)
     summary = summarise(trials)
@@ -903,6 +1019,8 @@ def render_benchmark_report(
         "- Game-specific discounts are known only since 30 Sep 2026; quiet windows avoid Steam's "
         "seasonal sales but not earlier game discounts (the volume-spike table shows their "
         "weight).",
+        "- Steam Awards weeks are left out of every fit. There have been three since the history "
+        "starts, so how well that works rests on three Decembers.",
         "- Injected effects are level shifts, 7-day ramps or drops and rises that fade within "
         "about a week; real ones can take other shapes.",
         "",

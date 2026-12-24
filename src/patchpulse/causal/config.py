@@ -24,6 +24,8 @@ class CausalConfig:
     spike_causal_ok: bool = False
     # The same for a patch with another update 1 to 13 days before (ADR-007 amendment 2).
     close_causal_ok: bool = False
+    # And for a patch 1 to 28 days after a Steam Awards week (amendment 3).
+    awards_causal_ok: bool = False
 
     @property
     def benchmarked(self) -> bool:
@@ -43,6 +45,7 @@ def read_causal_config(path: Path = CAUSAL_CONFIG_PATH) -> CausalConfig:
         validated=bool(data.get("validated", False)),
         spike_causal_ok=bool(data.get("spike_causal_ok", False)),
         close_causal_ok=bool(data.get("close_causal_ok", False)),
+        awards_causal_ok=bool(data.get("awards_causal_ok", False)),
     )
 
 
@@ -58,6 +61,7 @@ def write_causal_config(config: CausalConfig, path: Path = CAUSAL_CONFIG_PATH) -
                 "validated": config.validated,
                 "spike_causal_ok": config.spike_causal_ok,
                 "close_causal_ok": config.close_causal_ok,
+                "awards_causal_ok": config.awards_causal_ok,
             },
             sort_keys=False,
         ),

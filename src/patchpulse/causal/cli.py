@@ -31,15 +31,17 @@ from mlflow.exceptions import MlflowException
 
 from patchpulse.causal.benchmark import (
     SHAPES,
+    awards_windows,
+    before_awards_windows,
     choose_default,
-    close_update_trials,
-    close_verdict,
     close_windows,
     placebo_in_space,
     quiet_windows,
     render_benchmark_report,
     run_trials,
     spike_verdict,
+    untouched_trials,
+    verdict,
 )
 from patchpulse.causal.config import CAUSAL_CONFIG_PATH, CausalConfig, write_causal_config
 from patchpulse.causal.estimate import EFFECTS_VERSION
@@ -166,16 +168,23 @@ def run_benchmark(
         seed=seed,
         processes=processes,
     )
-    close = close_update_trials(
-        close_windows(series, patch_days, sales),
-        series,
-        compared,
-        groups,
-        patch_days,
-        sale_days=sales,
-        count=per_cell * len(SHAPES),  # as many as at an injected 0
-        seed=seed,
-        processes=processes,
+    close, awards, before_awards = (
+        untouched_trials(
+            dates,
+            series,
+            compared,
+            groups,
+            patch_days,
+            sale_days=sales,
+            count=per_cell * len(SHAPES),  # as many as at an injected 0
+            seed=seed,
+            processes=processes,
+        )
+        for dates in (
+            close_windows(series, patch_days, sales),
+            awards_windows(series, patch_days, sales),
+            before_awards_windows(series, patch_days, sales),
+        )
     )
     tracked_dates = sorted({d for a in tracked for d in patch_days.get(a, [])})
     placebos = placebo_in_space(
@@ -199,14 +208,19 @@ def run_benchmark(
         "quiet windows": len(windows),
         "dry run": dry_run,
     }
-    report = render_benchmark_report(choice, trials, placebos, close, meta)
+    report = render_benchmark_report(
+        choice, trials, placebos, close, awards, meta, before_awards=before_awards
+    )
     target = paths.data_dir / DRY_RUN_REPORT if dry_run else paths.report
     target.parent.mkdir(parents=True, exist_ok=True)
     target.write_text(report, encoding="utf-8", newline="\n")  # as git stores it: the config's hash
     log.info(
-        "benchmark: %d trials, %d close updates, %d placebos, default %s (%s) in %.0f s; report %s",
+        "benchmark: %d trials, %d close updates, %d after awards, %d before, %d placebos, "
+        "default %s (%s) in %.0f s; report %s",
         len(trials),
         len(close),
+        len(awards),
+        len(before_awards),
         len(placebos),
         choice.method,
         choice.reason,
@@ -223,7 +237,8 @@ def run_benchmark(
             hashlib.sha256(target.read_bytes()).hexdigest(),
             validated=choice.validated,
             spike_causal_ok=spike_verdict(trials, choice.method).allowed,
-            close_causal_ok=close_verdict(close, choice.method).allowed,
+            close_causal_ok=verdict(close, choice.method).allowed,
+            awards_causal_ok=verdict(awards, choice.method).allowed,
         ),
         paths.config,
     )

@@ -66,6 +66,7 @@ from patchpulse.agent.verifier import (
     verify_claims,
     verify_summary,
 )
+from patchpulse.causal.awards import first_day_before, ordinary_days
 from patchpulse.ingest.http import SteamHttp
 
 log = logging.getLogger("patchpulse.agent")
@@ -276,7 +277,7 @@ class _Nodes:
             if patch is None:
                 return Refusal(f"Patch {data['patch_id']} isn't one of {game.name}'s patches.")
         start = window[0]
-        baseline_start = max(first, start - timedelta(days=BASELINE_DAYS))
+        baseline_start = max(first, first_day_before(start, BASELINE_DAYS))
         horizon = None
         if patch is not None:
             # The longest horizon the window covers that the bundle has estimates at: a bundle
@@ -305,6 +306,11 @@ class _Nodes:
             f"Window: {scope.window[0]} to {scope.window[1]}; baseline: {scope.baseline[0]} to "
             f"{scope.baseline[1]}",
         ]
+        if ordinary_days(*scope.baseline) < days_in(scope.baseline):
+            lines.append(
+                "The baseline leaves out the days of the Steam Awards week, when almost every "
+                "game's share rises."
+            )
         if scope.patch is not None:
             lines.append(
                 f'Patch: {scope.patch.patch_id} on {scope.patch.day} ("{scope.patch.title}"); '
