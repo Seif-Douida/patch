@@ -13,6 +13,11 @@ function toDate(time: number): string {
   return new Date(time).toISOString().slice(0, 10);
 }
 
+/** The calendar day `days` after `date` (before it when negative). */
+export function addDays(date: string, days: number): string {
+  return toDate(toTime(date) + days * DAY_MS);
+}
+
 /** Every calendar day from the first to the last point; a missing day has no reviews. */
 export function fillDays(series: readonly DayPoint[]): DayPoint[] {
   const first = series[0];
@@ -75,16 +80,6 @@ export function saleRanges(series: readonly DayPoint[]): DateRange[] {
 
 export type SharePoint = { date: string; share: number | null };
 
-/** Positive share pooled over a trailing window of days (reviews summed, not shares averaged). */
-export function rollingShare(series: readonly DayPoint[], window: number): SharePoint[] {
-  return series.map((point, index) => {
-    const span = series.slice(Math.max(0, index - window + 1), index + 1);
-    const n = span.reduce((sum, d) => sum + d.n, 0);
-    const pos = span.reduce((sum, d) => sum + d.pos, 0);
-    return { date: point.date, share: n ? pos / n : null };
-  });
-}
-
 /** Calendar ticks both charts share: the 1st and 15th, each month, or each quarter by span. */
 export function dateTicks(dates: readonly string[]): string[] {
   const keep =
@@ -96,10 +91,15 @@ export function dateTicks(dates: readonly string[]): string[] {
   return dates.filter(keep);
 }
 
+/** "Sep" */
+export function monthLabel(date: string): string {
+  return MONTHS[Number(date.slice(5, 7)) - 1] ?? "";
+}
+
 /** "1 Sep" on a short range; "Sep 2026" once ticks are monthly or wider. */
 export function tickLabel(date: string, span: number): string {
-  const [year, month, day] = date.split("-").map(Number);
-  const name = MONTHS[(month ?? 1) - 1];
+  const [year, , day] = date.split("-").map(Number);
+  const name = monthLabel(date);
   return span <= 120 ? `${day} ${name}` : `${name} ${year}`;
 }
 

@@ -36,6 +36,23 @@ describe.each([
     }
   });
 
+  it("the_awards_note_reads", () => {
+    for (const ink of ["ink", "ink-2"]) {
+      expect(contrast(token(theme, ink), token(theme, "awards"))).toBeGreaterThanOrEqual(4.5);
+    }
+  });
+
+  it("a_level_bar_stands_out", () => {
+    // WCAG AA for graphics: the fill against its track, and the usual line against both.
+    for (const [mark, behind] of [
+      ["pulse", "track"],
+      ["down", "track"],
+      ["ink", "track"],
+    ] as const) {
+      expect(contrast(token(theme, mark), token(theme, behind))).toBeGreaterThanOrEqual(3);
+    }
+  });
+
   it("the_ask_button_s_white_label_reads", () => {
     expect(contrast("#ffffff", token(theme, "action"))).toBeGreaterThanOrEqual(4.5);
   });

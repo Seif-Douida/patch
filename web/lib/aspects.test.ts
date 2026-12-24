@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vitest";
 
 import {
-  MIN_COMPLAINT_SUPPORT,
   MIN_WEEK_SCORED,
   MIN_WINDOW_SCORED,
   beforeAfter,
@@ -9,12 +8,11 @@ import {
   newcombeInterval,
   NO_REASON,
   aspectLabel,
-  topComplaint,
   weeklyAspectShares,
   withNoReason,
 } from "./aspects";
 import { CODES } from "./aspects.fixture";
-import type { AspectDay, AspectSeries, GameSummary } from "./types";
+import type { AspectDay, AspectSeries } from "./types";
 
 function counts(values: Partial<Record<string, number>>): number[] {
   return CODES.map((code) => values[code] ?? 0);
@@ -114,39 +112,6 @@ describe("withNoReason", () => {
 
   it("every_aspect_has_a_label", () => {
     for (const code of CODES) expect(aspectLabel(code)).not.toBe(code);
-  });
-});
-
-describe("topComplaint", () => {
-  function entry(top: GameSummary["top_complaint_30d"]): GameSummary {
-    return {
-      appid: 1,
-      name: "Example",
-      genres: [],
-      first_date: null,
-      last_date: null,
-      latest: null,
-      top_complaint_30d: top,
-    };
-  }
-
-  it("top_complaint_needs_minimum_support", () => {
-    const enough = topComplaint(
-      entry({ code: "stability_bugs", share: 0.31, n: MIN_COMPLAINT_SUPPORT }),
-    );
-    expect(enough).toEqual({
-      code: "stability_bugs",
-      label: "Stability and bugs",
-      share: 0.31,
-      n: MIN_COMPLAINT_SUPPORT,
-    });
-    expect(
-      topComplaint(entry({ code: "performance", share: 0.9, n: MIN_COMPLAINT_SUPPORT - 1 })),
-    ).toBeNull();
-    expect(topComplaint(entry(null))).toBeNull();
-    const schemaOne = entry(null);
-    delete schemaOne.top_complaint_30d;
-    expect(topComplaint(schemaOne)).toBeNull();
   });
 });
 

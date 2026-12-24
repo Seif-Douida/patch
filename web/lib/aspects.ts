@@ -1,15 +1,12 @@
-// Aspect counts (schema 2) turned into what the heatmap and the home page show. Shares are always
+// Aspect counts (schema 2) turned into what the heatmap and the patch list show. Shares are always
 // pooled - mentions summed over scored reviews summed - never an average of daily shares.
 
-import type { AspectModel, AspectSeries, GameSummary } from "./types";
+import type { AspectModel, AspectSeries } from "./types";
 
 export type Polarity = "neg" | "pos";
 
 /** A week with fewer scored reviews of the shown polarity gets no share (hatched). */
 export const MIN_WEEK_SCORED = 10;
-
-/** The home page names a top complaint only over at least this many scored negative reviews. */
-export const MIN_COMPLAINT_SUPPORT = 30;
 
 /** Upper bounds of the heatmap's colour levels 1-4; level 5 is anything above. Fixed, so a
  * share has the same colour in every game and for both polarities. */
@@ -129,15 +126,6 @@ export function weeklyAspectShares(
     counts,
     shares: counts.map((count) => (n >= MIN_WEEK_SCORED ? count / n : null)),
   }));
-}
-
-export type Complaint = { code: string; label: string; share: number; n: number };
-
-/** The game's top complaint over the last 30 days, or null without enough scored negatives. */
-export function topComplaint(entry: GameSummary): Complaint | null {
-  const top = entry.top_complaint_30d;
-  if (!top || top.n < MIN_COMPLAINT_SUPPORT) return null;
-  return { code: top.code, label: aspectLabel(top.code), share: top.share, n: top.n };
 }
 
 /** Each side of a before/after comparison needs this many scored negative reviews. */

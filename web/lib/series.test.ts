@@ -7,7 +7,6 @@ import {
   formatShare,
   lastDays,
   placePatchMarkers,
-  rollingShare,
   saleRanges,
 } from "./series";
 import type { DayPoint, Patch } from "./types";
@@ -91,20 +90,6 @@ describe("saleRanges", () => {
       { from: "2026-09-02", to: "2026-09-03" },
       { from: "2026-09-05", to: "2026-09-05" },
     ]);
-  });
-});
-
-describe("rollingShare", () => {
-  it("pools reviews over the trailing window instead of averaging daily shares", () => {
-    const series = [day("2026-09-01", 100, 90), day("2026-09-02", 2, 0), day("2026-09-03", 0, 0)];
-
-    const rolled = rollingShare(series, 2);
-
-    expect(rolled.map((p) => p.share)).toEqual([0.9, 90 / 102, 0]);
-  });
-
-  it("is null while the window has no reviews", () => {
-    expect(rollingShare([day("2026-09-01", 0, 0)], 7)[0]?.share).toBeNull();
   });
 });
 
