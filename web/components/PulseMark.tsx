@@ -1,6 +1,5 @@
 // The favicon's pulse line as a small inline mark: beside the wordmark, and (beating) while an Ask
-// answer is on its way. Decorative, so screen readers skip it. Not the game list's `Pulse`
-// sparkline, which draws data.
+// answer is on its way. Decorative, so screen readers skip it.
 
 const PATH = "M4 18h6l3-8 5 14 3-6h7";
 
