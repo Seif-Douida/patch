@@ -41,6 +41,18 @@ describe("durationSentence", () => {
 });
 
 describe("dataCheckRows", () => {
+  it.each([
+    "topics_pending",
+    "spotcheck_failed",
+    "monitor_failed",
+    "online_eval_failed",
+    "monitoring_export_failed",
+  ])("explains %s in words", (check) => {
+    const [row] = dataCheckRows([{ check, severity: "warning", count: 1 }]);
+    expect(row?.name).not.toBe(check.replaceAll("_", " "));
+    expect(row?.meaning).not.toBe("");
+  });
+
   it("data_checks_sum_their_severities_and_read_plainly", () => {
     const rows = dataCheckRows([
       { check: "game_failed", severity: "error", count: 1 },

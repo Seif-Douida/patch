@@ -206,7 +206,7 @@ export function AgreementRows({ agreement }: { agreement: MonitoringFile["agreem
 
 function paragraph(agreement: MonitoringFile["agreement"]): string {
   const opening =
-    "Each night a large language model labels a sample of new reviews, and each week the small " +
+    "Every other night a large language model labels a sample of new reviews, and each week the small " +
     "model's labels are compared with its labels.";
   if (agreement.reference === null) {
     return `${opening} Its agreement when trained isn't recorded yet, so no alert can open.`;

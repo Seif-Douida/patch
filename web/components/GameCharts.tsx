@@ -354,7 +354,7 @@ export function GameCharts({
                   <td>
                     {row.lo === null ? "–" : `${formatShare(row.lo)} to ${formatShare(row.hi)}`}
                   </td>
-                  <td>{row.sale ? `${row.discount ?? 0}% off` : ""}</td>
+                  <td>{!row.sale ? "" : row.discount ? `${row.discount}% off` : "On sale"}</td>
                 </tr>
               ))}
             </tbody>

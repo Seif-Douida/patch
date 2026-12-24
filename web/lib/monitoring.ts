@@ -198,6 +198,26 @@ export const DATA_CHECKS: Record<string, DataCheck> = {
     name: "Unusable reviews",
     meaning: "Some reviews from Steam lacked what PatchPulse needs, so they were left out",
   },
+  topics_pending: {
+    name: "Site waited for new topics",
+    meaning: "Reviews still had to be read with the new topics, so the site kept its last version",
+  },
+  spotcheck_failed: {
+    name: "Spot-check failed",
+    meaning: "The large language model's labels couldn't be collected that night",
+  },
+  monitor_failed: {
+    name: "Drift check failed",
+    meaning: "The week's comparison with the training data couldn't be made",
+  },
+  online_eval_failed: {
+    name: "Report check failed",
+    meaning: "The night's reports couldn't be judged",
+  },
+  monitoring_export_failed: {
+    name: "This page not updated",
+    meaning: "The night couldn't write this page's numbers, so it kept the night before's",
+  },
   cursor_repeat: {
     name: "Steam repeated a page",
     meaning: "Steam sent the same page of reviews twice, so fetching that game stopped",

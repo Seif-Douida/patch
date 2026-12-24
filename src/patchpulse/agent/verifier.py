@@ -537,10 +537,6 @@ def _stated(text: str) -> list[tuple[float, int]]:
     return values
 
 
-def _numbers(summary: str) -> list[float]:
-    return [value for value, _ in _stated(summary)]
-
-
 def _as_rounded(stated: float, decimals: int, actual: float) -> bool:
     """`stated` is `actual` (unsigned) rounded to the places it shows."""
     return abs(stated - abs(actual)) <= 0.5 * 10.0**-decimals + 1e-9

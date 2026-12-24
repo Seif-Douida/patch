@@ -112,6 +112,25 @@ describe("GameCharts", () => {
     expect(headers).toEqual(["Date", "Reviews", "Positive", "90% range", "Sale"]);
   });
 
+  it("the_table_never_calls_an_unknown_discount_zero", () => {
+    // Prices were only recorded from 30 Sep 2026; earlier sales are known without their discount.
+    const { container } = render(
+      <GameCharts
+        series={[
+          day("2026-09-27", 12),
+          day("2026-09-28", 9, true),
+          day("2026-09-29", 9, true, 40),
+        ]}
+        patches={[]}
+      />,
+    );
+
+    const sales = [...container.querySelectorAll("details.table-view tbody tr")].map(
+      (row) => row.lastElementChild?.textContent,
+    );
+    expect(sales).toEqual(["40% off", "On sale", ""]);
+  });
+
   it("the_key_shows_the_sale_band", () => {
     render(<Key />);
 

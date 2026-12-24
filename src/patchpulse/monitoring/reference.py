@@ -26,7 +26,7 @@ from patchpulse.labeling.taxonomy import ASPECTS
 REFERENCE_FILE = Path("models") / "reference.json"
 REFERENCE_SAMPLE = 1000
 REFERENCE_SEED = 20261117  # drift.DRIFT_SEED; drift imports this module, so it's repeated here
-LANGUAGE_TOP = 8  # drift.LANGUAGE_TOP, for the same reason
+LANGUAGE_TOP = 8  # languages counted by name; the others share one bin
 
 
 class Reference(BaseModel):

@@ -100,7 +100,6 @@ class EvalResults:
     a1: Mapping[str, Estimate] | None = None
     injection: Mapping[str, Estimate] | None = None
     judge: Mapping[str, Estimate] | None = None  # the judge's agreement with Seif
-    ci_suites: Mapping[str, float] | None = None
     judge_passed: bool | None = None  # the kappa bar fixed before labeling; None: no labels yet
 
 
@@ -145,7 +144,6 @@ def build_results(
     verdicts: Mapping[str, bool] | None = None,
     injection: Mapping[str, Estimate] | None = None,
     judge: Mapping[str, Estimate] | None = None,
-    ci_suites: Mapping[str, float] | None = None,
     judge_passed: bool | None = None,
 ) -> EvalResults:
     """Everything the report shows, from the stored runs; the main arm must be there.
@@ -218,7 +216,6 @@ def build_results(
         injection=injection,
         judge=judge,
         judge_passed=judge_passed,
-        ci_suites=ci_suites,
     )
 
 
@@ -400,10 +397,6 @@ def render_report(results: EvalResults) -> str:
     )
     lines += ["", "## Other evaluations", ""]
     lines += [f"- {label}: [{path}](../../{path})" for label, path in OTHER_REPORTS]
-    if results.ci_suites:
-        lines += ["", "CI's suites (they guard changes; the retrieval pool is the judged reviews "
-                  "only, so these aren't Phase 3's full-index numbers):", ""]  # fmt: skip
-        lines += [f"- {name}: {value:.3f}" for name, value in results.ci_suites.items()]
     return "\n".join(lines) + "\n"
 
 

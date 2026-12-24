@@ -29,7 +29,6 @@ from patchpulse.monitoring.alerts import AlertRule, Outcome
 from patchpulse.monitoring.reference import Reference
 from patchpulse.monitoring.store import MetricRow
 
-LANGUAGE_TOP = 8  # reference.LANGUAGE_TOP is the same
 LENGTH_EDGES = (1.0, 1.5, 2.0, 2.5, 3.0, 3.3)  # log10 of characters
 PSI_FLOOR = 1e-4
 UNCERTAIN_BAND = 0.1

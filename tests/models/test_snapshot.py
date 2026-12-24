@@ -21,9 +21,11 @@ from patchpulse.ingest.games import Game, Role
 from patchpulse.ingest.load import upsert_classifications, upsert_games, upsert_news, upsert_reviews
 from patchpulse.ingest.models import NewsItem, ReviewRecord
 from patchpulse.ingest.patches import Classification, PatchType
+from patchpulse.models import snapshot as snapshot_module
 from patchpulse.models.cli import main
 from patchpulse.models.snapshot import (
     GAMES_FILE,
+    INDEX_READERS,
     PATCHES_FILE,
     REVIEWS_FILE,
     explain_pull_error,
@@ -238,6 +240,45 @@ def test_pull_writes_the_index_set(migrated_engine: Engine, tmp_path: Path) -> N
 
 
 @pytest.mark.integration
+def test_the_index_set_is_read_in_parts_that_miss_nothing(
+    migrated_engine: Engine, tmp_path: Path
+) -> None:
+    ids = list(range(1, 4 * INDEX_READERS + 4))
+    seed(migrated_engine)
+    set_index(migrated_engine, [index_row(rid) for rid in reversed(ids)])
+
+    result = pull(migrated_engine, tmp_path, now=NOW)
+
+    assert result.index_total == len(ids)
+    assert list(load_snapshot(tmp_path).index["review_id"]) == ids  # each once, in order
+
+
+@pytest.mark.integration
+def test_an_index_set_that_changed_while_it_was_read_is_refused(
+    migrated_engine: Engine, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Several connections don't see one moment of the table: a night rebuilding it in between
+    # would leave a mix of two sets.
+    seed(migrated_engine)
+    read_part = snapshot_module._read_index_part
+
+    def read_then_change(engine: Engine, part: int) -> pd.DataFrame:
+        rows = read_part(engine, part)
+        if part == 0:
+            set_index(engine, [index_row(rid) for rid in range(1, 6)])
+        return rows
+
+    monkeypatch.setattr(snapshot_module, "_read_index_part", read_then_change)
+    monkeypatch.setattr(snapshot_module, "INDEX_READERS", 1)
+
+    with pytest.raises(RuntimeError, match="changed while") as error:
+        pull(migrated_engine, tmp_path, now=NOW)
+
+    assert explain_pull_error(error.value) == str(error.value)  # told plainly, no traceback
+    assert list(tmp_path.iterdir()) == []  # nothing written
+
+
+@pytest.mark.integration
 def test_pull_without_the_index_table_names_it(migrated_engine: Engine, tmp_path: Path) -> None:
     seed(migrated_engine, index=False)
 
@@ -294,7 +335,10 @@ def test_firewall_and_login_errors_name_the_fix() -> None:
         "Cannot open server 'sql-x' requested by the login. Client with IP address "
         "'81.2.3.4' is not allowed to access the server."
     )
-    login = RuntimeError("DefaultAzureCredential failed to retrieve a token from the credentials")
+    login = RuntimeError(
+        "Failed to acquire token from credential (AzureCliCredential); Please run 'az login' to "
+        "set up an account"
+    )
 
     firewall_help = explain_pull_error(firewall)
     assert firewall_help is not None
@@ -304,6 +348,21 @@ def test_firewall_and_login_errors_name_the_fix() -> None:
     assert login_help is not None
     assert "az login" in login_help
     assert explain_pull_error(RuntimeError("something else")) is None
+
+
+def test_a_slow_azure_cli_is_not_called_a_sign_in_problem() -> None:
+    # 23 Dec: the sign-in was fine and running the pull again was enough, but the message sent
+    # Seif to `az login`.
+    slow = RuntimeError(
+        "Failed to acquire token from credential (AzureCliCredential); Failed to invoke the Azure "
+        "CLI"
+    )
+
+    fix = explain_pull_error(slow)
+
+    assert fix is not None
+    assert "again" in fix
+    assert "sign-in failed" not in fix
 
 
 def test_azure_sign_in_logs_are_quiet() -> None:

@@ -19,6 +19,7 @@ from __future__ import annotations
 import json
 import os
 from collections.abc import Iterable
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -37,6 +38,9 @@ PATCHES_FILE = "patches.parquet"
 INDEX_FILE = "index.parquet"
 STATE_FILE = "pull_state.json"
 _CHUNK_ROWS = 50_000
+# Connections that read the index set side by side: on a slow route to Azure one connection brought
+# about 200 rows a second and eight brought 1,300 (23 Dec).
+INDEX_READERS = 8
 _HISTORY_SLACK = timedelta(days=3)  # a game's first review may come a little after its start
 
 _REVIEWS_SQL = """
@@ -65,10 +69,14 @@ WHERE version_rank = 1 AND last_seen_run_id > :since
 
 _GAMES_SQL = "SELECT appid, name, genres FROM raw.game"
 
-# core.review_index's columns (Phase 3), defined with the index rules.
+# core.review_index's columns (Phase 3), defined with the index rules; one reader's share of it.
 _INDEX_SQL = (
     f"SELECT {', '.join(f'[{name}]' for name in INDEX_COLUMNS)} "  # noqa: S608 (constants)
-    "FROM core.review_index ORDER BY review_id"
+    "FROM core.review_index WHERE review_id % :readers = :part"
+)
+# Changes when any row of the index set does.
+_INDEX_STATE_SQL = (
+    "SELECT COUNT_BIG(*), CHECKSUM_AGG(CHECKSUM(review_id, fingerprint)) FROM core.review_index"
 )
 
 _PATCHES_SQL = """
@@ -103,6 +111,10 @@ class IndexTableMissingError(RuntimeError):
     """The database has no core.review_index yet (the nightly dbt stage builds it)."""
 
 
+class IndexChangedError(RuntimeError):
+    """core.review_index was rebuilt while a pull was reading it."""
+
+
 def _previous_run_id(data_dir: Path) -> int:
     state = data_dir / STATE_FILE
     if not state.exists():
@@ -116,9 +128,26 @@ def _read_chunked(engine: Engine, sql: str, params: dict[str, int]) -> pd.DataFr
     return pd.concat(chunks, ignore_index=True) if chunks else pd.DataFrame()
 
 
+def _read_index_part(engine: Engine, part: int) -> pd.DataFrame:
+    return _read_chunked(engine, _INDEX_SQL, {"readers": INDEX_READERS, "part": part})
+
+
+def _index_state(engine: Engine) -> tuple[int, int | None]:
+    with engine.connect() as connection:
+        rows, checksum = connection.execute(text(_INDEX_STATE_SQL)).one()
+    return int(rows), checksum
+
+
 def _read_index(engine: Engine) -> pd.DataFrame:
+    """The whole index set, read over several connections at once and checked to be one version of
+    it: they don't share a transaction, so a night could rebuild the table between two of them."""
     try:
-        index = _read_chunked(engine, _INDEX_SQL, {})
+        before = _index_state(engine)
+        with ThreadPoolExecutor(INDEX_READERS) as pool:
+            parts = list(
+                pool.map(lambda part: _read_index_part(engine, part), range(INDEX_READERS))
+            )
+        after = _index_state(engine)
     except (DBAPIError, pd.errors.DatabaseError) as error:  # pandas wraps the driver's error
         if "review_index" not in str(error):
             raise
@@ -126,7 +155,15 @@ def _read_index(engine: Engine) -> pd.DataFrame:
             "core.review_index isn't in the database yet: the nightly dbt stage builds it once "
             "Phase 3's Milestone A is deployed. Pull again after that night."
         ) from None
-    return index if not index.empty else pd.DataFrame(columns=list(INDEX_COLUMNS))
+    filled = [part for part in parts if not part.empty]
+    if before != after or before[0] != sum(len(part) for part in filled):
+        raise IndexChangedError(
+            "core.review_index changed while it was read (a night?): pull again. The previous "
+            "snapshot is as it was."
+        )
+    if not filled:
+        return pd.DataFrame(columns=list(INDEX_COLUMNS))
+    return pd.concat(filled, ignore_index=True).sort_values("review_id", ignore_index=True)
 
 
 def _merge(existing: pd.DataFrame | None, new: pd.DataFrame) -> pd.DataFrame:
@@ -233,11 +270,11 @@ def require_whole_history(snapshot: Snapshot, games: Iterable[Game]) -> None:
 
 
 def explain_pull_error(error: BaseException) -> str | None:
-    """A fix for the two failures a pull from a home machine meets, or None.
+    """A fix for the failures a pull from a home machine meets, or None.
 
     The firewall message carries Seif's home IP; it's never repeated (personal data).
     """
-    if isinstance(error, IndexTableMissingError):
+    if isinstance(error, IndexTableMissingError | IndexChangedError):
         return str(error)
     message = str(error)
     if "is not allowed to access the server" in message:
@@ -246,6 +283,8 @@ def explain_pull_error(error: BaseException) -> str | None:
             "Update the DEV_IP_ADDRESS secret in the GitHub environment 'production', run the "
             "infra workflow, then pull again."
         )
-    if any(marker in message for marker in ("DefaultAzureCredential", "AADSTS", "az login")):
+    if "Failed to invoke the Azure CLI" in message:
+        return "The Azure CLI didn't answer in time. Your sign-in is probably fine: pull again."
+    if any(marker in message for marker in ("AzureCliCredential", "AADSTS", "az login")):
         return "Azure sign-in failed: run `az login` (in the browser), then pull again."
     return None
