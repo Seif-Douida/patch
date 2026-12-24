@@ -31,15 +31,25 @@ from patchpulse.agent.report import Report, public_copy
 from patchpulse.agent.rules import (
     H1_NULL_BAND_PTS,
     H2_NEW_PLAYERS_PTS,
+    H3_RISE_PTS,
     H4_COMPOSITION_SHARE,
     H4_SMALL_PTS,
+    H5_BIG_PTS,
 )
 from patchpulse.agent.tools import Tools, Trace
 from patchpulse.causal.estimate import fingerprint as evidence_fingerprint
 from patchpulse.db import tables
 
 _NOT_FINGERPRINTED = frozenset({"get_game_overview"})  # whole-game totals: they move every night
-_THRESHOLDS = (H1_NULL_BAND_PTS, H2_NEW_PLAYERS_PTS, H4_COMPOSITION_SHARE, H4_SMALL_PTS, PLACEBO_P)
+_THRESHOLDS = (
+    H1_NULL_BAND_PTS,
+    H2_NEW_PLAYERS_PTS,
+    H3_RISE_PTS,
+    H4_COMPOSITION_SHARE,
+    H4_SMALL_PTS,
+    H5_BIG_PTS,
+    PLACEBO_P,
+)
 
 Key = tuple[str, int]
 

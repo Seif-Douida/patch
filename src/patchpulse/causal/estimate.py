@@ -7,16 +7,16 @@ For each bundle and each complete horizon (7 days; 14 when no other patch lands 
 - synthetic control for the positive share and volume, or a row saying why not (another patch of
   the game in its fit window, fewer than 5 qualifying comparison games, a twin that didn't track).
 
-Each row carries the flags (a sale or discount nearby, discounts unknown, a volume spike, binned
-days) and a fingerprint of exactly what it was computed from, so a row is recomputed only when its
-inputs change, or when EFFECTS_VERSION does.
+Each row carries the flags (a sale or discount nearby, discounts unknown, a volume spike, another
+update shortly before, binned days) and a fingerprint of exactly what it was computed from, so a
+row is recomputed only when its inputs change, or when EFFECTS_VERSION does.
 """
 
 from __future__ import annotations
 
 import hashlib
 import math
-from collections.abc import Callable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date, timedelta
 from enum import StrEnum
@@ -45,11 +45,13 @@ from patchpulse.causal.rules import (
 from patchpulse.causal.series import DailySeries
 from patchpulse.causal.synth import conformal_interval, placebo_p_value, synth_effect
 
-EFFECTS_VERSION = "e2"  # bump when the maths or a threshold changes: every row is recomputed
+EFFECTS_VERSION = "e3"  # bump when the maths or a threshold changes: every row is recomputed
 # e2 (22 Oct 2026): interrupted time series' interval calibrated on the game's own past.
+# e3 (24 Dec 2026): interrupted time series fitted on the days before only; close updates flagged.
 HORIZONS = (7, 14)
 SALE_WINDOW_DAYS = 3
 SPIKE_SDS = 3.0
+CLOSE_UPDATE_DAYS = 13  # an update this recent leaves the level before the patch on few days
 
 
 class Method(StrEnum):
@@ -156,7 +158,8 @@ def _arrays(series: DailySeries | None) -> tuple[object, ...]:
 
 
 def flags_for(bundle: Bundle, horizon: int, inputs: EffectInputs) -> frozenset[str]:
-    """The bundle's flags for a horizon: `confounded`, `discounts_unknown`, `volume_spike`."""
+    """The bundle's flags for a horizon: `confounded`, `discounts_unknown`, `volume_spike`,
+    `close_update`."""
     flags: set[str] = set()
     near = {
         bundle.start + timedelta(days=k) for k in range(-SALE_WINDOW_DAYS, SALE_WINDOW_DAYS + 1)
@@ -168,7 +171,15 @@ def flags_for(bundle: Bundle, horizon: int, inputs: EffectInputs) -> frozenset[s
     series = inputs.series.get(bundle.appid)
     if series is not None and volume_spike(series, bundle.start, horizon):
         flags.add("volume_spike")
+    if close_update([p.day for p in inputs.patches.get(bundle.appid, ())], bundle.start):
+        flags.add("close_update")
     return frozenset(flags)
+
+
+def close_update(patch_days: Iterable[date], start: date) -> bool:
+    """Another update of the game 1 to CLOSE_UPDATE_DAYS days before `start` (the last patch
+    counts, whichever bundle it belongs to). The benchmark tests such dates by themselves."""
+    return any(1 <= (start - day).days <= CLOSE_UPDATE_DAYS for day in patch_days)
 
 
 def volume_spike(series: DailySeries, start: date, horizon: int) -> bool:

@@ -11,10 +11,16 @@ from causal_fixtures import DONORS, FIRST, TREATED, steady, world
 
 from patchpulse.causal import benchmark
 from patchpulse.causal.benchmark import (
+    HELD_OUT_FROM,
+    SHAPES,
+    SHARE_EFFECTS,
     Choice,
     QuietWindow,
     Trial,
     choose_default,
+    close_update_trials,
+    close_verdict,
+    close_windows,
     inject,
     placebo_in_space,
     quiet_windows,
@@ -69,6 +75,24 @@ def test_injection_moves_the_share_by_the_effect_on_average() -> None:
     assert float(drop_ramp[6:].mean()) == pytest.approx(5.0, abs=0.2)
 
 
+def test_a_fading_effect_starts_whole_and_loses_a_third_in_a_day() -> None:
+    big = steady(TREATED, per_day=100_000, days=42)
+
+    faded = inject(big, at(28), -20.0, "fade", np.random.default_rng(0))
+
+    drop = 100 * (big.share() - faded.share())[28:]
+    assert float(drop[0]) == pytest.approx(20.0, abs=0.5)
+    assert float(drop[1]) == pytest.approx(20.0 * np.exp(-1 / 3), abs=0.5)
+    assert float(drop[13]) == pytest.approx(20.0 * np.exp(-13 / 3), abs=0.5)
+
+
+def test_the_benchmark_tries_rises_crashes_and_effects_that_fade() -> None:
+    # The first benchmark (Phase 4) stopped at -10 and tried no rise and nothing that fades: a
+    # 35-point drop fading within days went unseen in 5 windows of 6 (audit, 24 Dec 2026).
+    assert set(SHARE_EFFECTS) == {0.0, -2.0, -5.0, -10.0, 5.0, 10.0, -20.0, -35.0}
+    assert set(SHAPES) == {"step", "ramp", "fade"}
+
+
 def test_injection_keeps_totals() -> None:
     base = steady(TREATED, days=42)
 
@@ -117,13 +141,14 @@ def test_metrics_on_hand_made_trials() -> None:
 
     summary = summarise(trials)
 
-    hit = summary[("its", "positive_share", 14, "over 150", -5.0, "step")]
+    hit = summary[("its", "positive_share", 14, -5.0, "step")]
+    assert hit.truth == pytest.approx(-5.0)
     assert hit.bias == pytest.approx((1.0 - 2.0 + 0.0) / 3)
     assert hit.rmse == pytest.approx(np.sqrt((1 + 4 + 0) / 3))
     assert hit.coverage == pytest.approx(2 / 3)
     assert hit.power == pytest.approx(2 / 3)
     assert hit.fpr is None
-    none = summary[("its", "positive_share", 14, "over 150", 0.0, "step")]
+    none = summary[("its", "positive_share", 14, 0.0, "step")]
     assert none.fpr == pytest.approx(0.5)
     assert none.power is None
     assert (hit.n, none.n) == (3, 2)
@@ -200,6 +225,114 @@ def test_trials_cover_each_cell_and_method() -> None:
     assert {t.truth for t in trials if t.effect_pts == -5.0} == {-5.0}
 
 
+def small_run(**kwargs: object) -> list[Trial]:
+    inputs = world()
+    settings: dict[str, object] = {
+        "sale_days": frozenset(),
+        "effects": (0.0, -5.0),
+        "shapes": ("step", "fade"),
+        "per_cell": 2,
+        "seed": 7,
+        "horizons": (7, 14),
+        "outcomes": ("positive_share",),
+    }
+    return run_trials(
+        [QuietWindow(TREATED, at(110)), QuietWindow(TREATED, at(115))],
+        {TREATED: inputs.series[TREATED]},
+        inputs.donors,
+        {a: inputs.games[a].genres for a in [*DONORS, TREATED]},
+        {},
+        **(settings | kwargs),  # type: ignore[arg-type]
+    )
+
+
+def test_no_effect_has_no_shape_but_as_many_trials_as_the_others() -> None:
+    trials = [t for t in small_run() if t.method == "its" and t.horizon == 14]
+
+    assert {(t.effect_pts, t.shape) for t in trials} == {
+        (0.0, "none"),
+        (-5.0, "step"),
+        (-5.0, "fade"),
+    }
+    assert sum(t.effect_pts == 0 for t in trials) == 4  # 2 a cell, for two shapes
+
+
+def test_the_trials_are_the_same_in_several_processes() -> None:
+    alone = small_run()
+
+    assert small_run(processes=2) == alone
+    assert small_run(seed=8) != alone
+
+
+def test_the_truth_stops_where_the_share_does() -> None:
+    # A game at 20% positive can't lose 35 points: the truth is what was taken away.
+    inputs = world()
+    poor = steady(TREATED, share=0.2, per_day=400, seed=1)
+
+    trials = run_trials(
+        [QuietWindow(TREATED, at(110))],
+        {TREATED: poor},
+        inputs.donors,
+        {a: inputs.games[a].genres for a in [*DONORS, TREATED]},
+        {},
+        sale_days=frozenset(),
+        effects=(-35.0,),
+        shapes=("step",),
+        per_cell=1,
+        seed=1,
+        horizons=(14,),
+        outcomes=("positive_share",),
+    )
+
+    start = poor.index_of(at(110))
+    before = 100 * float(poor.share()[start : start + 14].mean())
+    assert [t.truth for t in trials] == pytest.approx([-before, -before])
+
+
+def test_close_windows_are_quiet_dates_soon_after_an_update() -> None:
+    series = {TREATED: steady(TREATED, days=200)}
+    patches = {TREATED: [at(100), at(105), at(150)]}  # 100 and 105 are one bundle
+
+    starts = {w.start for w in close_windows(series, patches, frozenset({at(190)}))}
+
+    assert at(104) not in starts  # an update follows within its 14 days
+    assert at(106) not in starts  # within a week of the bundle's start it would join it
+    assert {at(107), at(118)} <= starts  # 2 and 13 days after the last update
+    assert at(119) not in starts  # 14 days after
+    assert at(156) not in starts
+    assert at(157) in starts
+    assert at(137) not in starts  # the update on day 150 falls in its 14 days
+    assert not any(s >= at(177) for s in starts)  # the sale on day 190
+    assert starts == {at(d) for d in [*range(107, 119), *range(157, 164)]}
+
+
+def test_a_close_window_is_estimated_as_the_site_does() -> None:
+    inputs = world()
+    series = inputs.series[TREATED]
+    patches = {TREATED: [at(121)]}  # 9 days before: synthetic control can't be fitted
+
+    trials = close_update_trials(
+        [QuietWindow(TREATED, at(130))],
+        {TREATED: series},
+        inputs.donors,
+        {a: inputs.games[a].genres for a in [*DONORS, TREATED]},
+        patches,
+        sale_days=frozenset(),
+        count=1,
+        seed=1,
+        horizons=(14,),
+    )
+
+    served = calibrated_its_effect(
+        series, at(130), 14, [at(121)], "share", busy_days=frozenset({at(121)})
+    )
+    assert isinstance(served, ItsResult)
+    its, synth = sorted(trials, key=lambda t: t.method)
+    assert (its.estimate, its.lo90, its.hi90) == (served.effect, served.lo90, served.hi90)
+    assert (synth.estimate, synth.fallback) == (its.estimate, True)
+    assert (its.effect_pts, its.shape) == (0.0, "none")
+
+
 def test_benchmark_serves_the_calibrated_interval() -> None:
     inputs = world()
     series = inputs.series[TREATED]
@@ -229,7 +362,7 @@ def test_benchmark_serves_the_calibrated_interval() -> None:
 def test_benchmark_steps_at_earlier_bundles_as_the_nightly_estimates_do() -> None:
     inputs = world()
     series = inputs.series[TREATED]
-    patches = [at(80), at(83)]  # one bundle (within 7 days) inside the 56-day pre-period
+    patches = [at(110), at(113)]  # one bundle (within 7 days) inside the 28 days before
 
     trials = run_trials(
         [QuietWindow(TREATED, at(130))],
@@ -247,7 +380,7 @@ def test_benchmark_steps_at_earlier_bundles_as_the_nightly_estimates_do() -> Non
     )
 
     busy = frozenset(patches)
-    served = calibrated_its_effect(series, at(130), 14, [at(80)], "share", busy_days=busy)
+    served = calibrated_its_effect(series, at(130), 14, [at(110)], "share", busy_days=busy)
     per_patch = calibrated_its_effect(series, at(130), 14, patches, "share", busy_days=busy)
     assert isinstance(served, ItsResult)
     assert isinstance(per_patch, ItsResult)
@@ -327,9 +460,9 @@ def test_report_states_the_rule_and_the_limitations() -> None:
     )
 
     report = render_benchmark_report(
-        summarise(trials),
         choose_default(trials),
         trials,
+        [],
         [],
         {"seed": 7, "per_cell": 20, "data_version": 15, "effects_version": "e1"},
     )
@@ -351,9 +484,7 @@ def test_report_splits_the_metrics_by_volume_spike() -> None:
     ]
     trials = calm + spiky
 
-    report = render_benchmark_report(
-        summarise(trials), choose_default(trials), trials, [], {"seed": 7}
-    )
+    report = render_benchmark_report(choose_default(trials), trials, [], [], {"seed": 7})
 
     assert "## Windows with a volume spike" in report
     assert "50% of the trials" in report
@@ -405,14 +536,67 @@ def test_report_compares_the_methods_on_the_same_trials() -> None:
     ]
     trials = its + calibrated("synth", miss=2, alarms=1, error=0.5)
 
-    report = render_benchmark_report(
-        summarise(trials), choose_default(trials), trials, [], {"seed": 7}
-    )
+    report = render_benchmark_report(choose_default(trials), trials, [], [], {"seed": 7})
 
     assert "## Both methods on the same trials" in report
     assert "36 positive-share trials where both methods had an estimate" in report
     assert "| its | 36 | 100% | 5% | 1.00 |" in report
     assert "| synth | 36 | 100% | 5% | 0.50 |" in report  # 90% coverage on its own 40
+
+
+def test_report_shows_the_trials_only_synthetic_control_can_estimate() -> None:
+    # What a game with a short history is served when interrupted time series is the default.
+    no_history = {0, 2, 20, 1, 3}  # three trials at -5, the first a miss; two at 0, one an alarm
+    its = [
+        replace(t, estimate=None, lo90=None, hi90=None) if t.pair in no_history else t
+        for t in calibrated("its", miss=2, alarms=1, error=1.0)
+    ]
+    trials = its + calibrated("synth", miss=1, alarms=1, error=0.5)
+
+    report = render_benchmark_report(choose_default(trials), trials, [], [], {"seed": 7})
+
+    section = report.split("## Where only synthetic control has a range")[1].split("\n## ")[0]
+    assert "| 5 | 67% | 50% | 0.50 |" in section
+
+
+def test_close_verdict_needs_twenty_trials_and_ten_percent() -> None:
+    def at_zero(n: int, alarms: int, method: str = "synth") -> list[Trial]:
+        bounds = [(0.2, 0.9) if i < alarms else (-1.0, 1.0) for i in range(n)]
+        return [trial(method, 0.0, 0.5, lo, hi, shape="none") for lo, hi in bounds]
+
+    assert close_verdict(at_zero(20, 2) + at_zero(5, 5, "its"), "synth").allowed
+    assert not close_verdict(at_zero(20, 3), "synth").allowed
+    assert not close_verdict(at_zero(19, 0), "synth").allowed
+    assert not close_verdict([], "synth").allowed
+
+
+def test_report_says_whether_close_updates_may_be_credited() -> None:
+    trials = calibrated("its", miss=2, alarms=1, error=1.0)
+    close = [t for t in calibrated("its", miss=0, alarms=3, error=1.0) if t.effect_pts == 0]
+
+    report = render_benchmark_report(choose_default(trials), trials, [], close, {"seed": 7})
+
+    assert "## Soon after another update" in report
+    assert (
+        "Causal wording on an update that came 1 to 13 days after another: blocked. The default "
+        "method raised false alarms on 15% of 20 trials (allowed: at most 10% over at least 20 "
+        "trials)." in report
+    )
+
+
+def test_report_shows_the_windows_no_design_was_chosen_on() -> None:
+    old = calibrated("its", miss=2, alarms=1, error=1.0)
+    new = [
+        replace(t, start=HELD_OUT_FROM, pair=t.pair + 100)
+        for t in calibrated("its", miss=4, alarms=2, error=2.0)
+    ]
+    trials = old + new
+
+    report = render_benchmark_report(choose_default(trials), trials, [], [], {"seed": 7})
+
+    assert "## Windows no design was chosen on" in report
+    assert "| before 1 April 2026 | its | 40 | 90% | 5% | 1.00 |" in report
+    assert "| from 1 April 2026 | its | 40 | 80% | 10% | 2.00 |" in report
 
 
 def test_spike_verdict_needs_twenty_trials_and_ten_percent() -> None:

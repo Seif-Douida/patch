@@ -10,10 +10,12 @@ All must hold, checked in this order; `blocked_by` names the first that fails:
    benchmark measured, the positive share of all reviews (`not_validated`);
 5. no Steam sale or game discount within 3 days of the bundle's start (`confounded`);
 6. a volume spike only when the benchmark's spike verdict allows it (`volume_spike`);
-7. no supported review bomb (H3) in the window: the estimate can't tell it apart from the patch
+7. another update 1 to 13 days before only when the benchmark's verdict on such dates allows it
+   (`close_update`; ADR-007 amendment 2);
+8. no supported review bomb (H3) in the window: the estimate can't tell it apart from the patch
    (`review_bomb`; Seif, 3 Nov 2026, after Cities: Skylines II's 1.6.2f1 report).
-An allowed estimate on a spike window carries SPIKE_CAVEAT; one from before discounts were tracked
-carries DISCOUNTS_NOTE.
+An allowed estimate on a spike window carries SPIKE_CAVEAT, one soon after another update
+CLOSE_CAVEAT, and one from before discounts were tracked DISCOUNTS_NOTE.
 """
 
 from __future__ import annotations
@@ -33,6 +35,7 @@ PLACEBO_FAILED = "placebo_failed"
 NOT_VALIDATED = "not_validated"
 CONFOUNDED = "confounded"
 VOLUME_SPIKE = "volume_spike"
+CLOSE_UPDATE = "close_update"
 REVIEW_BOMB = "review_bomb"
 BLOCKERS = (
     NO_ESTIMATE,
@@ -41,12 +44,17 @@ BLOCKERS = (
     NOT_VALIDATED,
     CONFOUNDED,
     VOLUME_SPIKE,
+    CLOSE_UPDATE,
     REVIEW_BOMB,
 )
 
 SPIKE_CAVEAT = (
     "Reviews came in a burst during this window; on such windows the method raised false alarms "
     "at most 10% of the time in its benchmark."
+)
+CLOSE_CAVEAT = (
+    "Another update came out less than 14 days before; on such dates the method raised false "
+    "alarms at most 10% of the time in its benchmark."
 )
 DISCOUNTS_NOTE = (
     "The game's discounts weren't tracked at the time, so a price change can't be ruled out."
@@ -73,6 +81,8 @@ def _blocker(row: StoredEstimate, config: CausalConfig, review_bomb: bool) -> st
         return CONFOUNDED
     if "volume_spike" in row.flags and not config.spike_causal_ok:
         return VOLUME_SPIKE
+    if "close_update" in row.flags and not config.close_causal_ok:
+        return CLOSE_UPDATE
     if review_bomb:
         return REVIEW_BOMB
     return None
@@ -85,7 +95,11 @@ def causal_gate(row: StoredEstimate, config: CausalConfig, *, review_bomb: bool 
         return Gate(allowed=False, caveat=None, blocked_by=blocker)
     caveats = [
         text
-        for flag, text in (("volume_spike", SPIKE_CAVEAT), ("discounts_unknown", DISCOUNTS_NOTE))
+        for flag, text in (
+            ("volume_spike", SPIKE_CAVEAT),
+            ("close_update", CLOSE_CAVEAT),
+            ("discounts_unknown", DISCOUNTS_NOTE),
+        )
         if flag in row.flags
     ]
     return Gate(allowed=True, caveat=" ".join(caveats) or None, blocked_by=None)

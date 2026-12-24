@@ -30,19 +30,22 @@ import pandas as pd
 from mlflow.exceptions import MlflowException
 
 from patchpulse.causal.benchmark import (
+    SHAPES,
     choose_default,
+    close_update_trials,
+    close_verdict,
+    close_windows,
     placebo_in_space,
     quiet_windows,
     render_benchmark_report,
     run_trials,
     spike_verdict,
-    summarise,
 )
 from patchpulse.causal.config import CAUSAL_CONFIG_PATH, CausalConfig, write_causal_config
 from patchpulse.causal.estimate import EFFECTS_VERSION
 from patchpulse.causal.series import DailySeries, from_counts
 from patchpulse.config import LabSettings
-from patchpulse.ingest.games import GAMES_FILE, load_games
+from patchpulse.ingest.games import GAMES_FILE, Role, load_games
 from patchpulse.models.tracking import tracking_run, use_tracking
 
 log = logging.getLogger("patchpulse.causal")
@@ -51,6 +54,7 @@ SEED_PATH = Path("dbt/seeds/donor_daily_counts.csv")
 CALENDAR_PATH = Path("dbt/seeds/steam_sale_calendar.csv")
 REPORT_PATH = Path("reports/causal/benchmark.md")
 DRY_RUN_REPORT = "causal-benchmark-dry-run.md"
+PER_CELL = 200
 DRY_RUN_PER_CELL = 20
 EXPERIMENT = "causal"
 
@@ -117,10 +121,12 @@ def sale_days(path: Path) -> frozenset[date]:
     return frozenset(days)
 
 
-def run_benchmark(paths: BenchmarkPaths, *, per_cell: int, seed: int, dry_run: bool) -> int:
+def run_benchmark(
+    paths: BenchmarkPaths, *, per_cell: int, seed: int, dry_run: bool, processes: int = 1
+) -> int:
     began = time.monotonic()
     if not dry_run:
-        # The trials take over an hour: a missing setting or a refused login fails now.
+        # The trials take long: a missing setting or a refused login fails now.
         use_tracking()
         mlflow.set_experiment(EXPERIMENT)
     games = load_games(paths.games)
@@ -147,12 +153,39 @@ def run_benchmark(paths: BenchmarkPaths, *, per_cell: int, seed: int, dry_run: b
     if not windows:
         log.error("no quiet windows in the snapshot")
         return 1
+    # As the nightly estimates choose them: a game of role `tracked` is shown, never compared with.
+    compared = donors | {g.appid: series[g.appid] for g in games if g.role is Role.BOTH}
     trials = run_trials(
-        windows, series, donors, groups, patch_days, sale_days=sales, per_cell=per_cell, seed=seed
+        windows,
+        series,
+        compared,
+        groups,
+        patch_days,
+        sale_days=sales,
+        per_cell=per_cell,
+        seed=seed,
+        processes=processes,
+    )
+    close = close_update_trials(
+        close_windows(series, patch_days, sales),
+        series,
+        compared,
+        groups,
+        patch_days,
+        sale_days=sales,
+        count=per_cell * len(SHAPES),  # as many as at an injected 0
+        seed=seed,
+        processes=processes,
     )
     tracked_dates = sorted({d for a in tracked for d in patch_days.get(a, [])})
     placebos = placebo_in_space(
-        donors, tracked_dates, groups, patch_days, seed=seed, sale_days=sales
+        donors,
+        tracked_dates,
+        groups,
+        patch_days,
+        seed=seed,
+        sale_days=sales,
+        processes=processes,
     )
     choice = choose_default(trials)
     state = json.loads((paths.data_dir / "pull_state.json").read_text(encoding="utf-8"))
@@ -166,13 +199,14 @@ def run_benchmark(paths: BenchmarkPaths, *, per_cell: int, seed: int, dry_run: b
         "quiet windows": len(windows),
         "dry run": dry_run,
     }
-    report = render_benchmark_report(summarise(trials), choice, trials, placebos, meta)
+    report = render_benchmark_report(choice, trials, placebos, close, meta)
     target = paths.data_dir / DRY_RUN_REPORT if dry_run else paths.report
     target.parent.mkdir(parents=True, exist_ok=True)
     target.write_text(report, encoding="utf-8", newline="\n")  # as git stores it: the config's hash
     log.info(
-        "benchmark: %d trials, %d placebos, default %s (%s) in %.0f s; report %s",
+        "benchmark: %d trials, %d close updates, %d placebos, default %s (%s) in %.0f s; report %s",
         len(trials),
+        len(close),
         len(placebos),
         choice.method,
         choice.reason,
@@ -189,6 +223,7 @@ def run_benchmark(paths: BenchmarkPaths, *, per_cell: int, seed: int, dry_run: b
             hashlib.sha256(target.read_bytes()).hexdigest(),
             validated=choice.validated,
             spike_causal_ok=spike_verdict(trials, choice.method).allowed,
+            close_causal_ok=close_verdict(close, choice.method).allowed,
         ),
         paths.config,
     )
@@ -219,8 +254,11 @@ def register(commands: argparse._SubParsersAction[argparse.ArgumentParser]) -> N
     benchmark = causal.add_parser(
         "benchmark", help="injected effects on quiet windows; the default method (ADR-007)"
     )
-    benchmark.add_argument("--per-cell", type=int, default=200)
+    benchmark.add_argument("--per-cell", type=int, help=f"{PER_CELL} unless --dry-run")
     benchmark.add_argument("--seed", type=int, default=20261021)
+    benchmark.add_argument(
+        "--processes", type=int, default=4, help="at the same time; the results don't depend on it"
+    )
     benchmark.add_argument(
         "--dry-run",
         action="store_true",
@@ -229,12 +267,10 @@ def register(commands: argparse._SubParsersAction[argparse.ArgumentParser]) -> N
 
 
 def run(args: argparse.Namespace, settings: LabSettings) -> int:
-    per_cell = args.per_cell
-    if args.dry_run and per_cell == 200:
-        per_cell = DRY_RUN_PER_CELL
     return run_benchmark(
         BenchmarkPaths(data_dir=settings.data_dir),
-        per_cell=per_cell,
+        per_cell=args.per_cell or (DRY_RUN_PER_CELL if args.dry_run else PER_CELL),
         seed=args.seed,
         dry_run=args.dry_run,
+        processes=args.processes,
     )

@@ -282,6 +282,26 @@ def test_rise_and_fall_words_must_agree_with_the_change() -> None:
     assert withheld_rules(checked) == ["V2", "V2"]
 
 
+def test_new_players_share_isnt_a_positive_share() -> None:
+    # "negative" in the sentence turns the direction of the positive share, not of this one.
+    run = Run()
+    split = run.tools.decompose_change(GAME, WINDOW, BASELINE)
+    change = split["new_players_change"]
+    assert change > 0
+    call = run.trace.calls[-1].call_id
+
+    kept = run.verify(
+        claim("New players' share rose as reviews turned negative.", value=change, call=call,
+              path="new_players_change")
+    )  # fmt: skip
+    wrong = run.verify(
+        claim("New players' share fell.", value=change, call=call, path="new_players_change")
+    )
+
+    assert [c.claim_id for c in kept.claims] == ["c1"]
+    assert wrong.claims == []
+
+
 def test_labels_are_not_values() -> None:
     """Horizons, playtime groups and patch versions name things; the rehearsal's summaries and
     claims use them, and V6 replaced half the summaries for it."""
@@ -333,6 +353,11 @@ BLOCKED_ROWS = {
     "confounded": (replace(estimate(7, "its", -9.0), flags=frozenset({"confounded"})), True, "its"),
     "volume_spike": (
         replace(estimate(7, "its", -9.0), flags=frozenset({"volume_spike"})),
+        True,
+        "its",
+    ),
+    "close_update": (
+        replace(estimate(7, "its", -9.0), flags=frozenset({"close_update"})),
         True,
         "its",
     ),
@@ -714,6 +739,7 @@ def test_a_who_reviewed_figure_is_based_on_the_reviews_it_splits() -> None:
 
     assert basis("composition") == basis("total") == both
     assert basis("intervals.composition[0]") == both
+    assert basis("new_players_change") == basis("intervals.new_players_change[1]") == both
     assert basis(f"buckets.{bucket}.window_share") == counts["window_reviews"]
     assert basis(f"buckets.{bucket}.baseline_share") == counts["baseline_reviews"]
     assert basis(f"buckets.{bucket}.window_mix") == split["window_reviews"]

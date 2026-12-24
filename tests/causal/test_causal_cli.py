@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+import argparse
 import hashlib
 import json
 import os
 from contextlib import nullcontext
 from datetime import date, timedelta
+from functools import partial
 from pathlib import Path
 
 import mlflow
@@ -17,7 +19,7 @@ from mlflow.exceptions import MlflowException
 from mlflow.protos.databricks_pb2 import INVALID_PARAMETER_VALUE
 
 from patchpulse.causal import cli as causal_cli
-from patchpulse.causal.benchmark import Choice, SpikeVerdict
+from patchpulse.causal.benchmark import Choice, Verdict, run_trials
 from patchpulse.causal.cli import (
     BenchmarkPaths,
     run_benchmark,
@@ -25,6 +27,7 @@ from patchpulse.causal.cli import (
     series_from_seed,
 )
 from patchpulse.causal.config import CausalConfig, read_causal_config, write_causal_config
+from patchpulse.config import LabSettings
 from patchpulse.models.tracking import TrackingError
 
 FIRST = date(2026, 3, 2)
@@ -91,11 +94,14 @@ def test_the_config_round_trips(tmp_path: Path) -> None:
     )
 
     unset = read_causal_config(path)
-    written = CausalConfig("synth", "e1", "ab" * 32, validated=True, spike_causal_ok=True)
+    written = CausalConfig(
+        "synth", "e1", "ab" * 32, validated=True, spike_causal_ok=True, close_causal_ok=True
+    )
     write_causal_config(written, path)
 
     assert (unset.default_method, unset.benchmarked, unset.validated) == ("its", False, False)
     assert unset.spike_causal_ok is False  # blocked until the real run says otherwise
+    assert unset.close_causal_ok is False
     assert read_causal_config(path) == written
     assert read_causal_config(path).benchmarked
 
@@ -150,6 +156,34 @@ def toy_data(tmp_path: Path) -> BenchmarkPaths:
     )
 
 
+@pytest.mark.parametrize(
+    ("given", "per_cell", "dry"),
+    [
+        ([], 200, False),
+        (["--dry-run"], 20, True),
+        (["--dry-run", "--per-cell", "200"], 200, True),  # it silently ran 20
+    ],
+)
+def test_the_command_runs_the_trials_it_is_asked_for(
+    given: list[str], per_cell: int, dry: bool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    parser = argparse.ArgumentParser()
+    causal_cli.register(parser.add_subparsers())
+    asked: dict[str, object] = {}
+    monkeypatch.setattr(causal_cli, "run_benchmark", lambda _, **kwargs: asked.update(kwargs) or 0)
+
+    causal_cli.run(parser.parse_args(["causal", "benchmark", *given]), LabSettings())
+
+    assert (asked["per_cell"], asked["dry_run"], asked["processes"]) == (per_cell, dry, 4)
+
+
+@pytest.fixture
+def few_trials(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Real trials, on a short list of effects: for the tests of what the run writes."""
+    short = partial(run_trials, effects=(0.0, -5.0), volume_effects=(0.0,), shapes=("step",))
+    monkeypatch.setattr(causal_cli, "run_trials", short)
+
+
 def test_dry_run_writes_only_local_files(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     paths = toy_data(tmp_path)
 
@@ -168,6 +202,7 @@ def test_dry_run_writes_only_local_files(tmp_path: Path, monkeypatch: pytest.Mon
     assert "Default method:" in report
 
 
+@pytest.mark.usefixtures("few_trials")
 def test_report_has_no_review_text(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     paths = toy_data(tmp_path)
     monkeypatch.setattr(causal_cli, "tracking_run", None)
@@ -185,6 +220,7 @@ def local_mlflow(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     return tmp_path
 
 
+@pytest.mark.usefixtures("few_trials")
 def test_the_real_run_records_an_unvalidated_default(
     local_mlflow: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -203,31 +239,73 @@ def test_the_real_run_records_an_unvalidated_default(
     assert (config.default_method, config.benchmarked, config.validated) == ("its", True, False)
 
 
-def test_the_real_run_records_the_spike_verdict(
+@pytest.mark.usefixtures("few_trials")
+def test_the_real_run_records_both_verdicts(
     local_mlflow: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    # Phase 5's V4 (Seif's option C): causal wording on spike windows follows the benchmark.
+    # Phase 5's V4 (Seif's option C): causal wording on spike windows follows the benchmark, and
+    # so does an update soon after another (ADR-007 amendment 2).
     paths = toy_data(local_mlflow)
     asked: list[str] = []
 
-    def verdict(trials: object, method: str) -> SpikeVerdict:
-        asked.append(method)
-        return SpikeVerdict(trials=24, false_alarms=0.0833, allowed=True)
+    def spike(trials: object, method: str) -> Verdict:
+        asked.append(f"spike {method}")
+        return Verdict(trials=24, false_alarms=0.0833, allowed=True)
+
+    def close(trials: object, method: str) -> Verdict:
+        asked.append(f"close {method}")
+        return Verdict(trials=24, false_alarms=0.125, allowed=False)
 
     monkeypatch.setattr(
         causal_cli, "choose_default", lambda trials: Choice("synth", True, "eligible: synth", {})
     )
-    monkeypatch.setattr(causal_cli, "spike_verdict", verdict)
+    monkeypatch.setattr(causal_cli, "spike_verdict", spike)
+    monkeypatch.setattr(causal_cli, "close_verdict", close)
     monkeypatch.setattr(causal_cli, "tracking_run", lambda *args, **kwargs: nullcontext())
     monkeypatch.setattr("mlflow.log_metrics", lambda *args, **kwargs: None)
     monkeypatch.setattr("mlflow.log_artifact", lambda *args, **kwargs: None)
 
     assert run_benchmark(paths, per_cell=1, seed=3, dry_run=False) == 0
 
-    assert asked == ["synth"]
+    assert asked == ["spike synth", "close synth"]
     assert read_causal_config(paths.config).spike_causal_ok is True
+    assert read_causal_config(paths.config).close_causal_ok is False
 
 
+def test_a_game_only_shown_is_tried_but_never_compared_with(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # As the nightly estimates do: role `tracked` games are shown, never comparison games.
+    paths = toy_data(tmp_path)
+    listed = paths.games.read_text(encoding="utf-8")
+    second = "{appid: 2, name: G2, genres: [Action], role: both"
+    assert second in listed
+    paths.games.write_text(
+        listed.replace(second, second.replace("both", "tracked")), encoding="utf-8"
+    )
+    seen: dict[str, set[int]] = {}
+
+    def trials(
+        windows: object,
+        series: dict[int, object],
+        donors: dict[int, object],
+        *_: object,
+        **__: object,
+    ) -> list[object]:
+        seen["tried"], seen["compared"] = set(series), set(donors)
+        return []
+
+    monkeypatch.setattr(causal_cli, "run_trials", trials)
+    monkeypatch.setattr(causal_cli, "placebo_in_space", lambda *args, **kwargs: [])
+    monkeypatch.setattr(causal_cli, "close_update_trials", lambda *args, **kwargs: [])
+
+    run_benchmark(paths, per_cell=1, seed=3, dry_run=True)
+
+    assert seen["tried"] == {1, 2}
+    assert seen["compared"] == {1, *range(101, 107)}
+
+
+@pytest.mark.usefixtures("few_trials")
 def test_the_real_run_logs_to_mlflow(local_mlflow: Path) -> None:
     # The 31 Oct final run failed here: the report's labels went to MLflow as param names, and
     # MLflow refuses brackets in names. A local store runs MLflow's own name check.
@@ -244,6 +322,7 @@ def test_the_real_run_logs_to_mlflow(local_mlflow: Path) -> None:
     assert artifacts == ["benchmark.md"]
 
 
+@pytest.mark.usefixtures("few_trials")
 def test_the_config_hashes_the_report_as_git_stores_it(local_mlflow: Path) -> None:
     # Git stores LF (.gitattributes): a report written with Windows line ends would be committed
     # with a different hash than the config records.
@@ -277,6 +356,7 @@ def test_the_real_run_needs_mlflow_before_any_trial(
     assert not paths.report.exists()
 
 
+@pytest.mark.usefixtures("few_trials")
 def test_the_config_is_written_when_mlflow_logging_fails(
     local_mlflow: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

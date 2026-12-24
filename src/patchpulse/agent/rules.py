@@ -4,7 +4,9 @@ never by the model. Each result names the rule that set it and the values it rea
 The thresholds are below, each with its reason; Seif reviews them before the first acceptance run,
 and after Phase 6 has graded the golden set they change only through a ledgered ruling with a
 re-run (the discipline of ADR-007). Intervals are 90%; changes are in percentage points, window
-against baseline.
+against baseline. The change in the positive share, its parts and new players' share are judged
+against the game's own past weeks (ADR-029); an explanation needs a change to explain, so H2 and
+H4 aren't supported unless the positive share clearly moved.
 """
 
 from __future__ import annotations
@@ -16,7 +18,7 @@ from typing import Any, Literal
 from pydantic import BaseModel, ConfigDict
 
 from patchpulse.agent.gate import causal_gate
-from patchpulse.agent.tools import newcombe
+from patchpulse.agent.tools import NEW_PLAYERS_CHANGE
 from patchpulse.causal.config import CausalConfig
 from patchpulse.causal.store import StoredEstimate
 from patchpulse.labeling.taxonomy import NO_REASON
@@ -39,6 +41,9 @@ H3_RISE_PTS = 15.0
 H4_COMPOSITION_SHARE = 0.5
 # H4: a composition part under 1 point is too small to matter for the share.
 H4_SMALL_PTS = 1.0
+# H5: a change of 8 points or more isn't called an ordinary week's only because the game swings too
+# much to tell: 3% of quiet weeks move that far (before April 2026, a week against four).
+H5_BIG_PTS = 8.0
 
 Status = Literal["supported", "rejected", "inconclusive"]
 Evidence = dict[str, float | bool | None]
@@ -118,19 +123,10 @@ def _h1(evidence: CoreEvidence, config: CausalConfig, h3: HypothesisResult) -> H
     return HypothesisResult(code="H1", status=status, rule=rule, evidence=values)
 
 
-def _new_players(evidence: CoreEvidence) -> tuple[float | None, float | None, float | None]:
-    """The change in new players' share (points) and its interval."""
-    w, b = evidence.window, evidence.baseline
-    interval = newcombe(w["new_players"], w["reviews"], b["new_players"], b["reviews"])
-    if interval is None:
-        return None, None, None
-    change = 100 * (w["new_players"] / w["reviews"] - b["new_players"] / b["reviews"])
-    return round(change, 2), round(100 * interval[0], 2), round(100 * interval[1], 2)
-
-
 def _h2(evidence: CoreEvidence) -> HypothesisResult:
     near = evidence.near_start
-    change, lo, hi = _new_players(evidence)
+    change = _value(evidence.decomposition, NEW_PLAYERS_CHANGE)
+    lo, hi = _interval(evidence.decomposition, NEW_PLAYERS_CHANGE)
     comp_lo, comp_hi = _interval(evidence.decomposition, "composition")
     values: Evidence = {
         "sale_days": near["sale_days"],
@@ -147,13 +143,18 @@ def _h2(evidence: CoreEvidence) -> HypothesisResult:
         change is not None and lo is not None and change >= H2_NEW_PLAYERS_PTS and lo > 0
     )
     mix_moved = new_players_up or _excludes_zero(comp_lo, comp_hi) is True
+    share_moved = _excludes_zero(*_interval(evidence.decomposition, "total"))
     status: Status
-    if on_sale and mix_moved:
-        status, rule = "supported", "H2.sale_and_mix"
-    elif not on_sale and near["price_unknown_days"] == 0:
+    if not on_sale and near["price_unknown_days"] == 0:
         status, rule = "rejected", "H2.no_sale"
     elif not on_sale:
         status, rule = "inconclusive", "H2.discounts_unknown"
+    elif share_moved is None:
+        status, rule = "inconclusive", "H2.unknown_change"
+    elif not share_moved:
+        status, rule = "inconclusive", "H2.no_change"
+    elif mix_moved:
+        status, rule = "supported", "H2.sale_and_mix"
     else:
         status, rule = "inconclusive", "H2.mix_steady"
     return HypothesisResult(code="H2", status=status, rule=rule, evidence=values)
@@ -193,16 +194,24 @@ def _h4(evidence: CoreEvidence, h2: HypothesisResult) -> HypothesisResult:
         "total_change": total,
         "h2_supported": h2_supported,
     }
+    mix_moved = _excludes_zero(lo, hi)
+    share_moved = _excludes_zero(*_interval(evidence.decomposition, "total"))
     status: Status
     if composition is None or total is None:
         status, rule = "inconclusive", "H4.no_decomposition"
-    elif _excludes_zero(lo, hi) and abs(composition) >= H4_COMPOSITION_SHARE * abs(total):
+    elif mix_moved is None or share_moved is None:
+        status, rule = "inconclusive", "H4.unknown_change"
+    elif not mix_moved and abs(composition) < H4_SMALL_PTS:
+        status, rule = "rejected", "H4.composition_small"
+    elif not share_moved:
+        status, rule = "inconclusive", "H4.no_change"
+    elif mix_moved and composition * total < 0:
+        status, rule = "rejected", "H4.opposite"
+    elif mix_moved and abs(composition) >= H4_COMPOSITION_SHARE * abs(total):
         if h2_supported:
             status, rule = "inconclusive", "H4.explained_by_price"
         else:
             status, rule = "supported", "H4.composition_large"
-    elif not _excludes_zero(lo, hi) and abs(composition) < H4_SMALL_PTS:
-        status, rule = "rejected", "H4.composition_small"
     else:
         status, rule = "inconclusive", "H4.otherwise"
     return HypothesisResult(code="H4", status=status, rule=rule, evidence=values)
@@ -212,12 +221,13 @@ def _h5(evidence: CoreEvidence, others: list[HypothesisResult]) -> HypothesisRes
     row = evidence.estimate
     effect_lo = None if row is None else row.lo90
     effect_hi = None if row is None else row.hi90
+    total = _value(evidence.decomposition, "total")
     total_lo, total_hi = _interval(evidence.decomposition, "total")
     other_supported = any(r.status == "supported" for r in others)
     values: Evidence = {
         "effect_lo90": effect_lo,
         "effect_hi90": effect_hi,
-        "total_change": _value(evidence.decomposition, "total"),
+        "total_change": total,
         "total_lo90": total_lo,
         "total_hi90": total_hi,
         "other_supported": other_supported,
@@ -231,6 +241,8 @@ def _h5(evidence: CoreEvidence, others: list[HypothesisResult]) -> HypothesisRes
         status, rule = "inconclusive", "H5.unknown"
     elif other_supported:
         status, rule = "inconclusive", "H5.other_explanation"
+    elif total is not None and abs(total) >= H5_BIG_PTS:
+        status, rule = "inconclusive", "H5.big_change"
     else:
         status, rule = "supported", "H5.no_change"
     return HypothesisResult(code="H5", status=status, rule=rule, evidence=values)

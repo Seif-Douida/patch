@@ -91,7 +91,6 @@ def _served(game: GameData, bundle_id: str, method: str) -> StoredEstimate | Non
         e
         for e in game.estimates
         if (e.bundle_id, e.outcome, e.sample) == (bundle_id, POSITIVE_SHARE, "all")
-        and e.method in {method, "its"}
     ]
     estimated = [r for r in serve(rows, method, fallback=True) if r.effect is not None]
     return max(estimated, key=lambda r: r.horizon, default=None)

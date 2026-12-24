@@ -113,7 +113,7 @@ def test_estimates_handle_odd_series() -> None:
 
     launched = steady(TREATED, first=PATCH_DAY - timedelta(days=20), days=40)
     rows = estimate_bundle(BUNDLE, world(treated=launched))
-    assert find(rows, POSITIVE_SHARE, Method.ITS).reason == "pre-period under 28 days with reviews"
+    assert find(rows, POSITIVE_SHARE, Method.ITS).reason == "pre-period under 21 days with reviews"
     assert find(rows, POSITIVE_SHARE, Method.SYNTH).effect is None
 
     from_day_one = steady(TREATED, first=PATCH_DAY, days=40)
@@ -155,6 +155,23 @@ def test_each_flag() -> None:
 
     rows = estimate_bundle(BUNDLE, world(treated=steady(TREATED, per_day=15, seed=1)))
     assert "binned" in find(rows, POSITIVE_SHARE, Method.ITS).flags
+
+
+def test_an_update_shortly_before_flags_a_close_update() -> None:
+    def close(*offsets: int, appid: int = TREATED) -> bool:
+        patches = [Patch("p1", TREATED, PATCH_DAY)]
+        patches += [Patch(f"o{o}", appid, day(o)) for o in offsets]
+        by_game = {a: [p for p in patches if p.appid == a] for a in (TREATED, appid)}
+        return "close_update" in flags_for(BUNDLE, 14, replace(world(), patches=by_game))
+
+    assert not close()
+    assert close(-1)
+    assert close(-13)
+    assert not close(-14)
+    assert not close(3)  # the bundle's own later patches
+    assert not close(-5, appid=DONORS[0])  # another game's
+    # The day of the last patch before counts, not its bundle's first day.
+    assert close(-16, -12)
 
 
 def test_volume_spike_is_a_day_three_sds_above_the_month_before() -> None:

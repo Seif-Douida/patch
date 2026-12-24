@@ -431,7 +431,7 @@ describe("PatchList estimates", () => {
               lo90: -6.0,
               hi90: -2.0,
               method: "synth",
-              flags: ["binned", "confounded", "discounts_unknown", "volume_spike"],
+              flags: ["binned", "close_update", "confounded", "discounts_unknown", "volume_spike"],
             }),
             horizon(14, "2026-09-29", { reason: "window_not_complete" }),
           ],
@@ -445,6 +445,7 @@ describe("PatchList estimates", () => {
         "be the price.",
       "Game discounts before 30 Sep 2026 aren't known.",
       "Reviews spiked after the patch.",
+      "Another patch came out less than 14 days before, so part of the change may be that one's.",
       "The 14-day estimate comes after 29 Sep 2026.",
     ]);
   });

@@ -30,8 +30,8 @@ A patch's `effect` (schema 3) is null unless it's a treatment candidate. Otherwi
 bundle's (patches within 7 days of the first are estimated together): `start`, the bundle's first
 day, and `horizons`, one per horizon (7 and 14 days): `days`, `ends` (the window's last day), the
 estimated effect on the positive share in percentage points (`effect`, `lo90`, `hi90`, `method`,
-`flags`) as estimate_patch_effect serves it (the default method, or interrupted time series with
-the default's reason where the default has none), and `reason` when there's no estimate:
+`flags`) as estimate_patch_effect serves it (the default method, or the other one with the
+default's reason where the default has no range), and `reason` when there's no estimate:
 `window_not_complete`, `another_patch_within_14_days` (14 days only), `not_estimated_yet` (the
 effects stage hasn't reached it), or the estimator's own words.
 
@@ -493,7 +493,7 @@ def _effects(connection: Connection, config_path: Path) -> Effects:
         connection,
         outcome=POSITIVE_SHARE,
         sample=Sample.ALL,
-        methods={config.default_method, Method.ITS},
+        methods=set(Method),
     )
     return Effects(
         default_method=config.default_method,

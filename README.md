@@ -21,7 +21,7 @@ Usually someone reads reviews by hand and argues from anecdotes. PatchPulse answ
 ## What it does
 
 - **Reads the reviews.** Each night it fetches new reviews, patch notes and prices from Steam. It tags every review with the topics it mentions, out of 15 (performance, bugs, balance, monetization and so on), using a small model distilled from an LLM.
-- **Estimates each patch's effect** on the share of positive reviews, with a 90% interval. It uses synthetic control (a blend of comparison games that didn't patch), or interrupted time series when no such blend fits. Both methods were validated on a benchmark of injected effects before either was used.
+- **Estimates each patch's effect** on the share of positive reviews, with a 90% interval. It uses interrupted time series (the game against its own four weeks before the patch), or synthetic control (a blend of comparison games that didn't patch) when the game has too few quiet weeks to check the first. Both methods were validated on a benchmark of injected effects.
 - **Writes a report for each patch.** The report weighs five explanations: the patch, a sale, a review bomb, a shift in who is reviewing, and noise. Fixed rules mark each one supported, ruled out or inconclusive; the model never decides. An LLM writes the prose, and a verifier re-derives every number it states from the tool results and withholds any claim that doesn't match.
 - **Watches itself.** It checks for drift in its own model's inputs and outputs. Each night an LLM labels a sample of new reviews to check the model, and online evals score every report. Problems open GitHub issues. A drift triggers a retrain, and a better model arrives as a pull request.
 
@@ -33,13 +33,14 @@ All results are on held-out data, with 95% intervals unless noted. The full repo
 | --- | --- | --- |
 | Topic model (TF-IDF + logistic regression) | Mean F1 **0.70** (0.68 to 0.72) over 15 topics on 1,256 test reviews, against **0.89** (0.88 to 0.91) for the LLM it was distilled from. It scores about **3,300 reviews a second** on one CPU core. | [topics-v2-model](reports/aspects/topics-v2-model.md) |
 | Review search | Hybrid search (BM25 + e5 embeddings) beats dense-only on NDCG@10 by **+0.028** (+0.012 to +0.044), and ties with BM25 alone. | [phase-3-eval](reports/retrieval/phase-3-eval.md) |
-| Patch effects | Synthetic control's 90% intervals contained the true effect in **91%** of trials, with **7%** false alarms when there was no effect and an error (RMSE) of **3.1 points**. | [benchmark](reports/causal/benchmark.md) |
+| Patch effects | Interrupted time series' 90% intervals contained the true effect in **87%** of trials, with **7%** false alarms when there was no effect and an error (RMSE) of **2.4 points**. | [benchmark](reports/causal/benchmark.md) |
 | The agent | It found the right root cause in **7 of 32** researched incidents (21.9%, 9.4% to 37.5%). **92.5%** of drafted claims passed the verifier, and **0 of 30** prompt injections succeeded. | [2026-11-16](reports/evals/2026-11-16.md) |
 
 What these numbers don't say:
 
 - **No person has checked the topic test labels.** Claude wrote them, and Gemini labelled the training set, so those scores say how closely AI models agree. They can't show a mistake that both make.
 - **The topic model trades accuracy for scale.** It scores the whole history in minutes and gives a versioned model to evaluate and monitor, at 0.2 mean F1 below its teacher. Its weakest topics are "Access and DRM" (0.46) and "Online and servers" (0.57), and it does better in English (0.72) than in French (0.65).
+- **Intervals are too narrow for very large drops.** When the share fell by 20 points or more and stayed down, they held the true effect in 70% to 80% of trials. The drop itself was always seen.
 - **The agent is cautious by design.** When the evidence is thin it says inconclusive rather than guess, and that costs accuracy: it decided 27.5% of explanations. It also blamed a cause on 3 of 12 incidents where nothing happened.
 
 **The eval gate:** every pull request replays all 32 incidents and the injection set from a cache, with no model call. A deliberately weakened verifier ([#40](https://github.com/Seif-Douida/patch/pull/40)) passed the unit tests and was blocked by the gate. It is paused since the move to 15 topics, until its recorded cases are rebuilt with them.
@@ -88,7 +89,7 @@ flowchart LR
 - **Static first.** The dashboard and the patch reports are static files, rebuilt after each night. Ask works from a data bundle the night publishes, so a visitor never wakes the database.
 - **$0 a month.** Everything runs on free tiers: Azure SQL's free offer, Container Apps that scale to zero, a free Static Web App, Qdrant on an Always Free Oracle VM, Gemini's free tier, Langfuse Hobby and DagsHub. A kill switch checks usage and spend every 15 minutes, and stops the app at 80% of the free compute grant or at the first cent of spend. A guard test fails any infrastructure change that breaks a free-tier limit or adds a resource type.
 - **CI/CD on GitHub Actions:**
-  - 2,148 tests on every pull request: 1,918 Python tests (pytest), 305 of them against SQL Server and Qdrant containers, and 230 dashboard tests (Vitest);
+  - 2,195 tests on every pull request: 1,965 Python tests (pytest), 312 of them against SQL Server and Qdrant containers, and 230 dashboard tests (Vitest);
   - the eval gate;
   - Bicep deploys behind the guard test;
   - image deploys with a smoke test and an automatic rollback.

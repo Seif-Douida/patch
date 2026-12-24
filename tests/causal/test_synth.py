@@ -71,6 +71,28 @@ def test_exact_blend_recovers_its_weights() -> None:
     assert fit.fit_ok
 
 
+def test_the_weights_are_the_best_blend() -> None:
+    # The optimum's own conditions: every game in the blend has the same slope, and no game left
+    # out would lower the error. Daily volumes swing far more than shares do, which an iterative
+    # optimiser with one tolerance for both didn't always follow to the end.
+    for seed in range(60):
+        rng = np.random.default_rng(seed)
+        size = 10 ** rng.uniform(-2, 1)
+        pool = np.cumsum(rng.normal(0, size, (28, 40)), axis=0)
+        target = np.cumsum(rng.normal(0, size, 28))
+
+        weights = fit_weights(target, pool)
+
+        assert weights.min() >= 0
+        assert weights.sum() == pytest.approx(1.0)
+        centred = pool - pool.mean(axis=0)
+        slope = centred.T @ (centred @ weights - (target - target.mean()))
+        scale = float(np.abs(centred.T @ centred).max())
+        used = weights > 1e-9
+        assert np.ptp(slope[used]) <= 1e-6 * scale, seed
+        assert slope[~used].min() >= slope[used].max() - 1e-6 * scale, seed
+
+
 def test_recovers_a_planted_effect() -> None:
     fits = [synth_effect(*panel(seed), START, 14, "share") for seed in range(200)]
     assert all(isinstance(fit, SynthFit) for fit in fits)

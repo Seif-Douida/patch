@@ -8,7 +8,8 @@ when one is given: Phase 6's record/replay cache, which records or replays what 
 (design D2). A call that
 can't be answered (an untracked game, an unknown patch, a bad range) returns `{"error": ...}`,
 recorded like any result. Shares, intervals and effects are in percent or percentage points,
-rounded to 2 places; intervals are 90%. Phase 4's `serve` and `decompose` are reused as they are.
+rounded to 2 places; intervals are 90%. decompose_change's allow for how much the game's own past
+weeks differ (ADR-029); the others count sampling only. Phase 4's `serve` is reused as it is.
 """
 
 from __future__ import annotations
@@ -19,6 +20,8 @@ from dataclasses import dataclass, field
 from datetime import date, timedelta
 from math import sqrt
 from typing import Any, Protocol
+
+import numpy as np
 
 from patchpulse.agent.bundle import Bundle, GameData
 from patchpulse.agent.llm_cache import ToolNotRecordedError
@@ -31,8 +34,16 @@ from patchpulse.agent.search import (
     snippet,
 )
 from patchpulse.agent.tracing import Observer
-from patchpulse.causal.decompose import BUCKETS, PARTS, decompose
+from patchpulse.causal.decompose import (
+    BUCKETS,
+    PARTS,
+    BucketCounts,
+    Decomposition,
+    decompose,
+)
 from patchpulse.causal.its import POSITIVE_SHARE
+from patchpulse.causal.ordinary import ordinary_weeks
+from patchpulse.causal.placebos import Change
 from patchpulse.causal.store import StoredEstimate, serve
 from patchpulse.ingest.http import SteamError, SteamHttp
 from patchpulse.labeling.taxonomy import ASPECTS, NO_REASON
@@ -40,6 +51,7 @@ from patchpulse.labeling.taxonomy import ASPECTS, NO_REASON
 Z90 = 1.6449  # the marts' Wilson macro
 PLACES = 2
 NEW_PLAYERS = "lt_2h"  # under 2 hours at review, as the mart's share_new_players
+NEW_PLAYERS_CHANGE = "new_players_change"  # decompose_change's field for their share of reviews
 Window = tuple[date, date]  # first and last days, both included
 Result = dict[str, Any]
 
@@ -164,6 +176,7 @@ class Tools:
         self._search_mode: SearchMode = search_mode
         self._games = {g.appid: g for g in bundle.games}
         self._patches = {p.patch_id: (g, p) for g in bundle.games for p in g.patches}
+        self._sums: dict[int, _BucketSums] = {}
         # After a change of topics, the bundle and the search index keep the earlier ones until a
         # night has rebuilt both.
         topics = {a.aspect for g in bundle.games for a in g.aspects}
@@ -529,7 +542,6 @@ class Tools:
             for e in game.estimates
             if (e.bundle_id, e.outcome, e.sample)
             == (patch.bundle_id, args["outcome"], args["sample"])
-            and e.method in {chosen, "its"}
         ]
         return patch.bundle_id, serve(rows, chosen, fallback=args["method"] is None)
 
@@ -553,11 +565,45 @@ class Tools:
     def _decompose(self, args: dict[str, Any]) -> Result:
         game = self._game(args["appid"])
         window, baseline = _window(args["window"]), _window(args["baseline_window"])
-        before, after = _bucket_counts(game, baseline), _bucket_counts(game, window)
+        if game.appid not in self._sums:
+            self._sums[game.appid] = _BucketSums(game)
+        sums = self._sums[game.appid]
+        before, after = sums.counts(baseline), sums.counts(window)
         try:
             split = decompose(before, after)
         except ValueError as error:  # an empty window
             raise ToolError(str(error)) from error
+
+        def changes_at(start: date) -> dict[str, Change] | None:
+            """The same comparison, as far back as `start` is from the window."""
+            back = window[0] - start
+            then = sums.counts((baseline[0] - back, baseline[1] - back))
+            week = sums.counts((start, window[1] - back))
+            return _changes(decompose(then, week), then, week) if then and week else None
+
+        ordinary = ordinary_weeks(
+            changes_at,
+            window[0],
+            (window[1] - window[0]).days + 1,
+            _busy_days(game),
+            sums.first_day + (window[0] - baseline[0]),
+        )
+        changes = _changes(split, before, after)
+        intervals: dict[str, list[float | None]] = {name: [None, None] for name in changes}
+        if ordinary.spreads is not None:
+            # A share was between 0 and 100% in the weeks before, so it can't have moved by more.
+            now = {
+                "total": 100 * sum(p for p, _ in after.values()) / split.window_n,
+                NEW_PLAYERS_CHANGE: 100 * after.get(NEW_PLAYERS, (0, 0))[1] / split.window_n,
+            }
+            for name, change in changes.items():
+                half = ordinary.spreads[name].half_width(change.error)
+                highest = now.get(name, 100.0)
+                lowest = now[name] - 100 if name in now else -100.0
+                intervals[name] = [
+                    _round(max(lowest, change.value - half)),
+                    _round(min(highest, change.value + half)),
+                ]
         buckets: dict[str, Result] = {}
         present = set(before) | set(after)
         for bucket in [b for b in BUCKETS if b in present] + sorted(present - set(BUCKETS)):
@@ -575,21 +621,58 @@ class Tools:
             "appid": game.appid,
             "window": args["window"],
             "baseline_window": args["baseline_window"],
-            **{part: _round(getattr(split, part)) for part in PARTS},
-            "intervals": {part: [_round(v) for v in split.intervals[part]] for part in PARTS},
+            **{name: _round(change.value) for name, change in changes.items()},
+            "intervals": intervals,
+            "compared_with": {"weeks": ordinary.weeks, "quiet": ordinary.quiet},
             "baseline_reviews": split.baseline_n,
             "window_reviews": split.window_n,
             "buckets": buckets,
         }
 
 
-def _bucket_counts(game: GameData, window: Window) -> dict[str, tuple[int, int]]:
-    counts: dict[str, tuple[int, int]] = {}
-    for b in game.buckets:
-        if _within(b.date, window):
-            positives, totals = counts.get(b.bucket, (0, 0))
-            counts[b.bucket] = (positives + b.positives, totals + b.totals)
-    return {k: v for k, v in counts.items() if v[1] > 0}
+class _BucketSums:
+    """A game's reviews per playtime bucket, added up day by day: any window's counts are one
+    subtraction (a report compares its window with up to 52 past weeks)."""
+
+    def __init__(self, game: GameData) -> None:
+        days = [b.date for b in game.buckets]
+        self.first_day = min(days, default=date.max)
+        self._length = (max(days) - self.first_day).days + 1 if days else 0
+        self._sums = {
+            b.bucket: np.zeros((self._length + 1, 2), dtype=np.int64) for b in game.buckets
+        }
+        for b in game.buckets:
+            row = (b.date - self.first_day).days + 1
+            self._sums[b.bucket][row] += (b.positives, b.totals)
+        for name, daily in self._sums.items():
+            self._sums[name] = daily.cumsum(axis=0)
+
+    def counts(self, window: Window) -> dict[str, tuple[int, int]]:
+        """The buckets with reviews in the window."""
+        if not self._sums:
+            return {}
+        start, end = (
+            min(max((day - self.first_day).days, 0), self._length)
+            for day in (window[0], window[1] + timedelta(days=1))
+        )
+        found = {bucket: sums[end] - sums[start] for bucket, sums in self._sums.items()}
+        return {bucket: (int(p), int(n)) for bucket, (p, n) in found.items() if n > 0}
+
+
+def _busy_days(game: GameData) -> frozenset[date]:
+    """The days that make a week no quiet one: updates, Steam sales, the game's discounts."""
+    updates = {p.day for p in game.patches if p.bundle_id is not None}
+    return frozenset(updates | {d.date for d in game.days if d.sale or (d.discount or 0) > 0})
+
+
+def _changes(split: Decomposition, before: BucketCounts, after: BucketCounts) -> dict[str, Change]:
+    """In points: the split's parts, and new players' share of the reviews."""
+    changes = {part: Change(getattr(split, part), split.errors[part]) for part in PARTS}
+    new0 = before.get(NEW_PLAYERS, (0, 0))[1] / split.baseline_n
+    new1 = after.get(NEW_PLAYERS, (0, 0))[1] / split.window_n
+    variance = new0 * (1 - new0) / split.baseline_n + new1 * (1 - new1) / split.window_n
+    changes[NEW_PLAYERS_CHANGE] = Change(100 * (new1 - new0), 100 * sqrt(variance))
+    return changes
 
 
 def _estimate_view(row: StoredEstimate) -> Result:
