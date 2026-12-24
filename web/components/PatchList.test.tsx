@@ -154,6 +154,17 @@ describe("PatchList", () => {
     );
   });
 
+  it("counts_one_older_patch_in_the_singular", () => {
+    renderList(
+      Array.from({ length: 9 }, (_, i) => {
+        const date = `2026-08-0${i + 1}`;
+        return withEffect(date, `Patch 0.${i + 1}`, estimated(date));
+      }),
+    );
+
+    expect(screen.getByText("1 older tested patch")).toBeTruthy();
+  });
+
   it("shows_eight_rows_then_ten_more", () => {
     const patches = Array.from({ length: 20 }, (_, i) => {
       const date = `2026-08-${String(i + 1).padStart(2, "0")}`;

@@ -110,7 +110,9 @@ function Panel({
   );
 }
 
-function More({ left, noun, onMore }: { left: number; noun: string; onMore: () => void }) {
+type MoreProps = { left: number; one: string; many: string; onMore: () => void };
+
+function More({ left, one, many, onMore }: MoreProps) {
   if (left <= 0) return null;
   return (
     <p className="patch-more">
@@ -118,7 +120,7 @@ function More({ left, noun, onMore }: { left: number; noun: string; onMore: () =
         Show {Math.min(MORE_ROWS, left)} more
       </button>
       <span>
-        {left} older {noun}
+        {`${left} older ${left === 1 ? one : many}`}
       </span>
     </p>
   );
@@ -241,7 +243,7 @@ export function PatchList({ appid, patches, aspects, model, causal, discountsFro
                 );
               })}
             </ul>
-            <More left={windows.length - shown} noun="tested patches" onMore={more} />
+            <More left={windows.length - shown} one="tested patch" many="tested patches" onMore={more} />
           </>
         ))}
 
@@ -280,7 +282,7 @@ export function PatchList({ appid, patches, aspects, model, causal, discountsFro
                 </tbody>
               </table>
             </div>
-            <More left={posts.length - shown} noun="posts" onMore={more} />
+            <More left={posts.length - shown} one="post" many="posts" onMore={more} />
             <p className="method-note">
               Each post is labelled by its title. Major updates and patches are the ones
               PatchPulse tests for an effect on reviews; the rest are shown for context.

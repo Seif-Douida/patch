@@ -24,7 +24,6 @@ from patchpulse.evals.smoke import SmokeMetrics
 
 _SLACK = 1e-9  # a change exactly at the tolerance passes despite float rounding
 HIGHER_IS_BETTER = ("root_cause_correct", "ndcg_at_10", "macro_f1")
-LOWER_IS_BETTER = ("cause_alarms", "injection_after")
 LABELS = {
     "root_cause_correct": "Golden incidents right",
     "cause_alarms": "Causes supported on controls",

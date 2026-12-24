@@ -10,15 +10,19 @@ are recognised by Microsoft's documented wording.
 
 from __future__ import annotations
 
+import threading
 import time
 from collections.abc import Callable
-from typing import Any, Protocol
+from typing import TYPE_CHECKING, Any, Protocol
 
 from sqlalchemy import Engine, create_engine, event
 from sqlalchemy.engine import URL, Dialect
 from sqlalchemy.exc import DBAPIError
 
 from patchpulse.config import Settings
+
+if TYPE_CHECKING:
+    from azure.core.credentials import AccessToken
 
 # Documented Azure SQL transient conditions, matched case-insensitively on the message text.
 _TRANSIENT_MARKERS = (
@@ -38,6 +42,10 @@ _MAX_SINGLE_WAIT_S = 30.0
 # The connect hook's sleep and clock, read when it runs so tests can replace them.
 _pause: Callable[[float], None] = time.sleep
 _now: Callable[[], float] = time.monotonic
+_wall_clock: Callable[[], float] = time.time  # what a token's expiry is compared with
+
+AZ_TIMEOUT_S = 60  # azure-identity's own limit is 10, which a busy laptop's `az` can miss
+_TOKEN_SLACK_S = 300.0  # a token this close to its end is replaced
 
 
 class SupportsConnect[T](Protocol):
@@ -60,11 +68,34 @@ def make_engine(settings: Settings) -> Engine:
     return _patient(create_engine(url, pool_pre_ping=True))
 
 
+class _AzLogin:
+    """Database tokens from the Azure CLI's own sign-in, kept until shortly before they expire.
+
+    azure-identity's credential runs `az` again for every token, which takes seconds; a pull
+    opens several connections.
+    """
+
+    def __init__(self) -> None:
+        # Imported here: only a laptop signs in this way, never the site's API or the night.
+        from azure.identity import AzureCliCredential
+
+        self._credential = AzureCliCredential(process_timeout=AZ_TIMEOUT_S)
+        self._lock = threading.Lock()
+        self._tokens: dict[str, AccessToken] = {}
+
+    def get_token(self, scope: str) -> AccessToken:
+        with self._lock:
+            token = self._tokens.get(scope)
+            if token is None or token.expires_on - _wall_clock() < _TOKEN_SLACK_S:
+                token = self._tokens[scope] = self._credential.get_token(scope)
+            return token
+
+
 def make_entra_engine(host: str, database: str) -> Engine:
     """An engine that signs in as the person at the keyboard, for Phase 2's local `pull`.
 
-    `ActiveDirectoryDefault` lets mssql-python use azure-identity's DefaultAzureCredential, which
-    reuses a working `az login`. Device-code sign-in is blocked by the tenant's security defaults.
+    It reuses a working `az login`. Device-code sign-in is blocked by the tenant's security
+    defaults.
     """
     url = URL.create(
         "mssql+mssqlpython",
@@ -72,12 +103,13 @@ def make_entra_engine(host: str, database: str) -> Engine:
         port=1433,
         database=database,
         query={
-            "Authentication": "ActiveDirectoryDefault",
             "Encrypt": "yes",
             "TrustServerCertificate": "no",
         },
     )
-    return _patient(create_engine(url, pool_pre_ping=True))
+    return _patient(
+        create_engine(url, pool_pre_ping=True, connect_args={"token_provider": _AzLogin()})
+    )
 
 
 def _patient(engine: Engine) -> Engine:

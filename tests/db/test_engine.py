@@ -7,6 +7,8 @@ from typing import Any
 
 import mssql_python
 import pytest
+from azure.core.credentials import AccessToken
+from azure.identity import AzureCliCredential
 from mssql_python.exceptions import OperationalError as DriverOperationalError
 from mssql_python.exceptions import ProgrammingError as DriverProgrammingError
 from sqlalchemy import Engine
@@ -209,12 +211,53 @@ def test_make_engine_trusts_the_certificate_only_when_asked() -> None:
 
 
 def test_entra_engine_reuses_az_login_and_holds_no_password() -> None:
-    # Phase 2's `pull` signs in as Seif through his `az login` (DefaultAzureCredential); device
-    # code sign-in is blocked by the tenant's security defaults.
+    # Phase 2's `pull` signs in as Seif through `az login`; device code sign-in is blocked by the
+    # tenant's security defaults.
     engine = make_entra_engine("sql-x.database.windows.net", "patchpulse")
 
     assert engine.url.drivername == "mssql+mssqlpython"
-    assert engine.url.query["Authentication"] == "ActiveDirectoryDefault"
+    assert "Authentication" not in engine.url.query  # the driver takes one source of tokens
     assert engine.url.query["Encrypt"] == "yes"
     assert engine.url.password is None
     assert engine.url.database == "patchpulse"
+
+
+def test_entra_connections_share_one_az_sign_in(monkeypatch: pytest.MonkeyPatch) -> None:
+    # The Azure CLI needs seconds per token and azure-identity gives it 10 by default: a pull on
+    # 23 Dec failed on that limit. Its credential doesn't keep tokens, so the engine does.
+    asked: list[str] = []
+    expires_on = 10_000.0
+
+    def run_az(self: AzureCliCredential, *scopes: str, **kwargs: Any) -> AccessToken:
+        assert self._process_timeout == engine_module.AZ_TIMEOUT_S
+        asked.extend(scopes)
+        return AccessToken(f"token {len(asked)}", int(expires_on))
+
+    clock = 0.0
+    monkeypatch.setattr(AzureCliCredential, "get_token", run_az)
+    monkeypatch.setattr(engine_module, "_wall_clock", lambda: clock)
+    seen: list[str] = []
+
+    def connect(*args: Any, **kwargs: Any) -> Any:
+        seen.append(kwargs["token_provider"].get_token("https://sql/.default").token)
+        raise OpenedError
+
+    monkeypatch.setattr(mssql_python, "connect", connect)
+    engine = make_entra_engine("sql-x.database.windows.net", "patchpulse")
+
+    def open_one() -> None:
+        with pytest.raises(OpenedError):
+            engine.connect()
+
+    open_one()
+    open_one()
+    assert seen == ["token 1", "token 1"]
+
+    clock = expires_on - 60  # about to run out: a new one
+    open_one()
+    assert seen[-1] == "token 2"
+    assert asked == ["https://sql/.default"] * 2
+
+
+def test_the_az_limit_leaves_a_slow_laptop_time() -> None:
+    assert engine_module.AZ_TIMEOUT_S >= 60

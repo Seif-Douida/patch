@@ -50,9 +50,9 @@ from pydantic import SecretStr
 # measured 18 Nov 2026 (tests/api/test_telemetry.py's fixture). 10,000 leaves ~1.75x for the
 # columns App Insights adds to each stored row; the ingested size is checked after the deploy.
 TRACE_BYTES = 10_000
-FLOOD_SECONDS = 5 * 3600  # GitHub's scheduled cost-guard runs have had ~5-hour gaps
-FLOOD_BYTES = 0.05e9  # a third of the 0.15 GB daily cap
-# 0.05e9 / (18,000 s x 10,000 B) = 0.28 a second; one trace every 4 seconds.
+# GitHub's scheduled cost-guard runs have had gaps of about 5 hours. A flood that long may use a
+# third of the 0.15 GB daily cap: 0.05e9 / (18,000 s x 10,000 B) = 0.28 a second; one trace every
+# 4 seconds.
 TRACES_PER_SECOND = 0.25
 
 SERVICE = "pp-api"
