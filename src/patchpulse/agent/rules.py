@@ -11,13 +11,14 @@ H4 aren't supported unless the positive share clearly moved.
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict
 
-from patchpulse.agent.gate import causal_gate
+from patchpulse.agent.gate import Change, causal_gate
+from patchpulse.agent.timing import Start
 from patchpulse.agent.tools import NEW_PLAYERS_CHANGE
 from patchpulse.causal.config import CausalConfig
 from patchpulse.causal.store import StoredEstimate
@@ -37,6 +38,13 @@ H3_SIGNALS = (NO_REASON, "access_drm", "developer_trust", "community")
 # May 2025, with a burst of negative reviews that give no reason. A burst isn't asked for, though:
 # one of the three bombs had none.
 H3_RISE_PTS = 15.0
+# The reviews back the update when, among those that moved the share (negative ones for a fall,
+# positive ones for a rise), the share mentioning an update rose by more than this many points, with
+# enough reviews before and after to tell. The line is the measured one, not rounded: 19 in 20 clear
+# changes without an update stay under it (25 December 2026, ADR-030). 8 of 10 changes known to come
+# from an update pass it, and none of 7 from something else.
+MENTION_RISE_PTS = 10.1
+MIN_MENTION_REVIEWS = 30
 # H4: the mix of reviewers explains at least half of the change in the positive share.
 H4_COMPOSITION_SHARE = 0.5
 # H4: a composition part under 1 point is too small to matter for the share.
@@ -69,7 +77,11 @@ class CoreEvidence:
     `aspects` and `decomposition` are aspect_breakdown and decompose_change over the window
     against the baseline (decomposition may be an error result). `call_ids` names the trace's
     call behind each of them (keys: estimate, window, baseline, near_start, aspects,
-    decomposition), so the basic report's claims can cite them."""
+    decomposition), so the basic report's claims can cite them. `awards_days` counts the window's
+    days in a Steam Awards week; `same_days` says the estimate covers exactly the window's days,
+    which a visitor's question may not ask for. `start` is when the change started (None without
+    an update, or with too few days to tell). `mentions` is update_mentions over the same days
+    (None without an update; an error while a day isn't counted)."""
 
     estimate: StoredEstimate | None
     window: Result
@@ -78,6 +90,14 @@ class CoreEvidence:
     aspects: Result
     decomposition: Result
     call_ids: Mapping[str, str] = field(default_factory=dict)
+    awards_days: int = 0
+    same_days: bool = True
+    start: Start | None = None
+    mentions: Result | None = None
+
+
+def is_supported(hypotheses: Sequence[HypothesisResult], code: str) -> bool:
+    return any(h.code == code and h.status == "supported" for h in hypotheses)
 
 
 def _excludes_zero(lo: float | None, hi: float | None) -> bool | None:
@@ -97,6 +117,45 @@ def _value(result: Result, part: str) -> float | None:
     return None if "error" in result else result[part]
 
 
+def mention_side(evidence: CoreEvidence) -> tuple[str, Result] | None:
+    """The reviews that moved the share, "negative" for a fall and "positive" for a rise, with how
+    many of them mention an update before and after. None while that isn't counted."""
+    mentions = evidence.mentions
+    before, after = evidence.baseline["share"], evidence.window["share"]
+    if mentions is None or "error" in mentions or before is None or after is None:
+        return None
+    side = "negative" if after < before else "positive"
+    return side, mentions[side]
+
+
+def enough_to_check(side: Result) -> bool:
+    return bool(min(side["window_reviews"], side["baseline_reviews"]) >= MIN_MENTION_REVIEWS)
+
+
+def _mentioned(evidence: CoreEvidence) -> bool | None:
+    """Whether the reviews mention an update much more than before; None when we can't tell."""
+    found = mention_side(evidence)
+    if found is None or not enough_to_check(found[1]):
+        return None
+    return bool(found[1]["change"] > MENTION_RISE_PTS)
+
+
+def change_in(evidence: CoreEvidence) -> Change:
+    """The change as a page shows it: whole percentages, and whether the game's own quiet weeks
+    confirm it (ADR-029)."""
+    return Change.of(
+        evidence.baseline["share"],
+        evidence.window["share"],
+        _excludes_zero(*_interval(evidence.decomposition, "total")),
+        sale_days=evidence.window["sale_days"],
+        discount_days=evidence.window["discount_days"],
+        awards_days=evidence.awards_days,
+        same_days=evidence.same_days,
+        on_time=evidence.start is None or evidence.start.on_time,
+        mentioned=_mentioned(evidence),
+    )
+
+
 def _h1(evidence: CoreEvidence, config: CausalConfig, h3: HypothesisResult) -> HypothesisResult:
     row = evidence.estimate
     if row is None or row.effect is None or row.lo90 is None or row.hi90 is None:
@@ -104,7 +163,9 @@ def _h1(evidence: CoreEvidence, config: CausalConfig, h3: HypothesisResult) -> H
         return HypothesisResult(
             code="H1", status="inconclusive", rule="H1.no_estimate", evidence=values
         )
-    gate = causal_gate(row, config, review_bomb=h3.status == "supported")
+    gate = causal_gate(
+        row, config, review_bomb=h3.status == "supported", change=change_in(evidence)
+    )
     values = {
         "effect": row.effect,
         "lo90": row.lo90,
@@ -160,13 +221,22 @@ def _h2(evidence: CoreEvidence) -> HypothesisResult:
     return HypothesisResult(code="H2", status=status, rule=rule, evidence=values)
 
 
+def signal_side(aspects: Result, signal: str) -> dict[str, Any]:
+    """One review-bomb signal's share among negative reviews: its change and range. All None when
+    there is no breakdown, as in data that still has an earlier list of topics."""
+    if "error" in aspects:
+        return {"change": None, "lo90": None, "hi90": None}
+    shares = aspects if signal == NO_REASON else aspects["aspects"]
+    side: dict[str, Any] = shares[signal]["negative"]
+    return side
+
+
 def _h3(evidence: CoreEvidence) -> HypothesisResult:
     spike = None if evidence.estimate is None else "volume_spike" in evidence.estimate.flags
     values: Evidence = {"volume_spike": spike}
     ranges: list[tuple[float, float]] = []
     for signal in H3_SIGNALS:
-        shares = evidence.aspects if signal == NO_REASON else evidence.aspects["aspects"]
-        side = shares[signal]["negative"]
+        side = signal_side(evidence.aspects, signal)
         values |= {f"{signal}_{part}": side[part] for part in ("change", "lo90", "hi90")}
         if side["lo90"] is not None and side["hi90"] is not None:
             ranges.append((side["lo90"], side["hi90"]))

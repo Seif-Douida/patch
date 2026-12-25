@@ -11,8 +11,10 @@ from datetime import date, timedelta
 
 from patchpulse.agent.bundle import Bundle, PatchRow
 from patchpulse.agent.rules import CoreEvidence
+from patchpulse.agent.timing import Start, change_start
 from patchpulse.agent.tools import Tools
-from patchpulse.causal.awards import first_day_before
+from patchpulse.causal.awards import first_day_before, is_awards_day, ordinary_days
+from patchpulse.causal.store import StoredEstimate
 
 HORIZONS = (7, 14)
 # The days before the window it's compared with, Steam Awards weeks left out (ADR-029 amendment 1).
@@ -58,6 +60,27 @@ def bundle_scope(bundle: Bundle, bundle_id: str, horizon: int) -> Scope:
     raise ValueError(f"no bundle {bundle_id} in the data")
 
 
+def _covers(bundle: Bundle, row: StoredEstimate, window: tuple[date, date]) -> bool:
+    """The estimate's days, from its bundle's first patch, are exactly the window's."""
+    start = min(p.day for g in bundle.games for p in g.patches if p.bundle_id == row.bundle_id)
+    return (start, start + timedelta(days=row.horizon - 1)) == window
+
+
+def _start(bundle: Bundle, scope: Scope) -> Start | None:
+    """When the change started, from the days the report compares."""
+    if scope.bundle_id is None:
+        return None
+    (first, last_before), (first_after, last) = scope.baseline, scope.window
+    game = next(g for g in bundle.games if g.appid == scope.appid)
+    days = [
+        d
+        for d in game.days
+        if (first <= d.date <= last_before and not is_awards_day(d.date))
+        or first_after <= d.date <= last
+    ]
+    return change_start(days, scope.start)
+
+
 def core_evidence(tools: Tools, scope: Scope, *, causal_tool: bool = True) -> CoreEvidence:
     """The core tool calls, recorded in the tools' trace, and what the rules read from them.
     `causal_tool=False` leaves out estimate_patch_effect (Phase 6's ablation A3), so H1 has no
@@ -85,6 +108,10 @@ def core_evidence(tools: Tools, scope: Scope, *, causal_tool: bool = True) -> Co
     last("aspects")
     split = tools.decompose_change(appid, window, baseline)
     last("decomposition")
+    mentions = None
+    if scope.bundle_id is not None:
+        mentions = tools.update_mentions(appid, window, baseline)
+        last("mentions")
     row = None
     if scope.bundle_id is not None and causal_tool:
         tools.estimate_patch_effect(scope.bundle_id)
@@ -93,10 +120,14 @@ def core_evidence(tools: Tools, scope: Scope, *, causal_tool: bool = True) -> Co
         row = next((r for r in served if r.horizon == scope.horizon), None)
     return CoreEvidence(
         estimate=row,
+        awards_days=days_in(window) - ordinary_days(*window),
+        same_days=row is None or _covers(tools.bundle, row, window),
+        start=_start(tools.bundle, scope),
         window=window_series["total"],
         baseline=baseline_series["total"],
         near_start=near_series["total"],
         aspects=aspects,
         decomposition=split,
+        mentions=mentions,
         call_ids=ids,
     )

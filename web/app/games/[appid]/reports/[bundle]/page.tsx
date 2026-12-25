@@ -46,7 +46,7 @@ export default async function ReportPage({ params }: Props) {
   const { appid, bundle } = await params;
   if (bundle === NO_REPORTS) notFound();
   const game = loadGame(Number(appid));
-  const { report } = loadReport(bundle);
+  const { report, verdict } = loadReport(bundle);
   if (report.appid !== game.appid) notFound();
 
   return (
@@ -61,7 +61,7 @@ export default async function ReportPage({ params }: Props) {
       <header className="report-header">
         <h1>{heading(appid, bundle)}</h1>
       </header>
-      <ReportView report={report} />
+      <ReportView report={report} verdict={verdict} />
     </>
   );
 }

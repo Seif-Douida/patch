@@ -27,6 +27,7 @@ from patchpulse.causal.its import POSITIVE_SHARE, VOLUME, aspect_outcome
 from patchpulse.causal.store import StoredEstimate, all_latest_estimates
 from patchpulse.ingest.prices import fill_one_day_gaps
 from patchpulse.labeling.taxonomy import ASPECTS, NO_REASON
+from patchpulse.labeling.update_words import WORDS_VERSION
 
 BUNDLE_SCHEMA = 1
 # The orphan branch the nightly job publishes the bundle and reports.json to, for the API.
@@ -72,6 +73,18 @@ class BucketRow:
 
 
 @dataclass(frozen=True)
+class MentionRow:
+    """A game's day: its negative and positive reviews, and how many of each mention an update
+    (pipeline/mentions.py, which leaves out a review edited days after it was written)."""
+
+    date: date
+    negative: int
+    negative_mentions: int
+    positive: int
+    positive_mentions: int
+
+
+@dataclass(frozen=True)
 class PatchRow:
     """An official Steam post with its classifier label; `bundle_id` is its estimate bundle's
     (treatment candidates only, bundled as the effects stage bundles them)."""
@@ -95,6 +108,7 @@ class GameData:
     buckets: tuple[BucketRow, ...]
     patches: tuple[PatchRow, ...]
     estimates: tuple[StoredEstimate, ...]
+    mentions: tuple[MentionRow, ...] = ()  # none in a bundle built before they were counted
 
 
 @dataclass(frozen=True)
@@ -116,7 +130,15 @@ def _names(*types: type) -> frozenset[str]:
 
 
 ALLOWED_FIELDS = _names(
-    Bundle, CausalConfig, GameData, DayRow, AspectRow, BucketRow, PatchRow, StoredEstimate
+    Bundle,
+    CausalConfig,
+    GameData,
+    DayRow,
+    AspectRow,
+    BucketRow,
+    MentionRow,
+    PatchRow,
+    StoredEstimate,
 ) | {"schema"}
 
 
@@ -180,6 +202,10 @@ def _game(g: dict[str, Any]) -> GameData:
             for p in g["patches"]
         ),
         estimates=tuple(_estimate(e) for e in g["estimates"]),
+        mentions=tuple(
+            MentionRow(**{**m, "date": date.fromisoformat(m["date"])})
+            for m in g.get("mentions", [])
+        ),
     )
 
 
@@ -283,6 +309,24 @@ def build_bundle(
                     totals=int(r.n_reviews),
                 )
             )
+    mentions: dict[int, list[MentionRow]] = {a: [] for a in games}
+    for r in connection.execute(
+        text(
+            "SELECT appid, day, negative, negative_mentions, positive, positive_mentions "
+            "FROM app.update_mentions WHERE day < :today AND words_version = :words"
+        ),
+        {"today": today, "words": WORDS_VERSION},
+    ).all():
+        if int(r.appid) in mentions:
+            mentions[int(r.appid)].append(
+                MentionRow(
+                    date=r.day,
+                    negative=int(r.negative),
+                    negative_mentions=int(r.negative_mentions),
+                    positive=int(r.positive),
+                    positive_mentions=int(r.positive_mentions),
+                )
+            )
     posts = [
         r
         for r in connection.execute(
@@ -341,6 +385,7 @@ def build_bundle(
                         key=lambda e: (e.bundle_id, e.outcome, e.sample, e.horizon, e.method),
                     )
                 ),
+                mentions=tuple(sorted(mentions[appid], key=lambda m: m.date)),
             )
             for appid, (name, genres) in sorted(games.items())
         ),

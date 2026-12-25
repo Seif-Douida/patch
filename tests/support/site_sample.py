@@ -11,6 +11,8 @@ And the reports (schema 4), one of each kind the report page explains: a verifie
 causal claim, one whose causal claim the verifier reworded and some withheld, and a basic report
 written without a model. Their quote spans and review ids are invented too, and the exporter drops
 them as it drops the real ones.
+The verdicts (schema 6) are the real rules' (agent/verdict.py) on invented evidence that agrees
+with those reports, so their wording is always the code's own.
 
 Regenerate after changing the exporter: `uv run python tests/support/site_sample.py web/fixtures`
 """
@@ -21,10 +23,16 @@ import json
 import math
 import random
 import sys
+from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 
+import rule_fixtures as made
+
+from patchpulse.agent.evidence import Scope
 from patchpulse.agent.report import Report
+from patchpulse.agent.rules import CoreEvidence, decide
+from patchpulse.agent.verdict import Verdict, decide_verdict, verdict_text
 from patchpulse.export.site import (
     AspectDayRow,
     AspectModel,
@@ -220,6 +228,7 @@ def sample_files() -> dict[str, bytes]:
         aspects=Aspects(MODEL, aspect_days),
         effects=EFFECTS,
         reports=REPORTS,
+        verdicts=VERDICTS,
     )
     return {**site, "monitoring.json": _monitoring_sample(), "alerts.json": _alerts_sample()}
 
@@ -245,7 +254,7 @@ EFFECTS = Effects(
 )
 
 
-MODELS = {s: "gemini-3.5-flash-lite" for s in ("gather", "draft", "summary")}
+MODELS = {s: "gemini-3.5-flash-lite" for s in ("gather", "draft")}
 ALL_PASSED = {f"V{n}": 1.0 for n in range(1, 8)}
 
 
@@ -270,6 +279,56 @@ def _claim(
     }
 
 
+def _verdict(
+    bundle_id: str,
+    start: date,
+    before: float,
+    after: float,
+    normal: float,
+    effect: tuple[float, float] | None,
+    *,
+    flags: tuple[str, ...] = (),
+    sale: int = 0,
+) -> Verdict:
+    """The 14-day verdict on a share that went from `before` to `after` in a game whose share
+    moves by up to `normal` points without an update."""
+    total = after - before
+    estimated = effect or (None, None)
+    evidence = CoreEvidence(
+        estimate=replace(made.row(*estimated, flags=flags), horizon=14),
+        window=made.period(600, 120, share=after, sale=sale),
+        baseline=made.period(600, 120, share=before),
+        near_start=made.period(150, 30, sale=sale),
+        aspects=made.shares(),
+        decomposition={
+            **made.split(total, (total - normal, total + normal), 0.1, (-0.4, 0.6)),
+            "compared_with": {"weeks": 14, "quiet": True},
+        },
+        mentions=made.mentions(9.0, 31.0),
+    )
+    scope = Scope(
+        appid=1,
+        window=(start, start + timedelta(days=13)),
+        baseline=(start - timedelta(days=14), start - timedelta(days=1)),
+        start=start,
+        bundle_id=bundle_id,
+        horizon=14,
+        patch=None,
+    )
+    return decide_verdict(evidence, decide(evidence, made.CONFIG), made.CONFIG, scope)
+
+
+VERDICTS = {
+    "5001": _verdict(
+        "5001", date(2026, 8, 10), 78.2, 64.4, 6.0, (-13.1, -6.4), flags=("volume_spike",)
+    ),
+    "5011": _verdict(
+        "5011", date(2026, 7, 2), 62.1, 62.9, 7.0, (-4.4, 3.1), flags=("confounded",), sale=5
+    ),
+    "5012": _verdict("5012", date(2026, 8, 20), 61.8, 60.9, 7.0, None),
+}
+
+
 def _report(bundle_id: str, start: date, appid: int, **fields: object) -> Report:
     return Report.model_validate(
         {
@@ -291,18 +350,16 @@ def _report(bundle_id: str, start: date, appid: int, **fields: object) -> Report
     )
 
 
-# Invented reports for three bundles; Patch 2.1's window isn't over, so it has none.
+# Invented reports for three bundles; Patch 2.1's window isn't over, so it has none. The one on
+# Patch 0.9.4 was written before reports had a verdict: it keeps its own summary.
 REPORTS = {
     "5001": _report(
         "5001",
         date(2026, 8, 10),
         900001,
         model_ids=MODELS,
-        summary=(
-            "Positive reviews fell by about 14 points in the two weeks after Update 2.0, and the "
-            "drop holds against comparison games. Complaints about balance and difficulty rose the "
-            "most. (sample data)"
-        ),
+        summary=verdict_text(VERDICTS["5001"]) + " (sample data)",
+        verdict=VERDICTS["5001"],
         findings=[
             {"title": "The patch", "hypothesis": "H1", "claim_ids": ["c1", "c2"]},
             {"title": "Balance complaints", "hypothesis": "H1", "claim_ids": ["c3"]},
@@ -411,11 +468,8 @@ REPORTS = {
         date(2026, 8, 20),
         900002,
         model_ids={},
-        summary=(
-            "Inconclusive: the patch, noise or seasonality. Ruled out: a price change or sale, "
-            "off-topic reviews or a review bomb, a change in who reviewed. The claims below passed "
-            "the verifier. (sample data)"
-        ),
+        summary=verdict_text(VERDICTS["5012"]) + " (sample data)",
+        verdict=VERDICTS["5012"],
         findings=[{"title": "The patch", "hypothesis": "H1", "claim_ids": ["c1"]}],
         hypotheses=_hypotheses(
             H1="inconclusive", H2="rejected", H3="rejected", H4="rejected", H5="inconclusive"

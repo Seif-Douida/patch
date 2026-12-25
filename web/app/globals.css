@@ -42,8 +42,8 @@
   --heat-neg-4: #a1302f;
   --heat-neg-5: #791d1e;
   --hatch: #c3c4bd;
-  /* A report's explanation statuses (always with their words): supported in the pulse family,
-     inconclusive in a muted amber, ruled out in the neutral chip. */
+  /* How sure a statement is (always with its words): sure in the pulse family, open in a muted
+     amber. */
   --status-yes: #104281;
   --status-yes-wash: #dbe8f8;
   --status-open: #6b5a1e;
@@ -1431,8 +1431,8 @@ table {
   }
 }
 
-/* Reports (Phase 5, layout B): the five explanations first, then the summary, then each verified
-   claim under the explanation it backs; what the verifier withheld folds at the bottom. */
+/* Reports: the verdict first, then each verified claim under the explanation it is about; what the
+   verifier withheld folds at the bottom. */
 
 .patch-report {
   margin: 0.6rem 0 0;
@@ -1443,7 +1443,7 @@ table {
 }
 
 .report {
-  margin: 0.5rem 0 3rem;
+  margin: 1.25rem 0 3rem;
 }
 
 .report-meta {
@@ -1461,58 +1461,54 @@ table {
   font-size: var(--step--1);
 }
 
-.verdicts {
-  list-style: none;
-  margin: 0 0 1.75rem;
-  padding: 0;
-  display: grid;
-  grid-template-columns: repeat(5, minmax(0, 1fr));
-  gap: 0.5rem;
-}
-
+/* The verdict is always in words; its edge only repeats how sure they are. */
 .verdict {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 0.5rem;
-  padding: 0.7rem 0.8rem 0.8rem;
+  max-width: 44rem;
+  margin: 0 0 2.25rem;
+  padding: 1.1rem 1.25rem 1.2rem;
   background: var(--surface);
   border: 1px solid var(--hairline);
-  border-top: 3px solid var(--axis);
+  border-left: 4px solid var(--axis);
   border-radius: 6px;
 }
 
-.verdict-supported {
-  border-top-color: var(--status-yes);
+.verdict-established,
+.verdict-likely {
+  border-left-color: var(--status-yes);
 }
 
-.verdict-inconclusive {
-  border-top-color: var(--status-open);
+.verdict-clear {
+  border-left-color: var(--status-open);
 }
 
-.verdict-name {
-  font-weight: 700;
-  line-height: 1.25;
+.verdict h2 {
+  margin: 0;
+  font-size: var(--step-2);
+  line-height: 1.2;
 }
 
-.status {
-  display: inline-block;
-  padding: 0.05rem 0.55rem;
-  border-radius: 999px;
-  background: var(--chip);
-  color: var(--ink-2);
-  font-size: var(--step--1);
-  white-space: nowrap;
+.verdict-lede {
+  margin: 0.5rem 0 0;
+  font-size: var(--step-1);
+  line-height: 1.45;
 }
 
-.status-supported {
-  background: var(--status-yes-wash);
-  color: var(--status-yes);
+.verdict-list {
+  margin: 1.1rem 0 0;
 }
 
-.status-inconclusive {
-  background: var(--status-open-wash);
-  color: var(--status-open);
+.verdict-list h3 {
+  margin: 0;
+  font-size: var(--step-0);
+}
+
+.verdict-list ul {
+  margin: 0.3rem 0 0;
+  padding: 0 0 0 1.2rem;
+}
+
+.verdict-list li + li {
+  margin-top: 0.3rem;
 }
 
 .report-summary {
@@ -1527,7 +1523,12 @@ table {
   margin: 0 0 1.75rem;
 }
 
-.report-claims h2 {
+.report-findings {
+  margin: 0 0 0.25rem;
+}
+
+.report-claims h3 {
+  margin: 0;
   font-size: var(--step-0);
   padding: 0 0 0.4rem;
   border-bottom: 1px solid var(--hairline);
@@ -1595,29 +1596,15 @@ table {
 }
 
 @media (max-width: 640px) {
-  .verdicts {
-    grid-template-columns: 1fr;
-    gap: 0.35rem;
-  }
-
   .verdict {
-    flex-direction: row;
-    justify-content: space-between;
-    align-items: center;
-    padding: 0.55rem 0.75rem;
-    border-top-width: 1px;
-    border-top-color: var(--hairline);
-    border-left: 3px solid var(--axis);
+    padding: 0.9rem 1rem 1rem;
   }
 
-  .verdict-supported {
-    border-left-color: var(--status-yes);
+  .verdict h2 {
+    font-size: var(--step-1);
   }
 
-  .verdict-inconclusive {
-    border-left-color: var(--status-open);
-  }
-
+  .verdict-lede,
   .report-summary {
     font-size: var(--step-0);
   }

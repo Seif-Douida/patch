@@ -1,19 +1,17 @@
 import {
-  CONFIDENCE_LABELS,
   EXPLANATIONS,
-  STATUS_LABELS,
+  VERDICT_QUESTIONS,
   basisLine,
   fileClaims,
   formatRange,
   joinWords,
   modelNames,
-  orderedHypotheses,
   supportLine,
   withheldLines,
   withheldTotal,
 } from "@/lib/reports";
 import { formatDate } from "@/lib/series";
-import type { Hypothesis, PublicReport, ReportClaim } from "@/lib/types";
+import type { PublicReport, ReportClaim, Verdict } from "@/lib/types";
 
 const DAY_MS = 86_400_000;
 
@@ -24,13 +22,32 @@ function cutNote(report: PublicReport): string {
   return `The data runs only to ${formatDate(report.data_ends)}, so this covers ${days} days. `;
 }
 
-/** "The patch: inconclusive" */
-function sectionTitle(hypothesis: Hypothesis): string {
-  return `${EXPLANATIONS[hypothesis.code].long}: ${STATUS_LABELS[hypothesis.status].toLowerCase()}`;
+function VerdictList({ title, lines }: { title: string; lines: string[] }) {
+  if (lines.length === 0) return null;
+  return (
+    <div className="verdict-list">
+      <h3>{title}</h3>
+      <ul>
+        {lines.map((line) => (
+          <li key={line}>{line}</li>
+        ))}
+      </ul>
+    </div>
+  );
 }
 
-function Status({ status }: { status: Hypothesis["status"] }) {
-  return <span className={`status status-${status}`}>{STATUS_LABELS[status]}</span>;
+/** What the report opens with: was it the update, and how sure are we? */
+function VerdictBlock({ verdict }: { verdict: Verdict }) {
+  const questions = VERDICT_QUESTIONS[verdict.level];
+  return (
+    <section className={`verdict verdict-${verdict.level}`} aria-labelledby="verdict-title">
+      <h2 id="verdict-title">{verdict.title}</h2>
+      <p className="verdict-lede">{verdict.lede}</p>
+      <VerdictList title={questions.why} lines={verdict.reasons} />
+      <VerdictList title={questions.held} lines={verdict.held_back} />
+      <VerdictList title="What else was going on" lines={verdict.also} />
+    </section>
+  );
 }
 
 function Claim({ claim }: { claim: ReportClaim }) {
@@ -55,7 +72,7 @@ function Claim({ claim }: { claim: ReportClaim }) {
 function ClaimSection({ id, title, claims }: { id: string; title: string; claims: ReportClaim[] }) {
   return (
     <section className="report-claims" aria-labelledby={id}>
-      <h2 id={id}>{title}</h2>
+      <h3 id={id}>{title}</h3>
       <ul>
         {claims.map((claim) => (
           <Claim key={claim.claim_id} claim={claim} />
@@ -78,44 +95,44 @@ function Provenance({ report }: { report: PublicReport }) {
 }
 
 /**
- * A report in layout B (Phase 5 design D11): the five explanations first, then the summary, then
- * each verified claim under the explanation it backs, and what the verifier withheld, folded, as
- * kinds and counts only. Used for patch reports and, from the API, for Ask's answers.
+ * A report: the verdict first, then each verified claim under the explanation it is about, and
+ * what the verifier withheld, folded, as kinds and counts only. Used for patch reports and, from
+ * the API, for Ask's answers. `verdict` is the last night's, which can be newer than the report
+ * (they are rewritten a few a night); without it the report's own shows, and a report from before
+ * the verdicts keeps its summary.
  */
-export function ReportView({ report }: { report: PublicReport }) {
+export function ReportView({
+  report,
+  verdict,
+}: {
+  report: PublicReport;
+  verdict?: Verdict | null;
+}) {
   const { filed, unfiled } = fileClaims(report);
   const withheld = withheldLines(report.withheld);
   const days = report.horizon && !report.data_ends ? `The ${report.horizon} days from` : "From";
+  const shown = verdict ?? report.verdict;
   return (
     <article className="report">
+      {shown ? <VerdictBlock verdict={shown} /> : <p className="report-summary">{report.summary}</p>}
+
+      <h2 className="report-findings">What the numbers and reviews show</h2>
       <p className="report-meta">
         {days} {formatRange(report.window.start, report.window.end)}. {cutNote(report)}
-        {CONFIDENCE_LABELS[report.confidence]}.
       </p>
 
       {report.basic && (
         <p className="report-basic" role="note">
           Written without the language model: none answered when this report was due, so it gives
-          the core numbers and a template summary. It is written again at the next update.
+          the core numbers only. It is written again at the next update.
         </p>
       )}
 
-      <ul className="verdicts" aria-label="Explanations checked">
-        {orderedHypotheses(report).map((h) => (
-          <li key={h.code} className={`verdict verdict-${h.status}`}>
-            <span className="verdict-name">{EXPLANATIONS[h.code].short}</span>
-            <Status status={h.status} />
-          </li>
-        ))}
-      </ul>
-
-      <p className="report-summary">{report.summary}</p>
-
-      {filed.map(({ hypothesis, claims }) => (
+      {filed.map(({ code, claims }) => (
         <ClaimSection
-          key={hypothesis.code}
-          id={`claims-${hypothesis.code}`}
-          title={sectionTitle(hypothesis)}
+          key={code}
+          id={`claims-${code}`}
+          title={EXPLANATIONS[code]}
           claims={claims}
         />
       ))}

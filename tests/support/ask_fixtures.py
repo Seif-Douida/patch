@@ -65,7 +65,6 @@ ANSWERS: dict[str, Answer] = {
         ]
     },
     "draft": draft,
-    "summary": lambda _: {"summary": "Some negative reviews report crashes after the patch."},
 }
 
 

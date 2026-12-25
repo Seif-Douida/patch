@@ -100,7 +100,7 @@ def record(
 ) -> RunRecord:
     hyps = result.hypotheses if isinstance(result, Report) else []
     basic = isinstance(result, Report) and result.basic
-    return RunRecord(result, window, hyps, draft, None, Trace(calls=list(calls)), basic)
+    return RunRecord(result, window, hyps, draft, Trace(calls=list(calls)), basic)
 
 
 def incident(

@@ -1,7 +1,7 @@
 import { cleanup, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
 
-import type { Hypothesis, PublicReport, ReportClaim } from "@/lib/types";
+import type { Hypothesis, PublicReport, ReportClaim, Verdict } from "@/lib/types";
 
 import { ReportView } from "./ReportView";
 
@@ -18,6 +18,23 @@ function claim(id: string, text: string, extra: Partial<ReportClaim> = {}): Repo
     unit: null,
     reworded: false,
     supported_by: 0,
+    ...extra,
+  };
+}
+
+function verdict(extra: Partial<Verdict> = {}): Verdict {
+  return {
+    version: "v1",
+    level: "likely",
+    title: "Likely the update",
+    lede: "Positive reviews fell from 85% to 65% in the 14 days from the update of 2 July 2026.",
+    before: 85,
+    after: 65,
+    reasons: ["That is more than this game moves by itself."],
+    held_back: ["A Steam sale was running. That rarely moves the share."],
+    also: ["At least half of the change comes from another mix of players."],
+    doubts: ["sale"],
+    named: ["sale", "who_reviewed"],
     ...extra,
   };
 }
@@ -74,32 +91,75 @@ function precedes(first: Element, second: Element): boolean {
 describe("ReportView", () => {
   afterEach(cleanup);
 
-  it("tiles_come_first_in_hypothesis_order", () => {
-    render(<ReportView report={report()} />);
+  it("the_verdict_comes_first_with_its_reasons", () => {
+    render(<ReportView report={report()} verdict={verdict()} />);
 
-    const tiles = within(screen.getByRole("list", { name: "Explanations checked" }));
-    const items = tiles.getAllByRole("listitem").map((item) => item.textContent);
-    expect(items).toEqual([
-      "The patchInconclusive",
-      "Price or saleSupported",
-      "Off-topicRuled out",
-      "Who reviewedRuled out",
-      "NoiseInconclusive",
+    const block = screen.getByRole("region", { name: "Likely the update" });
+    expect(within(block).getByRole("heading", { level: 2 }).textContent).toBe("Likely the update");
+    expect(within(block).getByText(/^Positive reviews fell from 85% to 65%/)).toBeTruthy();
+    const lists = within(block).getAllByRole("list");
+    expect(lists.map((l) => l.previousElementSibling?.textContent)).toEqual([
+      "Why likely, and not established?",
+      "What holds it back",
+      "What else was going on",
     ]);
+    expect(lists.map((l) => l.textContent)).toEqual([
+      "That is more than this game moves by itself.",
+      "A Steam sale was running. That rarely moves the share.",
+      "At least half of the change comes from another mix of players.",
+    ]);
+    // It replaces the report's own summary, and nothing on the page says anything surer.
+    expect(screen.queryByText(/^Reviews stayed about as positive/)).toBeNull();
+    expect(precedes(block, screen.getByText(/doubled during the sale/))).toBe(true);
+    expect(document.body.textContent).not.toMatch(/Supported|Inconclusive|Ruled out|confidence/i);
+  });
+
+  it.each([
+    ["established", "Why established?", "What we can't rule out"],
+    ["clear", "Why a clear change?", "Why not the update?"],
+    ["none", "Why no clear change?", "What holds it back"],
+    ["no_data", "Why can't we tell?", "What holds it back"],
+  ] as const)("a_%s_verdict_asks_its_own_questions", (level, why, held) => {
+    render(<ReportView report={report()} verdict={verdict({ level, title: "Title" })} />);
+
+    const titles = screen.getAllByRole("heading", { level: 3 }).map((h) => h.textContent);
+    expect(titles.slice(0, 2)).toEqual([why, held]);
+  });
+
+  it("a_verdict_with_nothing_to_hold_back_shows_no_empty_list", () => {
+    render(<ReportView report={report()} verdict={verdict({ held_back: [], also: [] })} />);
+
+    const block = screen.getByRole("region", { name: "Likely the update" });
+    expect(within(block).getAllByRole("list")).toHaveLength(1);
+  });
+
+  it("an_answers_own_verdict_shows_and_a_newer_one_replaces_it", () => {
+    // Ask's answers carry theirs; a patch report's page gets tonight's from the site data.
+    const own = verdict({ level: "clear", title: "A clear change, cause unknown" });
+    const { rerender } = render(<ReportView report={report({ verdict: own })} />);
+    expect(screen.getByRole("region", { name: "A clear change, cause unknown" })).toBeTruthy();
+
+    rerender(<ReportView report={report({ verdict: own })} verdict={verdict()} />);
+    expect(screen.getByRole("region", { name: "Likely the update" })).toBeTruthy();
+    expect(screen.queryByText("A clear change, cause unknown")).toBeNull();
+  });
+
+  it("a_report_from_before_the_verdicts_keeps_its_summary", () => {
+    render(<ReportView report={report()} verdict={null} />);
+
     const summary = screen.getByText(/^Reviews stayed about as positive/);
-    expect(precedes(screen.getByRole("list", { name: "Explanations checked" }), summary)).toBe(
-      true,
-    );
+    expect(precedes(summary, screen.getByText(/doubled during the sale/))).toBe(true);
+    expect(screen.queryByRole("heading", { name: /^Why/ })).toBeNull();
   });
 
   it("a_figure_says_how_many_reviews_it_came_from", () => {
     render(<ReportView report={report()} />);
 
-    const sale = screen.getByRole("region", { name: "A price change or sale: supported" });
+    const sale = screen.getByRole("region", { name: "A price change or sale" });
     expect(within(sale).getByText("from 1,288 reviews")).toBeTruthy();
     expect(screen.queryByText(/supported by/)).toBeNull();
     // An estimate has no review count: no line rather than a wrong one.
-    const patch = screen.getByRole("region", { name: "The patch: inconclusive" });
+    const patch = screen.getByRole("region", { name: "The update" });
     expect(patch.querySelector(".claim-support")).toBeNull();
   });
 
@@ -116,8 +176,8 @@ describe("ReportView", () => {
   it("claims_sit_under_their_explanation", () => {
     render(<ReportView report={report()} />);
 
-    const patch = screen.getByRole("region", { name: "The patch: inconclusive" });
-    const sale = screen.getByRole("region", { name: "A price change or sale: supported" });
+    const patch = screen.getByRole("region", { name: "The update" });
+    const sale = screen.getByRole("region", { name: "A price change or sale" });
     expect(within(patch).getByText(/consistent with the patch/)).toBeTruthy();
     expect(within(patch).queryByText(/doubled during the sale/)).toBeNull();
     expect(within(sale).getByText(/doubled during the sale/)).toBeTruthy();
@@ -194,9 +254,7 @@ describe("ReportView", () => {
 
     const notice = screen.getByRole("note");
     expect(notice.textContent).toMatch(/^Written without the language model/);
-    expect(precedes(notice, screen.getByRole("list", { name: "Explanations checked" }))).toBe(
-      true,
-    );
+    expect(precedes(notice, screen.getByText(/doubled during the sale/))).toBe(true);
     expect(screen.getByText(/without a language model, from data version 42/)).toBeTruthy();
 
     cleanup();

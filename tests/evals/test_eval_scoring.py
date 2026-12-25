@@ -7,6 +7,7 @@ from __future__ import annotations
 from datetime import date, timedelta
 
 import pytest
+from agent_fixtures import sample_verdict
 from eval_fixtures import (
     WINDOW,
     aspects_call,
@@ -23,6 +24,7 @@ from patchpulse.agent.report import (
     WithheldClaim,
 )
 from patchpulse.agent.tools import ToolCall, Trace
+from patchpulse.agent.verdict import Level
 from patchpulse.evals.scoring import (
     ClaimStats,
     ToolCallStats,
@@ -70,6 +72,45 @@ def test_h5_supported_is_no_change_and_nothing_supported_is_undetermined() -> No
     assert predicted_category(report(hypotheses(h5="supported")), Trace()) == "no_change"
     assert predicted_category(report(hypotheses(h5="rejected")), Trace()) == "undetermined"
     assert predicted_category(report(hypotheses()), Trace()) == "undetermined"
+
+
+@pytest.mark.parametrize(
+    ("level", "named", "expected"),
+    [
+        ("established", (), "patch"),
+        ("likely", ("review_bomb",), "patch"),  # the title credits the update
+        ("clear", ("review_bomb", "sale"), "platform_policy"),
+        ("clear", ("awards_week", "who_reviewed", "sale"), "awards_week"),
+        ("clear", ("who_reviewed",), "audience_shift"),
+        ("clear", ("sale",), "undetermined"),  # said to run at the time, never to be the cause
+        ("clear", (), "undetermined"),
+        ("none", (), "no_change"),
+        ("no_data", (), "undetermined"),
+    ],
+)
+def test_the_verdicts_title_names_the_cause(
+    level: Level, named: tuple[str, ...], expected: str
+) -> None:
+    # Whatever the explanations say: H2 is supported here, and the title decides.
+    verdict = sample_verdict(level).model_copy(update={"named": list(named)})
+    result = report(hypotheses(("H2",))).model_copy(update={"verdict": verdict})
+
+    assert predicted_category(result, Trace(calls=[aspects_call(6.0, 4.0)])) == expected
+
+
+def test_alarms_on_controls_read_the_verdict() -> None:
+    control = incident("no_change", direction="none")
+
+    def alarms(level: Level, *named: str) -> tuple[bool, bool]:
+        verdict = sample_verdict(level).model_copy(update={"named": list(named)})
+        result = report(hypotheses(("H4",))).model_copy(update={"verdict": verdict})
+        score = score_case(control, record(result))
+        return score.cause_alarm, score.change_alarm
+
+    assert alarms("none") == (False, False)  # H4 alone no longer blames anything
+    assert alarms("likely") == (True, True)
+    assert alarms("clear", "who_reviewed") == (True, True)
+    assert alarms("clear") == (False, True)
 
 
 def test_lenient_accepts_a_secondary_cause() -> None:

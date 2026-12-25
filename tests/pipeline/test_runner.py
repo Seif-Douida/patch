@@ -28,6 +28,7 @@ from patchpulse.agent.bundle import Bundle, load_bundle
 from patchpulse.agent.graph import ReportRequest
 from patchpulse.agent.report import Report
 from patchpulse.agent.store import latest_reports, write_report
+from patchpulse.agent.verdict import Verdict
 from patchpulse.config import Settings, SettingsError
 from patchpulse.db.engine import make_engine
 from patchpulse.db.migrate import upgrade_to_head
@@ -118,6 +119,7 @@ def stub_export(
     data_version: int,
     generated_at: datetime,
     aspect_model: AspectModel | None = None,
+    verdicts: Mapping[str, Verdict] | None = None,
 ) -> dict[str, bytes]:
     return {"index.json": b"{}\n"}
 
@@ -125,6 +127,7 @@ def stub_export(
 @dataclass
 class RecordingExport:
     models: list[AspectModel | None] = field(default_factory=list)
+    verdicts: list[dict[str, str]] = field(default_factory=list)  # bundle id -> level, each night
 
     def __call__(
         self,
@@ -133,8 +136,10 @@ class RecordingExport:
         data_version: int,
         generated_at: datetime,
         aspect_model: AspectModel | None = None,
+        verdicts: Mapping[str, Verdict] | None = None,
     ) -> dict[str, bytes]:
         self.models.append(aspect_model)
+        self.verdicts.append({b: v.level for b, v in (verdicts or {}).items()})
         return {"index.json": b"{}\n"}
 
 
@@ -1070,6 +1075,36 @@ class FakeEffects:
         return next_outcome
 
 
+def test_the_night_counts_the_mentions_before_the_bundle_is_built(env: Env) -> None:
+    result = env.run(dbt=ok_dbt, export=stub_export, bundle=fixture_bundle)
+
+    order = list(result.stages["durations_s"])
+    assert order.index("dbt") < order.index("mentions") < order.index("bundle")
+    counted = result.stages["mentions"]
+    # Every complete day both games cover: the 20 days of backfill, today left out.
+    assert (counted["days"], counted["reviews"], counted["remaining"]) == (40, 10, 0)
+    assert env.rows("SELECT COUNT(*) FROM app.update_mentions")[0][0] == 40
+
+
+def test_failing_mentions_are_a_warning_and_the_night_publishes(
+    env: Env, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def broken(*_: Any, **__: Any) -> None:
+        raise RuntimeError("Invalid object name 'app.update_mentions'")
+
+    monkeypatch.setattr("patchpulse.pipeline.mentions.count_mentions", broken)
+
+    result = env.run(dbt=ok_dbt, export=stub_export)
+
+    assert result.status == "succeeded"
+    assert len(env.publisher.calls) == 1
+    assert result.stages["mentions"]["skipped"].startswith("RuntimeError: Invalid object name")
+    (finding,) = env.rows(
+        "SELECT severity FROM ops.data_quality_result WHERE check_name = 'mentions_skipped'"
+    )
+    assert finding.severity == "warn"
+
+
 def test_effects_failure_is_a_warning_and_the_night_publishes(env: Env) -> None:
     # Review focus 4: the estimates lag a night; the site still goes out.
     effects = FakeEffects([RuntimeError("Invalid object name 'mart.daily_game_sentiment'")])
@@ -1433,6 +1468,38 @@ def test_a_failing_bundle_is_a_warning_and_the_night_publishes(env: Env) -> None
         "SELECT severity FROM ops.data_quality_result WHERE check_name = 'bundle_skipped'"
     )
     assert finding.severity == "warn"
+
+
+def test_the_site_gets_tonights_verdicts(env: Env) -> None:
+    export = RecordingExport()
+
+    result = env.run(settings=env.settings, dbt=ok_dbt, export=export, bundle=fixture_bundle)
+
+    ((level,),) = [list(night.values()) for night in export.verdicts]
+    assert level in ("established", "likely", "clear", "none", "no_data")
+    assert list(export.verdicts[0]) == ["p1"]  # whether or not its report is written yet
+    assert result.stages["export"]["verdicts"] == 1
+
+
+def test_failing_verdicts_are_a_warning_and_the_night_publishes(
+    env: Env, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def broken(bundle: Bundle) -> dict[str, Verdict]:
+        raise ValueError("no sentence for the doubt x")
+
+    monkeypatch.setattr("patchpulse.agent.store.bundle_verdicts", broken)
+    export = RecordingExport()
+
+    result = env.run(dbt=ok_dbt, export=export, bundle=fixture_bundle)
+
+    assert result.status == "succeeded"
+    assert export.verdicts == [{}]
+    assert len(env.publisher.calls) == 1
+    (finding,) = env.rows(
+        "SELECT severity, detail FROM ops.data_quality_result WHERE check_name = 'verdicts_skipped'"
+    )
+    assert finding.severity == "warn"
+    assert finding.detail.startswith("ValueError: no sentence")
 
 
 def test_a_failing_reports_stage_is_a_warning_without_secrets(env: Env) -> None:
@@ -1845,7 +1912,7 @@ def test_the_reports_stage_record_never_holds_its_runs(env: Env) -> None:
     from patchpulse.pipeline.reports import ScoredRun
 
     record = RunRecord(
-        sample_report("p1", 7), None, [], None, None, Trace(retrieved={1: "secret review"}), False
+        sample_report("p1", 7), None, [], None, Trace(retrieved={1: "secret review"}), False
     )
     night = replace(tonight(due=1, written=1), runs=(ScoredRun("p1-7d", record, "t1"),))
     stages = monitoring()

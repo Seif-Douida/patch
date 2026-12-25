@@ -1,18 +1,18 @@
 """The agent's workflow (design D4, spec §10.1): a bounded LangGraph state graph.
 
-    scope -> core_evidence -> rules -> gather -> draft -> verify -> summarize -> finalize
+    scope -> core_evidence -> rules -> gather -> draft -> verify -> finalize
 
 - scope: a nightly request names its bundle and horizon (no model call); a visitor's question is
   placed by one model call, then checked: a tracked game, a window inside its data, a known patch.
   What can't be placed is a Refusal in plain words, at most the scope call spent.
-- core_evidence and rules: the same tool calls for every report, then H1-H5 from fixed rules.
+- core_evidence and rules: the same tool calls for every report, then H1-H5 and the verdict the
+  report opens with, from fixed rules (agent/verdict.py). No model writes or changes the verdict.
 - gather: one model call plans up to MAX_MODEL_TOOL_CALLS review searches and patch-notes reads.
-- draft: the model's findings and claims; verify: the verifier's rules; summarize: a second model
-  call from the verified claims only, checked by V6 and V7, the template when it fails.
-- finalize: the report with its confidence and the rules' pass rates.
+- draft: the model's findings and claims; verify: the verifier's rules.
+- finalize: the report, its summary the verdict's own sentences, with the rules' pass rates.
 
 Every model call goes through the router. With every model down before the draft, the report is
-basic: fixed claims from the core evidence and the template summary. A run uses one bundle (the
+basic: fixed claims from the core evidence under the same verdict. A run uses one bundle (the
 deps hold it), so every call and V2's re-execution see the same data version. The deps' tracer
 hears of each step, tool call and model call (agent/tracing.py: counts and ids, never text).
 """
@@ -52,19 +52,18 @@ from patchpulse.agent.report import (
     renumbered,
 )
 from patchpulse.agent.router import AllModelsDownError, ModelRouter
-from patchpulse.agent.rules import CoreEvidence, HypothesisResult, decide
+from patchpulse.agent.rules import CoreEvidence, HypothesisResult, change_in, decide, is_supported
 from patchpulse.agent.search import ReviewSearch, SearchMode
 from patchpulse.agent.tools import ExternalCalls, ModelCall, ToolCall, Tools, Trace
 from patchpulse.agent.tracing import NoTracer, Observer, Tracer
 from patchpulse.agent.untrusted import wrap_patch_notes, wrap_question, wrap_reviews
+from patchpulse.agent.verdict import Verdict, decide_verdict, verdict_text
 from patchpulse.agent.verifier import (
     HYPOTHESIS_TITLES,
     Verified,
     basic_claims,
     safe_findings,
-    template_summary,
     verify_claims,
-    verify_summary,
 )
 from patchpulse.causal.awards import first_day_before, ordinary_days
 from patchpulse.ingest.http import SteamHttp
@@ -125,14 +124,13 @@ class AgentDeps:
 @dataclass(frozen=True)
 class RunRecord:
     """One run as Phase 6's evals keep it: the result, the scoped window, the explanations'
-    statuses, the model's draft and its summary before V6 and V7, and the trace (tool and model
-    calls, and the full text of every review retrieved, so it never leaves data/local)."""
+    statuses, the model's draft before the verifier, and the trace (tool and model calls, and the
+    full text of every review retrieved, so it never leaves data/local)."""
 
     result: Report | Refusal
     window: tuple[date, date] | None
     hypotheses: list[HypothesisResult]
     draft: Draft | None
-    raw_summary: str | None
     trace: Trace
     basic: bool
     trace_id: str | None = None  # the Langfuse trace, when traced (Phase 7's online evals)
@@ -148,13 +146,11 @@ class _State(TypedDict, total=False):
     refusal: Refusal
     evidence: CoreEvidence
     hypotheses: list[HypothesisResult]
+    verdict: Verdict
     basic: bool
     draft: Draft
     verified: Verified
     findings: list[Finding]
-    summary: str
-    raw_summary: str  # the model's summary before V6 and V7
-    summary_passed: bool | None
     report: Report
     started: float  # time.monotonic() when the run began
 
@@ -321,7 +317,14 @@ class _Nodes:
         question = state["request"].question
         if question:
             lines += ["Question:", wrap_question(question)]
-        lines += ["", "Explanations, as the rules set them:"]
+        verdict = state["verdict"]
+        lines += [
+            "",
+            f"Verdict, set by fixed rules ({verdict.level}): {verdict.title}.",
+            verdict_text(verdict),
+            "",
+            "Explanations, as the rules set them:",
+        ]
         for h in state["hypotheses"]:
             lines.append(
                 f"- {h.code} ({HYPOTHESIS_TITLES[h.code].lower()}): {h.status}, by {h.rule}"
@@ -355,7 +358,10 @@ class _Nodes:
         return {"evidence": evidence}
 
     def rules(self, state: _State) -> dict[str, Any]:
-        return {"hypotheses": decide(state["evidence"], self.deps.bundle.causal)}
+        evidence, config = state["evidence"], self.deps.bundle.causal
+        hypotheses = decide(evidence, config)
+        verdict = decide_verdict(evidence, hypotheses, config, state["scope"])
+        return {"hypotheses": hypotheses, "verdict": verdict}
 
     def gather(self, state: _State) -> dict[str, Any]:
         tools, scope = state["tools"], state["scope"]
@@ -393,46 +399,25 @@ class _Nodes:
             return {"basic": True}
 
     def verify(self, state: _State) -> dict[str, Any]:
-        trace, tools, config = state["trace"], state["tools"], self.deps.bundle.causal
-        bomb = any(h.code == "H3" and h.status == "supported" for h in state["hypotheses"])
-        if state.get("basic"):
-            claims = basic_claims(state["evidence"])
-            verified = verify_claims(claims, trace, tools, config, review_bomb=bomb)
-            return {"verified": verified, "findings": _basic_findings(state["evidence"], verified)}
+        trace, evidence = state["trace"], state["evidence"]
+        basic = bool(state.get("basic"))
+        verified = verify_claims(
+            basic_claims(evidence) if basic else state["draft"].claims,
+            trace,
+            state["tools"],
+            self.deps.bundle.causal,
+            review_bomb=is_supported(state["hypotheses"], "H3"),
+            change=change_in(evidence),
+            established=state["verdict"].level == "established",
+        )
+        if basic:
+            return {"verified": verified, "findings": _basic_findings(evidence, verified)}
         draft = state["draft"]
-        verified = verify_claims(draft.claims, trace, tools, config, review_bomb=bomb)
         findings = safe_findings(draft.findings, verified.claims, trace.retrieved)
         return {"verified": verified, "findings": findings}
 
-    def summarize(self, state: _State) -> dict[str, Any]:
-        verified, hypotheses = state["verified"], state["hypotheses"]
-        template = template_summary(verified.claims, hypotheses)
-        if state.get("basic"):
-            return {"summary": template, "summary_passed": None}
-        lines = ["Verified claims:"]
-        for c in verified.claims:
-            value = "" if c.value is None else f" [value {c.value} {c.unit or ''}]".rstrip()
-            kind = c.claim_type + (", reworded by the verifier" if c.reworded else "")
-            lines.append(f"- {c.claim_id} ({kind}): {c.text}{value}")
-        lines += ["", "Explanations:"]
-        lines += [
-            f"- {h.code} ({HYPOTHESIS_TITLES[h.code].lower()}): {h.status}" for h in hypotheses
-        ]
-        try:
-            data = self._ask(state, "summary", "\n".join(lines))
-        except AllModelsDownError:
-            return {"summary": template, "summary_passed": None}
-        raw = str(data["summary"])
-        checked = verify_summary(raw, verified.claims, state["trace"].retrieved)
-        if checked is None:
-            return {"summary": template, "raw_summary": raw, "summary_passed": False}
-        return {"summary": checked, "raw_summary": raw, "summary_passed": True}
-
     def finalize(self, state: _State) -> dict[str, Any]:
         request, scope, verified = state["request"], state["scope"], state["verified"]
-        rates = dict(verified.pass_rates)
-        if state.get("summary_passed") is not None:
-            rates["V6"] = 1.0 if state["summary_passed"] else 0.0
         if request.question is None:
             report_id = f"{request.bundle_id}-{request.horizon}d"
         else:
@@ -450,14 +435,15 @@ class _Nodes:
             data_version=self.deps.bundle.data_version,
             model_ids=dict(state["model_ids"]),
             prompt_version=PROMPT_VERSION,
-            summary=state["summary"],
+            verdict=state["verdict"],
+            summary=verdict_text(state["verdict"]),
             findings=state["findings"],
             hypotheses=state["hypotheses"],
             claims=verified.claims,
             withheld_claims=verified.withheld,
             confidence="low",
             basic=bool(state.get("basic")),
-            rule_pass_rates=dict(sorted(rates.items())),
+            rule_pass_rates=dict(sorted(verified.pass_rates.items())),
             usage=[
                 ModelUse(
                     step=c.step,
@@ -520,7 +506,6 @@ def build_graph(deps: AgentDeps) -> Any:
         "gather": nodes.gather,
         "draft": nodes.draft,
         "verify": nodes.verify,
-        "summarize": nodes.summarize,
         "finalize": nodes.finalize,
     }
     for name, step in steps.items():
@@ -535,8 +520,7 @@ def build_graph(deps: AgentDeps) -> Any:
         "gather", lambda s: "verify" if s.get("basic") else "draft", ["draft", "verify"]
     )
     graph.add_edge("draft", "verify")
-    graph.add_edge("verify", "summarize")
-    graph.add_edge("summarize", "finalize")
+    graph.add_edge("verify", "finalize")
     graph.add_edge("finalize", END)
     return graph.compile()
 
@@ -598,7 +582,6 @@ def run_recorded(request: ReportRequest, deps: AgentDeps) -> RunRecord:
         window=None if scope is None else scope.window,
         hypotheses=list(final.get("hypotheses", [])),
         draft=final.get("draft"),
-        raw_summary=final.get("raw_summary"),
         trace=trace,
         basic=bool(final.get("basic")),
         trace_id=observer.trace_id,

@@ -8,9 +8,9 @@ ahead of its estimate.
 
 A report is redone only when its evidence changes, never to get new wording: its fingerprint
 covers the core tool results for its window (not the game overview, whose totals move every
-night), its estimate rows at its horizon, the settings the gate and the rules read, and the prompt
-version. A basic report is due again the next night. Rows are append-only; readers take each
-(bundle, horizon)'s latest.
+night), its estimate rows at its horizon, the settings the gate and the rules read, and the
+verdict's and the prompts' versions. A basic report is due again the next night. Rows are
+append-only; readers take each (bundle, horizon)'s latest.
 """
 
 from __future__ import annotations
@@ -25,7 +25,7 @@ from sqlalchemy import Connection, func, insert, select
 
 from patchpulse.agent.bundle import Bundle
 from patchpulse.agent.evidence import HORIZONS, bundle_scope, core_evidence
-from patchpulse.agent.gate import PLACEBO_P
+from patchpulse.agent.gate import CLEAR_PTS, PLACEBO_P
 from patchpulse.agent.prompts import PROMPT_VERSION
 from patchpulse.agent.report import Report, public_copy
 from patchpulse.agent.rules import (
@@ -35,8 +35,12 @@ from patchpulse.agent.rules import (
     H4_COMPOSITION_SHARE,
     H4_SMALL_PTS,
     H5_BIG_PTS,
+    MENTION_RISE_PTS,
+    MIN_MENTION_REVIEWS,
+    decide,
 )
 from patchpulse.agent.tools import Tools, Trace
+from patchpulse.agent.verdict import VERDICT_VERSION, Verdict, decide_verdict
 from patchpulse.causal.estimate import fingerprint as evidence_fingerprint
 from patchpulse.db import tables
 
@@ -48,7 +52,10 @@ _THRESHOLDS = (
     H4_COMPOSITION_SHARE,
     H4_SMALL_PTS,
     H5_BIG_PTS,
+    MENTION_RISE_PTS,
+    MIN_MENTION_REVIEWS,
     PLACEBO_P,
+    CLEAR_PTS,
 )
 
 Key = tuple[str, int]
@@ -65,6 +72,7 @@ class ReportInputs:
     gate: tuple[bool, ...]  # the causal config's verdicts, which the causal gate reads
     thresholds: tuple[float, ...]
     prompt_version: str
+    verdict_version: str = VERDICT_VERSION
 
 
 @dataclass(frozen=True)
@@ -135,7 +143,25 @@ def report_fingerprint(inputs: ReportInputs) -> str:
         inputs.gate,
         inputs.thresholds,
         inputs.prompt_version,
+        inputs.verdict_version,
     )
+
+
+def bundle_verdicts(bundle: Bundle) -> dict[str, Verdict]:
+    """Every update's verdict from tonight's data, at the horizon of the report the site shows
+    (the longest with estimate rows), whether that report is written, older or missing."""
+    horizons: dict[str, int] = {}
+    for bundle_id, horizon, _ in _candidates(bundle):
+        horizons[bundle_id] = max(horizon, horizons.get(bundle_id, 0))
+    tools = Tools(bundle, Trace(run="verdicts"))  # one for all: it sums a game's days once
+    verdicts: dict[str, Verdict] = {}
+    for bundle_id, horizon in sorted(horizons.items()):
+        scope = bundle_scope(bundle, bundle_id, horizon)
+        evidence = core_evidence(tools, scope)
+        hypotheses = decide(evidence, bundle.causal)
+        verdicts[bundle_id] = decide_verdict(evidence, hypotheses, bundle.causal, scope)
+        tools.trace.calls.clear()
+    return verdicts
 
 
 def _candidates(bundle: Bundle) -> list[tuple[str, int, date]]:

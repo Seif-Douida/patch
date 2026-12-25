@@ -17,6 +17,7 @@ from patchpulse.agent.bundle import (
     Bundle,
     DayRow,
     GameData,
+    MentionRow,
     PatchRow,
     dump_bundle,
     load_bundle,
@@ -101,6 +102,9 @@ def sample_bundle() -> Bundle:
             stored(7, "synth", -2.5),
             stored(14, "synth", None),
         ),
+        mentions=(
+            MentionRow(DAY, negative=28, negative_mentions=9, positive=118, positive_mentions=4),
+        ),
     )
     return Bundle(
         data_version=41,
@@ -131,6 +135,16 @@ def test_bundle_refuses_fields_outside_the_allowlist() -> None:
 
     with pytest.raises(ValueError, match="'text'"):
         dump_bundle(leaky)
+
+
+def test_a_bundle_from_before_the_mentions_still_loads() -> None:
+    """The API reads the last night's bundle until the next one: a deploy never waits for it."""
+    document = json.loads(gzip.decompress(dump_bundle(sample_bundle())))
+    del document["games"][0]["mentions"]
+
+    (game,) = load_bundle(gzip.compress(json.dumps(document).encode())).games
+
+    assert game.mentions == ()
 
 
 def test_unknown_bundle_schema_is_refused() -> None:
