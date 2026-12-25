@@ -45,6 +45,8 @@ What these numbers don't say:
 
 **The eval gate:** every pull request replays all 32 incidents and the injection set from a cache, with no model call. A deliberately weakened verifier ([#40](https://github.com/Seif-Douida/patch/pull/40)) passed the unit tests and was blocked by the gate. It is paused since the move to 15 topics, until its recorded cases are rebuilt with them.
 
+**The verdict check:** a pull request that touches the rules also runs them on [8,998 dates](evals/dates/about.yaml), 8,817 of them without a patch. One wrong "established" there fails the check.
+
 ## How it fits together
 
 ```mermaid
@@ -121,7 +123,7 @@ flowchart LR
 | `dbt/` | staging, core and mart models, with their tests |
 | `web/` | the Next.js static dashboard |
 | `infra/` | Bicep for Azure |
-| `evals/` | the frozen golden incidents and injection set, the judge rubric and the gate's thresholds |
+| `evals/` | the frozen golden incidents and injection set, the dates the verdicts are checked on, the judge rubric and the gates' thresholds |
 | `reports/` | the evaluation, benchmark and calibration reports |
 | `.github/workflows/` | CI, the eval gate, deploys, the site publish, retraining, uptime and the cost guard |
 

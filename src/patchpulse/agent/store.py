@@ -25,7 +25,7 @@ from sqlalchemy import Connection, func, insert, select
 
 from patchpulse.agent.bundle import Bundle
 from patchpulse.agent.evidence import HORIZONS, bundle_scope, core_evidence
-from patchpulse.agent.gate import CLEAR_PTS, PLACEBO_P
+from patchpulse.agent.gate import CLEAR_PTS, NO_ESTIMATE, PLACEBO_P
 from patchpulse.agent.prompts import PROMPT_VERSION
 from patchpulse.agent.report import Report, public_copy
 from patchpulse.agent.rules import (
@@ -149,19 +149,27 @@ def report_fingerprint(inputs: ReportInputs) -> str:
 
 def bundle_verdicts(bundle: Bundle) -> dict[str, Verdict]:
     """Every update's verdict from tonight's data, at the horizon of the report the site shows
-    (the longest with estimate rows), whether that report is written, older or missing."""
-    horizons: dict[str, int] = {}
-    for bundle_id, horizon, _ in _candidates(bundle):
-        horizons[bundle_id] = max(horizon, horizons.get(bundle_id, 0))
+    (`shown_reports`), whether that report is written, older or missing."""
     tools = Tools(bundle, Trace(run="verdicts"))  # one for all: it sums a game's days once
     verdicts: dict[str, Verdict] = {}
-    for bundle_id, horizon in sorted(horizons.items()):
+    longest_first = sorted(_candidates(bundle), key=lambda c: (c[0], -c[1]))
+    for bundle_id, horizon, _ in longest_first:
+        if bundle_id in verdicts and _has_estimate(verdicts[bundle_id]):
+            continue
         scope = bundle_scope(bundle, bundle_id, horizon)
         evidence = core_evidence(tools, scope)
         hypotheses = decide(evidence, bundle.causal)
-        verdicts[bundle_id] = decide_verdict(evidence, hypotheses, bundle.causal, scope)
+        found = decide_verdict(evidence, hypotheses, bundle.causal, scope)
+        if bundle_id not in verdicts or _has_estimate(found):
+            verdicts[bundle_id] = found
         tools.trace.calls.clear()
     return verdicts
+
+
+def _has_estimate(verdict: Verdict | None) -> bool:
+    """Whether the verdict had an estimate to read; a report from before ADR-030 doesn't say, and
+    counts as having one."""
+    return verdict is None or NO_ESTIMATE not in verdict.doubts
 
 
 def _candidates(bundle: Bundle) -> list[tuple[str, int, date]]:
@@ -203,14 +211,19 @@ def shown_reports(
     stored: Mapping[Key, StoredReport], current: Collection[str] | None = None
 ) -> dict[str, StoredReport]:
     """The report the site and the API show for each bundle: the 14-day one once it exists, the
-    7-day one until then (both stay stored). With `current`, only those bundles' (tonight's)."""
+    7-day one until then, and still the 7-day one when only its days could be estimated (both stay
+    stored). With `current`, only those bundles' (tonight's)."""
     shown: dict[str, StoredReport] = {}
-    for (bundle_id, horizon), row in sorted(stored.items()):
+    for (bundle_id, _), row in sorted(stored.items()):
         if current is not None and bundle_id not in current:
             continue
-        if bundle_id not in shown or horizon > shown[bundle_id].horizon:
+        if bundle_id not in shown or _rank(row) > _rank(shown[bundle_id]):
             shown[bundle_id] = row
     return shown
+
+
+def _rank(row: StoredReport) -> tuple[bool, int]:
+    return _has_estimate(row.report.verdict), row.horizon
 
 
 def _latest(*where: Any) -> Any:

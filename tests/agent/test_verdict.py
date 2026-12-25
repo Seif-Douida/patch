@@ -5,17 +5,24 @@ from __future__ import annotations
 
 import itertools
 from dataclasses import replace
-from datetime import date, timedelta
+from datetime import UTC, date, datetime, timedelta
 from typing import Any
 
 import pytest
-from agent_fixtures import make_bundle
+from agent_fixtures import make_bundle, sample_report
 from rule_fixtures import CONFIG, RISEN, mentions, period, row, shares, split
 
+from patchpulse.agent.bundle import Bundle
 from patchpulse.agent.evidence import Scope, bundle_scope, core_evidence
 from patchpulse.agent.gate import CLEAR_PTS
 from patchpulse.agent.rules import CoreEvidence, change_in, decide
-from patchpulse.agent.store import bundle_verdicts, report_fingerprint, report_inputs
+from patchpulse.agent.store import (
+    StoredReport,
+    bundle_verdicts,
+    report_fingerprint,
+    report_inputs,
+    shown_reports,
+)
 from patchpulse.agent.timing import Start
 from patchpulse.agent.tools import Tools, Trace
 from patchpulse.agent.verdict import Verdict, decide_verdict, verdict_text
@@ -406,6 +413,71 @@ def test_every_update_with_estimates_gets_tonights_verdict() -> None:
     (first, *rest) = bundle.games
     seven = replace(first, estimates=tuple(e for e in first.estimates if e.horizon == 7))
     assert "7 days" in bundle_verdicts(replace(bundle, games=(seven, *rest)))["p1"].lede
+
+
+def without_estimate(bundle: Bundle, *horizons: int) -> Bundle:
+    """The rows are there, as each night stores them, but nothing could be estimated."""
+    gone: dict[str, Any] = {"effect": None, "lo90": None, "hi90": None, "reason": "few_placebos"}
+    first, *rest = bundle.games
+    rows = tuple(replace(e, **gone) if e.horizon in horizons else e for e in first.estimates)
+    return replace(bundle, games=(replace(first, estimates=rows), *rest))
+
+
+def test_without_a_14_day_estimate_the_7_day_one_is_judged() -> None:
+    """As in the patch list. The dates without an update were judged this way too (ADR-030)."""
+    bundle = make_bundle()
+
+    assert "7 days" in bundle_verdicts(without_estimate(bundle, 14))["p1"].lede
+    assert "14 days" in bundle_verdicts(without_estimate(bundle, 7))["p1"].lede
+    assert "14 days" in bundle_verdicts(without_estimate(bundle, 7, 14))["p1"].lede
+
+
+def stored_report(horizon: int, verdict: Verdict | None) -> StoredReport:
+    report = sample_report("p1", horizon).model_copy(update={"verdict": verdict})
+    return StoredReport(
+        report_id=report.report_id,
+        bundle_id="p1",
+        horizon=horizon,
+        run_id=52,
+        scope="bundle",
+        data_version=52,
+        fingerprint="0" * 64,
+        prompt_version=report.prompt_version,
+        model_ids={},
+        basic=False,
+        report=report,
+        public={},
+        created_at=datetime(2026, 12, 25, tzinfo=UTC),
+    )
+
+
+@pytest.mark.parametrize(
+    ("seven", "fourteen", "shown"),
+    [
+        (True, True, 14),
+        (True, False, 7),  # the 14-day estimate couldn't be computed
+        (False, True, 14),
+        (False, False, 14),
+        (None, None, 14),  # from before ADR-030: no verdict to read it from
+        (True, None, 14),
+        (None, False, 7),
+    ],
+)
+def test_the_report_shown_is_the_one_with_an_estimate(
+    seven: bool | None, fourteen: bool | None, shown: int
+) -> None:
+    known = {
+        True: verdict(moved()),
+        False: verdict(moved(effect=None)),
+        None: None,
+    }
+    stored = {
+        ("p1", 7): stored_report(7, known[seven]),
+        ("p1", 14): stored_report(14, known[fourteen]),
+    }
+
+    assert shown_reports(stored)["p1"].horizon == shown
+    assert shown_reports({("p1", 14): stored["p1", 14]})["p1"].horizon == 14
 
 
 def test_a_new_line_or_verdict_version_makes_every_report_due_again() -> None:

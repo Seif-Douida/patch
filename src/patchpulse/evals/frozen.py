@@ -1,7 +1,7 @@
 """Freezing the eval datasets before the first graded run (Phase 6 design D8), as Phase 3 froze
-its queries: the SHA-256 of every incident, the injection set and the judge's rubric, with the
-scoring rule's version. A graded run refuses changed files; changing one afterwards is a ledgered
-ruling, a new freeze and a re-run."""
+its queries: the SHA-256 of every incident, the injection set, the judge's rubric and the verdict
+check's dates, with the scoring rule's version. A graded run refuses changed files; changing one
+afterwards is a ledgered ruling, a new freeze and a re-run."""
 
 from __future__ import annotations
 
@@ -14,11 +14,17 @@ from patchpulse.evals.scoring import SCORING_VERSION
 FROZEN_FILE = Path("evals") / "frozen.sha256"
 INJECTION_FILE = Path("evals") / "injection" / "cases.yaml"
 RUBRIC_FILE = Path("evals") / "judge" / "rubric.md"
+DATES_DIR = Path("evals") / "dates"
 _SCORING = "scoring_version"
 
 
 def frozen_paths() -> list[Path]:
-    return [*sorted(INCIDENTS_DIR.glob("*.yaml")), INJECTION_FILE, RUBRIC_FILE]
+    return [
+        *sorted(INCIDENTS_DIR.glob("*.yaml")),
+        INJECTION_FILE,
+        RUBRIC_FILE,
+        *sorted(DATES_DIR.glob("*")),
+    ]
 
 
 def _digest(path: Path) -> str:
@@ -66,3 +72,14 @@ def require_frozen() -> str:
             + "; changing them is a ledgered ruling, a new freeze and a re-run"
         )
     return hashlib.sha256(raw).hexdigest()
+
+
+def dates_changed(main: Path, own: Path = FROZEN_FILE) -> bool:
+    """Whether the verdict check's dates differ from main's, by the two freezes. A main without
+    any froze them before the check existed: nothing to compare."""
+
+    def dates(path: Path) -> list[str]:
+        folder = f"  {DATES_DIR.as_posix()}/"
+        return [line for line in path.read_text(encoding="utf-8").splitlines() if folder in line]
+
+    return bool(dates(main)) and dates(main) != dates(own)

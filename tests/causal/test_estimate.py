@@ -96,6 +96,12 @@ def test_a_full_bundle_gets_every_row() -> None:
     }
 
 
+def test_one_outcome_alone_gives_the_same_rows() -> None:
+    whole = [row for row in estimate_bundle(BUNDLE, world()) if row.outcome == POSITIVE_SHARE]
+
+    assert estimate_bundle(BUNDLE, world(), outcomes={POSITIVE_SHARE}) == whole
+
+
 def test_estimates_handle_odd_series() -> None:
     gaps = steady(TREATED, seed=1, shift=-0.05)
     totals, positives = gaps.totals.copy(), gaps.positives.copy()

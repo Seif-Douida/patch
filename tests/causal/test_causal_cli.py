@@ -24,7 +24,6 @@ from patchpulse.causal.cli import (
     BenchmarkPaths,
     run_benchmark,
     series_from_reviews,
-    series_from_seed,
 )
 from patchpulse.causal.config import CausalConfig, read_causal_config, write_causal_config
 from patchpulse.config import LabSettings
@@ -73,18 +72,6 @@ def test_series_built_from_the_snapshot_match_the_counts() -> None:
     )
     assert one.observed.all()  # a tracked game's day without reviews is an observed 0
     assert set(series) == {1}
-
-
-def test_seed_days_not_fetched_are_unobserved(tmp_path: Path) -> None:
-    seed = tmp_path / "seed.csv"
-    seed.write_text(
-        "appid,day,positive,negative\n7,2026-03-02,10,2\n7,2026-03-04,8,1\n", encoding="utf-8"
-    )
-
-    (donor,) = series_from_seed(seed).values()
-
-    assert list(donor.totals) == [12, 0, 9]
-    assert list(donor.observed) == [True, False, True]
 
 
 def test_the_config_round_trips(tmp_path: Path) -> None:

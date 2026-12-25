@@ -8,6 +8,10 @@ name: eval-gate
 # without running, so a required check never waits; a diff or a pin it can't read fails it, and
 # so does a missing key anywhere but a fork's PR. A PR is judged by main's tolerances, and fails
 # if it changes the frozen eval datasets.
+#
+# A second job, `verdict-dates` (ADR-031), runs the verdict rules on the frozen dates of
+# evals/dates/, most of them without an update, against fixed marks. It needs no bundle, model or
+# secret, so it runs on a fork's PR too.
 on:
   pull_request:
   push:
@@ -93,6 +97,21 @@ jobs:
           fi
           echo "version=$version" >> "$GITHUB_OUTPUT"
           echo "run=true" >> "$GITHUB_OUTPUT"
+
+      # A green check that ran nothing says so where the PR is read.
+      - name: Say that it didn't run
+        if: >-
+          steps.pin.outputs.run == 'false' && github.event_name == 'pull_request'
+          && github.event.pull_request.head.repo.full_name == github.repository
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+        run: |
+          mkdir -p build/evals
+          printf '%s\n\n%s\n' "## Eval gate: not run" \
+            "No eval bundle is pinned in evals/thresholds.yaml, so this check is green without having tested the reports." \
+            > build/evals/comment.md
+          bash .github/scripts/pr-comment.sh "$PR" "## Eval gate" build/evals/comment.md
 
       - name: Bundle key
         id: key
@@ -226,11 +245,118 @@ jobs:
             echo "::warning::The gate wrote no comment."
             exit 0
           fi
-          gh pr comment "$PR" --repo "$GITHUB_REPOSITORY" --edit-last --body-file build/evals/comment.md \
-            || gh pr comment "$PR" --repo "$GITHUB_REPOSITORY" --body-file build/evals/comment.md
+          bash .github/scripts/pr-comment.sh "$PR" "## Eval gate" build/evals/comment.md
 
       - name: Fail on a breach
         if: steps.key.outputs.run == 'true' && github.event_name == 'pull_request' && steps.gate.outcome == 'failure'
         run: |
           echo "::error::The eval gate failed: see the PR comment."
+          exit 1
+
+  verdict-dates:
+    name: verdict-dates
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - name: Check out
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+
+      - name: Relevant changes
+        id: relevant
+        env:
+          EVENT: ${{ github.event_name }}
+          BASE_REF: ${{ github.base_ref }}
+        run: |
+          if [ "$EVENT" != "pull_request" ]; then
+            echo "run=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          # The code, the settings, the dates, and the seeds with the sales and comparison games.
+          pattern='^(src/|config/|evals/|dbt/seeds/|pyproject\.toml$|uv\.lock$|\.github/(workflows/eval-gate\.yml|scripts/pr-comment\.sh)$)'
+          if ! changed=$(git diff --name-only "origin/$BASE_REF...HEAD"); then
+            echo "::error::Couldn't list this PR's changes against $BASE_REF."
+            exit 1
+          fi
+          if grep -Eq "$pattern" <<< "$changed"; then
+            echo "run=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice::No change the verdicts depend on: nothing to check."
+            echo "run=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - uses: astral-sh/setup-uv@v10.2.0
+        if: steps.relevant.outputs.run == 'true'
+        with:
+          version: "0.12.19"
+          enable-cache: true
+
+      - name: Install SQL driver libraries
+        if: steps.relevant.outputs.run == 'true'
+        run: sudo apt-get install -y --no-install-recommends libltdl7 libkrb5-3 libgssapi-krb5-2
+
+      - if: steps.relevant.outputs.run == 'true'
+        run: uv sync --locked
+
+      # Main's marks judge the PR and its freeze shows whether the dates changed. A PR's own marks
+      # apply only until main has some.
+      - name: Main's marks
+        if: steps.relevant.outputs.run == 'true' && github.event_name == 'pull_request'
+        env:
+          BASE_REF: ${{ github.base_ref }}
+        run: |
+          mkdir -p build/verdicts/main
+          for file in thresholds.yaml frozen.sha256; do
+            git show "origin/$BASE_REF:evals/$file" > "build/verdicts/main/$file"
+          done
+
+      - name: Verdicts on every date
+        id: replay
+        if: steps.relevant.outputs.run == 'true'
+        continue-on-error: true
+        run: |
+          args=(--out build/verdicts/levels.json --comment build/verdicts/comment.md)
+          if [ -d build/verdicts/main ]; then
+            args+=(--main build/verdicts/main)
+          fi
+          status=0
+          uv run --locked patchpulse-evals verdict-dates "${args[@]}" || status=$?
+          if [ -f build/verdicts/comment.md ]; then
+            cat build/verdicts/comment.md >> "$GITHUB_STEP_SUMMARY"
+          fi
+          exit "$status"
+        env:
+          OPENBLAS_NUM_THREADS: "1"  # four processes, one core each
+
+      # Games, dates and levels only.
+      - name: Keep every date's level
+        if: steps.relevant.outputs.run == 'true'
+        uses: actions/upload-artifact@v7
+        with:
+          name: verdict-levels
+          path: build/verdicts/levels.json
+          retention-days: 90
+          if-no-files-found: warn
+
+      # A fork's token can't write comments: its result is in the run's summary.
+      - name: Comment on the PR
+        if: >-
+          steps.relevant.outputs.run == 'true' && github.event_name == 'pull_request'
+          && github.event.pull_request.head.repo.full_name == github.repository
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+        run: |
+          if [ ! -f build/verdicts/comment.md ]; then
+            echo "::warning::The verdict check wrote no comment."
+            exit 0
+          fi
+          bash .github/scripts/pr-comment.sh "$PR" "## Verdict check" build/verdicts/comment.md
+
+      - name: Fail on a breach
+        if: steps.relevant.outputs.run == 'true' && steps.replay.outcome == 'failure'
+        run: |
+          echo "::error::The verdict check failed: see the run's summary."
           exit 1

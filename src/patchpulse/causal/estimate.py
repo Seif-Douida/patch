@@ -17,7 +17,7 @@ from __future__ import annotations
 
 import hashlib
 import math
-from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date, timedelta
 from enum import StrEnum
@@ -439,9 +439,12 @@ def _game_bundles(bundle: Bundle, inputs: EffectInputs) -> list[Bundle]:
     return [b for b in tracked_bundles(inputs) if b.appid == bundle.appid]
 
 
-def estimate_bundle(bundle: Bundle, inputs: EffectInputs) -> list[Estimate]:
-    """Every row for the bundle's complete horizons."""
-    return [plan.run() for plan in _plans(bundle, inputs, _game_bundles(bundle, inputs))]
+def estimate_bundle(
+    bundle: Bundle, inputs: EffectInputs, *, outcomes: Collection[str] | None = None
+) -> list[Estimate]:
+    """Every row for the bundle's complete horizons, or only those of some outcomes."""
+    plans = _plans(bundle, inputs, _game_bundles(bundle, inputs))
+    return [plan.run() for plan in plans if outcomes is None or plan.key.outcome in outcomes]
 
 
 def bundles_to_estimate(inputs: EffectInputs, stored: Mapping[EstimateKey, str]) -> list[Bundle]:
