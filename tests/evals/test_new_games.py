@@ -190,9 +190,10 @@ def test_the_comparison_games_updates_are_the_ones_known_before() -> None:
 def test_the_folder_holds_games_dates_and_counts_only() -> None:
     """The repository is public: nothing a player or a studio wrote."""
     allowed = {*BEFORE_COUNTS, LOCK, COUNTS, LEVELS, CAUSE_LIST, ANSWERS}
+    pages = {"README.md", "cause-reader.md"}
     found = {p.name for p in FOLDER.iterdir()}
 
-    assert found <= allowed
+    assert found <= allowed | pages
     assert pd.read_csv(FOLDER / "updates.csv").columns.tolist() == ["appid", "date"]
     events = pd.read_csv(FOLDER / "events.csv", dtype=str)
     assert events.columns.tolist() == ["appid", "kind", "first", "last", "gid"]
@@ -261,7 +262,7 @@ def test_nothing_is_locked_or_drawn_again_once_the_counts_are_there(checkout: Pa
 # The download.
 
 
-def test_the_plan_asks_for_the_new_games_longest_first() -> None:
+def test_the_plan_asks_for_the_new_games_longest_first(checkout: Path) -> None:
     lines = dict(line.split("=", 1) for line in download_plan())
     matrix = json.loads(lines["matrix"])
     games = {g.appid: g for g in load_games(FOLDER / "games.yaml")}
