@@ -11,6 +11,7 @@ from typing import Any
 import pytest
 from agent_fixtures import estimate
 
+from patchpulse.agent import rules, store
 from patchpulse.agent.gate import causal_gate
 from patchpulse.agent.rules import H3_SIGNALS, CoreEvidence, HypothesisResult, decide
 from patchpulse.causal.config import CausalConfig
@@ -55,13 +56,27 @@ def shares(**moved: tuple[float | None, float | None, float | None]) -> dict[str
 RISEN = (24.0, 15.0, 33.0)  # its low end just reaches the bar
 
 
+Range = tuple[float | None, float | None]
+
+
 def split(
-    total: float, total_iv: tuple[float, float], composition: float, comp_iv: tuple[float, float]
+    total: float,
+    total_iv: Range,
+    composition: float,
+    comp_iv: Range,
+    new_players: float = 0.0,
+    new_iv: Range = (-3.0, 3.0),
 ) -> dict[str, Any]:
+    """The tool's split: each change with its range against the game's own weeks."""
     return {
         "total": total,
         "composition": composition,
-        "intervals": {"total": list(total_iv), "composition": list(comp_iv)},
+        "new_players_change": new_players,
+        "intervals": {
+            "total": list(total_iv),
+            "composition": list(comp_iv),
+            "new_players_change": list(new_iv),
+        },
     }
 
 
@@ -134,14 +149,26 @@ def test_h1_isnt_supported_during_a_review_bomb() -> None:
     )
 
 
+FELL = (-6.0, (-9.0, -3.0))  # a real change in the share
+STEADY = (0.4, (-1.5, 2.3))
+
+
 def test_h2_a_price_change_or_sale() -> None:
-    sale = period(150, 30, sale=1)
-    new_players_up = replace(QUIET, near_start=sale, window=period(200, 100))  # 20% -> 50%
-    assert status(new_players_up, "H2") == ("supported", "H2.sale_and_mix")
-    mix_moved = split(0.4, (-1.5, 2.3), -2.0, (-3.0, -1.0))
-    assert status(replace(QUIET, near_start=sale, decomposition=mix_moved), "H2") == (
+    sale = replace(QUIET, near_start=period(150, 30, sale=1))
+
+    def on_sale(decomposition: dict[str, Any]) -> tuple[str, str]:
+        return status(replace(sale, decomposition=decomposition), "H2")
+
+    assert on_sale(split(*FELL, -0.5, (-1.5, 0.5), 30.0, (22.0, 38.0))) == (
         "supported",
         "H2.sale_and_mix",
+    )
+    assert on_sale(split(*FELL, -2.0, (-3.0, -1.0))) == ("supported", "H2.sale_and_mix")
+    assert on_sale(split(*FELL, -0.5, (-1.5, 0.5))) == ("inconclusive", "H2.mix_steady")
+    # clear, but under the 5-point bar
+    assert on_sale(split(*FELL, -0.5, (-1.5, 0.5), 4.0, (3.0, 5.0))) == (
+        "inconclusive",
+        "H2.mix_steady",
     )
     assert status(QUIET, "H2") == ("rejected", "H2.no_sale")
     unknown = period(150, 30, unknown=2)
@@ -149,15 +176,17 @@ def test_h2_a_price_change_or_sale() -> None:
         "inconclusive",
         "H2.discounts_unknown",
     )
-    assert status(replace(QUIET, near_start=sale), "H2") == ("inconclusive", "H2.mix_steady")
-    # 20% -> 24% on many reviews: its interval excludes 0, but it's under the 5-point bar
-    small_rise = replace(
-        QUIET,
-        near_start=period(150, 30, discount=3),
-        window=period(10_000, 2_400),
-        baseline=period(10_000, 2_000),
+
+
+def test_h2_needs_a_change_to_explain() -> None:
+    sale = replace(QUIET, near_start=period(150, 30, discount=3))
+    newcomers = replace(sale, decomposition=split(*STEADY, -2.0, (-3.0, -1.0), 30.0, (22.0, 38.0)))
+    short_past = replace(
+        sale, decomposition=split(-6.0, (None, None), -2.0, (None, None), 30.0, (None, None))
     )
-    assert status(small_rise, "H2") == ("inconclusive", "H2.mix_steady")
+
+    assert status(newcomers, "H2") == ("inconclusive", "H2.no_change")
+    assert status(short_past, "H2") == ("inconclusive", "H2.unknown_change")
 
 
 @pytest.mark.parametrize("signal", H3_SIGNALS)
@@ -197,9 +226,7 @@ def test_h4_an_audience_shift_not_explained_by_price() -> None:
         "H4.composition_large",
     )
     assert status(QUIET, "H4") == ("rejected", "H4.composition_small")
-    with_sale = replace(
-        QUIET, decomposition=large, near_start=period(150, 30, sale=2), window=period(200, 100)
-    )
+    with_sale = replace(QUIET, decomposition=large, near_start=period(150, 30, sale=2))
     assert status(with_sale, "H4") == ("inconclusive", "H4.explained_by_price")
     minor_part = split(-8.0, (-10.0, -6.0), -1.0, (-1.8, -0.2))  # excludes 0, 12% of the change
     assert status(replace(QUIET, decomposition=minor_part), "H4") == (
@@ -208,11 +235,29 @@ def test_h4_an_audience_shift_not_explained_by_price() -> None:
     )
     unsure = split(2.0, (0.5, 3.5), 1.5, (-0.5, 3.5))  # includes 0 but 1.5 points
     assert status(replace(QUIET, decomposition=unsure), "H4") == ("inconclusive", "H4.otherwise")
+    # The mix pushed the share up while it fell: it can't be why.
+    against = split(-4.0, (-6.0, -2.0), 3.0, (1.5, 4.5))
+    assert status(replace(QUIET, decomposition=against), "H4") == ("rejected", "H4.opposite")
     empty = {"error": "no reviews in the baseline window"}
     assert status(replace(QUIET, decomposition=empty), "H4") == (
         "inconclusive",
         "H4.no_decomposition",
     )
+
+
+def test_h4_needs_a_change_to_explain() -> None:
+    """The three wrong answers on the golden controls (16 Nov) were H4 on a share that hadn't
+    clearly moved."""
+    steady = split(*STEADY, -3.0, (-4.5, -1.5))
+    short_past = split(-4.0, (None, None), -3.0, (None, None))
+
+    assert status(replace(QUIET, decomposition=steady), "H4") == ("inconclusive", "H4.no_change")
+    assert status(replace(QUIET, decomposition=short_past), "H4") == (
+        "inconclusive",
+        "H4.unknown_change",
+    )
+    # A steady mix is ruled out whatever the share did.
+    assert status(QUIET, "H4") == ("rejected", "H4.composition_small")
 
 
 def test_h5_seasonality_or_noise() -> None:
@@ -226,12 +271,31 @@ def test_h5_seasonality_or_noise() -> None:
         "rejected",
         "H5.change_established",
     )
-    sale_mix = replace(QUIET, near_start=period(150, 30, sale=1), window=period(200, 100))
-    assert status(sale_mix, "H5") == ("inconclusive", "H5.other_explanation")
+    bomb = replace(QUIET, aspects=shares(no_reason=RISEN))
+    assert status(bomb, "H5") == ("inconclusive", "H5.other_explanation")
+    short_past = split(-4.0, (None, None), -3.0, (None, None))
+    assert status(replace(QUIET, decomposition=short_past), "H5") == ("inconclusive", "H5.unknown")
     empty = {"error": "no reviews in the window"}
     assert status(replace(QUIET, decomposition=empty), "H5") == ("inconclusive", "H5.unknown")
+    # A game that swings a lot: its range can't tell a 15-point rise from an ordinary week, which
+    # isn't the same as knowing it was one. A small change there is still an ordinary week's.
+    big = split(15.3, (-1.2, 31.8), 2.3, (-3.2, 7.8))
+    assert status(replace(QUIET, decomposition=big), "H5") == ("inconclusive", "H5.big_change")
+    fall = split(-8.0, (-24.5, 8.5), 0.1, (-5.0, 5.0))
+    assert status(replace(QUIET, decomposition=fall), "H5") == ("inconclusive", "H5.big_change")
+    small = split(-3.0, (-19.5, 13.5), 0.1, (-5.0, 5.0))
+    assert status(replace(QUIET, decomposition=small), "H5") == ("supported", "H5.no_change")
     # no patch estimate: the before/after difference alone decides
     assert status(replace(QUIET, estimate=None), "H5") == ("supported", "H5.no_change")
+
+
+def test_a_changed_threshold_redoes_the_reports() -> None:
+    # A stored report is redone when its fingerprint changes, which holds every threshold.
+    thresholds = {
+        v for k, v in vars(rules).items() if k[0] == "H" and k.endswith(("_PTS", "_SHARE"))
+    }
+
+    assert thresholds <= set(store._THRESHOLDS)
 
 
 RANGES = [(-14.0, -9.0), (-4.0, 1.0), (None, None), (9.0, 14.0), (-1.0, 1.0)]

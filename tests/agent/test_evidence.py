@@ -1,0 +1,178 @@
+"""What a report's window is compared with: the 14 days before it, Steam Awards weeks left out
+(ADR-029 amendment 1)."""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+from dataclasses import replace
+from datetime import UTC, date, datetime, time, timedelta
+from pathlib import Path
+from typing import Any
+
+import numpy as np
+import pytest
+from agent_fixtures import GAME, make_bundle
+from agent_world import Scripted, World
+
+from patchpulse.agent.bundle import AspectRow, BucketRow, DayRow, GameData, PatchRow
+from patchpulse.agent.evidence import Scope, bundle_scope, core_evidence
+from patchpulse.agent.graph import ReportRequest, run_report
+from patchpulse.agent.rules import CoreEvidence
+from patchpulse.agent.tools import Tools, Trace
+from patchpulse.causal.decompose import Decomposition, decompose
+from patchpulse.causal.placebos import Change, spread_of
+
+FIRST, LAST = date(2025, 7, 1), date(2025, 12, 31)
+AWARDS_WEEK = (date(2025, 11, 24), date(2025, 12, 1))
+UPDATE = date(2025, 12, 12)
+
+
+def update_on(day: date) -> PatchRow:
+    published = datetime.combine(day, time(12), UTC)
+    return PatchRow("u", "u", published, day, "Update", "patch", "u")
+
+
+def autumn(*, factor: int = 1, share: float = 0.7, update: date = UPDATE) -> GameData:
+    """Six months of a game up to the end of 2025; in the Steam Awards week it gets `factor`
+    times the reviews at a positive share of `share`."""
+    rng = np.random.default_rng(12)
+    days, buckets, aspects = [], [], []
+    for i in range((LAST - FIRST).days + 1):
+        day = FIRST + timedelta(days=i)
+        counts = {"lt_2h": 30, "50h_200h": 70}
+        good = {b: int(rng.binomial(n, 0.7)) for b, n in counts.items()}
+        crashes = int(rng.binomial(30, 0.2))
+        negatives, positives = 30, 70
+        in_week = AWARDS_WEEK[0] <= day <= AWARDS_WEEK[1]
+        if in_week and factor > 1:
+            counts = {"lt_2h": 90 * factor, "50h_200h": 70 * factor}
+            good = {b: round(n * share) for b, n in counts.items()}
+            crashes, negatives, positives = 0, 30 * factor, 70 * factor
+        buckets += [BucketRow(day, b, good[b], n) for b, n in counts.items()]
+        days.append(DayRow(day, sum(good.values()), sum(counts.values()), sale=in_week, discount=0))
+        aspects.append(AspectRow(day, "performance", crashes, negatives, 1, positives))
+    return replace(
+        make_bundle().games[0],
+        days=tuple(days),
+        buckets=tuple(buckets),
+        aspects=tuple(aspects),
+        patches=(update_on(update),),
+        estimates=(),
+    )
+
+
+def evidence(game: GameData, horizon: int = 7) -> tuple[Scope, CoreEvidence]:
+    bundle = make_bundle(game)
+    scope = bundle_scope(bundle, "u", horizon)
+    return scope, core_evidence(Tools(bundle, Trace()), scope)
+
+
+def test_a_report_compares_with_the_two_weeks_before() -> None:
+    scope, _ = evidence(autumn(update=date(2025, 10, 15)))
+
+    assert scope.window == (date(2025, 10, 15), date(2025, 10, 21))
+    assert scope.baseline == (date(2025, 10, 1), date(2025, 10, 14))
+
+
+def test_an_awards_week_changes_nothing_in_the_days_before() -> None:
+    scope, plain = evidence(autumn())
+    _, lifted = evidence(autumn(factor=9, share=0.95))
+
+    # 2 to 11 December, then 20 to 23 November.
+    assert scope.baseline == (date(2025, 11, 20), date(2025, 12, 11))
+    assert lifted.baseline == plain.baseline
+    assert lifted.aspects == plain.aspects
+    assert lifted.decomposition == plain.decomposition
+    # Every tool counts the same reviews.
+    assert plain.baseline["reviews"] == plain.decomposition["baseline_reviews"] == 14 * 100
+    crashes = plain.aspects["aspects"]["performance"]["negative"]
+    assert crashes["baseline_scored"] == 14 * 30
+    assert plain.decomposition["intervals"]["total"][0] is not None
+
+
+def test_an_awards_week_counts_in_the_updates_own_days() -> None:
+    scope, lifted = evidence(autumn(factor=9, share=0.95, update=date(2025, 11, 20)))
+
+    assert scope.window == (date(2025, 11, 20), date(2025, 11, 26))
+    assert lifted.window["reviews"] == 4 * 100 + 3 * 160 * 9
+    assert lifted.window["reviews"] == lifted.decomposition["window_reviews"]
+
+
+def test_past_weeks_are_compared_with_two_ordinary_weeks_too() -> None:
+    # Updates every six days: no quiet week, so every past week counts, those right after the
+    # awards week included.
+    update = date(2025, 12, 20)
+    game = autumn(factor=9, share=0.95, update=update)
+    posts = [replace(update_on(FIRST + timedelta(days=d)), patch_id=f"b{d}", bundle_id=f"b{d}")
+             for d in range(0, 165, 6)]  # fmt: skip
+    _, found = evidence(replace(game, patches=(*posts, *game.patches)))
+
+    def split(start: date) -> Decomposition:
+        ordinary = [start - timedelta(days=k) for k in range(1, 40)]
+        ordinary = [d for d in ordinary if not AWARDS_WEEK[0] <= d <= AWARDS_WEEK[1]][:14]
+        week = [start + timedelta(days=k) for k in range(7)]
+
+        def counts(chosen: list[date]) -> dict[str, tuple[int, int]]:
+            rows = [b for b in game.buckets if b.date in chosen]
+            return {
+                name: (
+                    sum(b.positives for b in rows if b.bucket == name),
+                    sum(b.totals for b in rows if b.bucket == name),
+                )
+                for name in ("lt_2h", "50h_200h")
+            }
+
+        return decompose(counts(ordinary), counts(week))
+
+    now = split(update)
+    starts = [update - timedelta(days=7 * k) for k in range(1, 53)]
+    past = [split(start) for start in starts if start - timedelta(days=14) >= FIRST]
+    spread = spread_of([Change(s.total, s.errors["total"]) for s in past])
+    assert spread is not None
+    half = spread.half_width(now.errors["total"])
+    result = found.decomposition
+    assert result["compared_with"] == {"weeks": len(past), "quiet": False}
+    assert result["intervals"]["total"] == [round(now.total - half, 2), round(now.total + half, 2)]
+
+
+def test_a_recorded_baseline_call_reruns_identically() -> None:
+    bundle = make_bundle(autumn(factor=9))
+    tools = Tools(bundle, Trace())
+    core_evidence(tools, bundle_scope(bundle, "u", 7))
+
+    assert all(tools.rerun(call) == call.result for call in tools.trace.calls)
+
+
+LEFT_OUT = "The baseline leaves out the days of the Steam Awards week"
+
+
+@pytest.mark.parametrize(
+    ("window", "baseline", "left_out"),
+    [
+        (("2025-12-12", "2025-12-18"), "2025-11-20 to 2025-12-11", True),
+        (("2025-10-15", "2025-10-21"), "2025-10-01 to 2025-10-14", False),
+        (("2025-07-10", "2025-07-16"), "2025-07-01 to 2025-07-09", False),  # its history's start
+    ],
+)
+def test_the_model_is_told_what_a_question_is_compared_with(
+    tmp_path: Path, window: tuple[str, str], baseline: str, left_out: bool
+) -> None:
+    seen: list[str] = []
+
+    def draft(user: str) -> dict[str, Any]:
+        seen.append(user)
+        return {"findings": [], "claims": []}
+
+    answers: dict[str, Callable[[str], dict[str, Any]]] = {
+        "scope": lambda _: {"appid": GAME, "start": window[0], "end": window[1]},
+        "gather": lambda _: {"calls": []},
+        "draft": draft,
+        "summary": lambda _: {"summary": "Nothing stood out."},
+    }
+    world = World(tmp_path, Scripted(answers))
+    deps = replace(world.deps, bundle=make_bundle(autumn(update=date(2025, 9, 1))))
+
+    run_report(ReportRequest.for_question("What happened then?"), deps)
+
+    assert f"Window: {window[0]} to {window[1]}; baseline: {baseline}" in seen[0]
+    assert (LEFT_OUT in seen[0]) is left_out

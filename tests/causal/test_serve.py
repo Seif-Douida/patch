@@ -1,5 +1,5 @@
-"""Which stored row a reader is served (store.serve): the default method's, or interrupted time
-series' where the default has no estimate with a range, as the site shows it."""
+"""Which stored row a reader is served (store.serve): the default method's, or the other's where the
+default has no estimate with a range, as the site shows it."""
 
 from __future__ import annotations
 
@@ -42,6 +42,17 @@ def test_a_default_without_a_range_falls_back() -> None:
 
     assert serve([no_range, its], "synth", fallback=True) == [replace(its, reason=NO_RANGE)]
     assert serve([no_range, its], "synth", fallback=False) == [no_range]
+
+
+def test_a_history_too_short_for_the_time_series_falls_back_to_synthetic_control() -> None:
+    reason = "too little quiet history to check the interval (4 of 9 placebo dates)"
+    its = stored("its", effect=None, lo90=None, hi90=None, reason=reason)
+    synth = stored("synth", p_value=0.03)
+
+    assert serve([its, synth], "its", fallback=True) == [replace(synth, reason=reason)]
+    assert serve([its, synth], "its", fallback=False) == [its]
+    neither = replace(synth, lo90=None, hi90=None, reason=NO_RANGE)
+    assert serve([its, neither], "its", fallback=True) == [its]
 
 
 def test_an_outcome_the_default_isnt_run_for_falls_back() -> None:

@@ -26,6 +26,7 @@ function capitalised(text: string): string {
 // ("too few comparison games without their own patch (3 of 5 needed)").
 const PLAIN: readonly (readonly [string, string])[] = [
   ["too few reviews", "too few reviews (under 10 a day)"],
+  ["pre-period under 21 days", "less than 21 days of reviews before the patch"],
   ["pre-period under 28 days", "less than 28 days of reviews before the patch"],
   ["too little quiet history", "too little quiet history before the patch to check the range"],
   ["too few days with data", "too few days of data before the patch"],
@@ -105,6 +106,17 @@ function flagNotes(flags: readonly string[], discountsFrom: string | null): stri
     );
   }
   if (flags.includes("volume_spike")) notes.push("Reviews spiked after the patch.");
+  if (flags.includes("close_update")) {
+    notes.push(
+      "Another patch came out less than 14 days before, so part of the change may be that one's.",
+    );
+  }
+  if (flags.includes("after_awards")) {
+    notes.push(
+      "The Steam Awards week in the month before isn't counted: it lifts almost every game's " +
+        "reviews.",
+    );
+  }
   return notes; // `binned` (quiet days grouped in threes) changes nothing a reader acts on
 }
 

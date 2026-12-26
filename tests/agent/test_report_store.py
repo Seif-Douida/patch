@@ -183,3 +183,22 @@ def test_shown_reports_keep_only_current_bundles(migrated_engine: Engine) -> Non
     assert current_bundles(bundle) == frozenset({"p0", "p1"})  # p0, and p1 with p2
     assert set(shown_reports(stored(migrated_engine), current={"p0", "p1"})) == {"p1"}
     assert set(shown_reports(stored(migrated_engine))) == {"p1", "p9"}
+
+
+def test_a_new_verdict_of_the_benchmark_redoes_the_reports() -> None:
+    bundle = make_bundle()
+    now = bundle.causal
+    flipped = [
+        now,
+        replace(now, validated=not now.validated),
+        replace(now, spike_causal_ok=not now.spike_causal_ok),
+        replace(now, close_causal_ok=not now.close_causal_ok),
+        replace(now, awards_causal_ok=not now.awards_causal_ok),
+    ]
+
+    prints = {
+        report_fingerprint(report_inputs(replace(bundle, causal=causal), "p1", 7))
+        for causal in flipped
+    }
+
+    assert len(prints) == len(flipped)

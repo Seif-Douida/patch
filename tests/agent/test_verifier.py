@@ -14,12 +14,13 @@ import pytest
 from agent_fixtures import GAME, PATCH_DAY, estimate, game_data, make_bundle
 
 from patchpulse.agent.bundle import Bundle
-from patchpulse.agent.gate import BLOCKERS, REVIEW_BOMB, causal_gate
+from patchpulse.agent.gate import BLOCKERS, NO_ESTIMATE, REVIEW_BOMB, causal_gate
 from patchpulse.agent.report import Claim, DateWindow, Finding, Report, public_copy
 from patchpulse.agent.rules import CoreEvidence, decide
 from patchpulse.agent.tools import Tools, Trace
 from patchpulse.agent.verifier import (
     CAUSAL_LEXICON,
+    HEDGE_REASONS,
     LEAK_WORDS,
     NO_ESTIMATE_CITED,
     CausalCheck,
@@ -282,6 +283,26 @@ def test_rise_and_fall_words_must_agree_with_the_change() -> None:
     assert withheld_rules(checked) == ["V2", "V2"]
 
 
+def test_new_players_share_isnt_a_positive_share() -> None:
+    # "negative" in the sentence turns the direction of the positive share, not of this one.
+    run = Run()
+    split = run.tools.decompose_change(GAME, WINDOW, BASELINE)
+    change = split["new_players_change"]
+    assert change > 0
+    call = run.trace.calls[-1].call_id
+
+    kept = run.verify(
+        claim("New players' share rose as reviews turned negative.", value=change, call=call,
+              path="new_players_change")
+    )  # fmt: skip
+    wrong = run.verify(
+        claim("New players' share fell.", value=change, call=call, path="new_players_change")
+    )
+
+    assert [c.claim_id for c in kept.claims] == ["c1"]
+    assert wrong.claims == []
+
+
 def test_labels_are_not_values() -> None:
     """Horizons, playtime groups and patch versions name things; the rehearsal's summaries and
     claims use them, and V6 replaced half the summaries for it."""
@@ -336,6 +357,16 @@ BLOCKED_ROWS = {
         True,
         "its",
     ),
+    "close_update": (
+        replace(estimate(7, "its", -9.0), flags=frozenset({"close_update"})),
+        True,
+        "its",
+    ),
+    "after_awards": (
+        replace(estimate(7, "its", -9.0), flags=frozenset({"after_awards"})),
+        True,
+        "its",
+    ),
     "review_bomb": (estimate(7, "its", -9.0), True, "its"),  # allowed but for H3
 }
 
@@ -366,6 +397,11 @@ def test_causal_claim_needs_the_gate(blocker: str) -> None:
         assert reworded.reworded
         assert reworded.text == hedge(row, gate)
         assert reworded.claim_type == "comparative"
+
+
+def test_every_blocker_says_why_in_its_own_words() -> None:
+    # Without an estimate the claim is withheld, so there is nothing to reword.
+    assert set(HEDGE_REASONS) == set(BLOCKERS) - {NO_ESTIMATE}
 
 
 def test_failed_causal_claim_with_an_estimate_is_reworded() -> None:
@@ -714,6 +750,7 @@ def test_a_who_reviewed_figure_is_based_on_the_reviews_it_splits() -> None:
 
     assert basis("composition") == basis("total") == both
     assert basis("intervals.composition[0]") == both
+    assert basis("new_players_change") == basis("intervals.new_players_change[1]") == both
     assert basis(f"buckets.{bucket}.window_share") == counts["window_reviews"]
     assert basis(f"buckets.{bucket}.baseline_share") == counts["baseline_reviews"]
     assert basis(f"buckets.{bucket}.window_mix") == split["window_reviews"]

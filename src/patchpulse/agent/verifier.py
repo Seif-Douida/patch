@@ -33,6 +33,8 @@ from dataclasses import dataclass
 from typing import Any, Literal
 
 from patchpulse.agent.gate import (
+    AFTER_AWARDS,
+    CLOSE_UPDATE,
     CONFOUNDED,
     NOT_VALIDATED,
     PLACEBO_FAILED,
@@ -44,7 +46,7 @@ from patchpulse.agent.gate import (
 )
 from patchpulse.agent.report import Claim, Finding, WithheldClaim
 from patchpulse.agent.rules import CoreEvidence, HypothesisResult
-from patchpulse.agent.tools import ToolCall, Tools, Trace
+from patchpulse.agent.tools import NEW_PLAYERS_CHANGE, ToolCall, Tools, Trace
 from patchpulse.causal.config import CausalConfig
 from patchpulse.causal.decompose import PARTS
 from patchpulse.causal.its import POSITIVE_SHARE, VOLUME
@@ -97,6 +99,10 @@ HEDGE_REASONS = {
     NOT_VALIDATED: "the method's benchmark doesn't cover this estimate",
     CONFOUNDED: "a sale or discount ran within 3 days of the patch",
     VOLUME_SPIKE: "reviews came in a burst that the method can't tell apart from the patch",
+    CLOSE_UPDATE: "another update came out less than 14 days before, which the method can't tell "
+    "apart from this one",
+    AFTER_AWARDS: "the Steam Awards week fell in the 28 days before, and after it the method "
+    "raises too many false alarms",
     REVIEW_BOMB: "a review bomb hit in the same days, which the method can't tell apart from the "
     "patch",
 }
@@ -146,7 +152,7 @@ _RISE = re.compile(
     re.IGNORECASE,
 )
 # Result fields holding a signed change; the rest are levels, which a fall can't make negative.
-CHANGE_FIELDS = frozenset({"change", "effect", "total", "composition", "within", "interaction"})
+CHANGE_FIELDS = frozenset({"change", "effect", *PARTS, NEW_PLAYERS_CHANGE})
 
 NO_ESTIMATE_CITED = "no_estimate_cited"  # V4's cause when a causal claim cites no estimate row
 
@@ -326,12 +332,13 @@ def _direction_holds(claim: Claim, call: ToolCall | None) -> bool:
     of the positive share, the decomposition): their share moves the other way."""
     if claim.value is None or claim.value == 0 or claim.evidence is None or call is None:
         return True
-    if _segments(claim.evidence.json_path)[-1] not in CHANGE_FIELDS:
+    leaf = _segments(claim.evidence.json_path)[-1]
+    if leaf not in CHANGE_FIELDS:
         return True
     falls, rises = bool(_FALL.search(claim.text)), bool(_RISE.search(claim.text))
     if falls == rises:  # no direction stated, or both
         return True
-    positive_share = call.tool == "decompose_change" or (
+    positive_share = (call.tool == "decompose_change" and leaf in PARTS) or (
         call.tool == "estimate_patch_effect"
         and call.args.get("outcome", POSITIVE_SHARE) == POSITIVE_SHARE
     )
@@ -507,7 +514,7 @@ def review_basis(tool: str, result: Any, json_path: str) -> int | None:
             side = extract(result, ".".join(parts[:-1]))  # an aspect's, or no_reason's
             return _periods(side, _ASPECT_FIGURES[leaf], "scored")
         if tool == "decompose_change":
-            if parts[0] in PARTS or (parts[0] == "intervals" and parts[1] in PARTS):
+            if (parts[1] if parts[0] == "intervals" else parts[0]) in (*PARTS, NEW_PLAYERS_CHANGE):
                 return _periods(result, "both", "reviews")
             if len(parts) == 1 and leaf in ("window_reviews", "baseline_reviews"):
                 return int(result[leaf])
