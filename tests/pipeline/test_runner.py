@@ -14,7 +14,7 @@ from urllib.parse import parse_qs, urlsplit
 
 import numpy as np
 import pytest
-from agent_fixtures import SAMPLE_QUOTE, make_bundle, sample_report
+from agent_fixtures import SAMPLE_QUOTE, make_bundle, sample_report, sample_verdict
 from fake_steam import FakeSteam
 from pydantic import SecretStr
 from qdrant_client import QdrantClient
@@ -27,6 +27,8 @@ from toy_reviews import SMALL_S0, toy_reviews
 from patchpulse.agent.bundle import Bundle, load_bundle
 from patchpulse.agent.graph import ReportRequest
 from patchpulse.agent.report import Report
+from patchpulse.agent.said import SAID_VERSION, Point, Said
+from patchpulse.agent.said_store import falls, write_said
 from patchpulse.agent.store import latest_reports, write_report
 from patchpulse.agent.verdict import Verdict
 from patchpulse.config import Settings, SettingsError
@@ -50,13 +52,16 @@ from patchpulse.pipeline.runner import (
     HISTORY_RESERVE_S,
     NIGHT_RESERVE_S,
     NIGHT_SECONDS,
+    SAID_RESERVE_S,
     SCORE_RESERVE_S,
     TOPICS_PENDING,
     PipelineError,
     run_history,
     run_nightly,
+    run_said,
     run_score,
 )
+from patchpulse.pipeline.said import SaidOutcome
 from patchpulse.retrieval.embedders import CANDIDATES
 from patchpulse.retrieval.pin import pin_for, write_pin
 from patchpulse.retrieval.qdrant import ensure_collection
@@ -120,6 +125,7 @@ def stub_export(
     generated_at: datetime,
     aspect_model: AspectModel | None = None,
     verdicts: Mapping[str, Verdict] | None = None,
+    said: Mapping[str, Said] | None = None,
 ) -> dict[str, bytes]:
     return {"index.json": b"{}\n"}
 
@@ -128,6 +134,7 @@ def stub_export(
 class RecordingExport:
     models: list[AspectModel | None] = field(default_factory=list)
     verdicts: list[dict[str, str]] = field(default_factory=list)  # bundle id -> level, each night
+    said: list[dict[str, Said]] = field(default_factory=list)
 
     def __call__(
         self,
@@ -137,8 +144,10 @@ class RecordingExport:
         generated_at: datetime,
         aspect_model: AspectModel | None = None,
         verdicts: Mapping[str, Verdict] | None = None,
+        said: Mapping[str, Said] | None = None,
     ) -> dict[str, bytes]:
         self.models.append(aspect_model)
+        self.said.append(dict(said or {}))
         self.verdicts.append({b: v.level for b, v in (verdicts or {}).items()})
         return {"index.json": b"{}\n"}
 
@@ -1519,6 +1528,126 @@ def test_failing_verdicts_are_a_warning_and_the_night_publishes(
     )
     assert finding.severity == "warn"
     assert finding.detail.startswith("ValueError: no sentence")
+
+
+# "What players say" (pipeline/said.py), off until it passes its test.
+
+
+SECTION = Said(
+    version=SAID_VERSION,
+    points=(Point(text="The game crashes when a mission starts.", share=35, before=4),),
+    counted=500,
+    total=900,
+    counted_before=151,
+    total_before=151,
+)
+
+
+@dataclass
+class FakeSaid:
+    """The step's work, replaced: stores a section for each fall, or raises."""
+
+    error: Exception | None = None
+    deadlines: list[float] = field(default_factory=list)
+
+    def __call__(
+        self,
+        engine: Engine,
+        settings: Settings,
+        bundle: Bundle,
+        verdicts: Mapping[str, Verdict],
+        *,
+        run_id: int,
+        clock: Callable[[], float],
+        deadline: float,
+    ) -> SaidOutcome:
+        self.deadlines.append(deadline)
+        if self.error is not None:
+            raise self.error
+        tonight = falls(bundle, verdicts)
+        with engine.begin() as connection:
+            for fall in tonight:
+                write_said(connection, fall, SECTION, behind={}, run_id=run_id)
+        return SaidOutcome(len(tonight), len(tonight), len(tonight), 0, 0, 0)
+
+
+def always_a_fall(bundle: Bundle) -> dict[str, Verdict]:
+    return {"p1": sample_verdict()}
+
+
+def test_the_site_gets_what_players_say(env: Env, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("patchpulse.agent.store.bundle_verdicts", always_a_fall)
+    export, said = RecordingExport(), FakeSaid()
+
+    result = env.run(
+        settings=env.settings.model_copy(update={"said_budget_minutes": 12}),
+        dbt=ok_dbt,
+        export=export,
+        bundle=fixture_bundle,
+        said=said,
+        clock=LateClock(100.0),
+    )
+
+    assert said.deadlines == [100.0 + 12 * 60]
+    assert export.said == [{"p1": SECTION}]
+    assert result.stages["said"]["written"] == 1
+    assert result.stages["export"]["said"] == 1
+
+
+def test_what_players_say_is_off_by_default(env: Env, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("patchpulse.agent.store.bundle_verdicts", always_a_fall)
+    export, said = RecordingExport(), FakeSaid()
+
+    result = env.run(dbt=ok_dbt, export=export, bundle=fixture_bundle, said=said)
+
+    assert said.deadlines == []
+    assert export.said == [{}]
+    assert result.stages["said"] == {"skipped": "turned off (PP_SAID_BUDGET_MINUTES is 0)"}
+
+
+def test_a_failing_said_step_is_a_warning_and_the_stored_sections_stay(
+    env: Env, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("patchpulse.agent.store.bundle_verdicts", always_a_fall)
+    settings = with_gemini(env.settings, said_budget_minutes=12, reports_budget_minutes=0)
+    export = RecordingExport()
+    arguments = {"settings": settings, "dbt": ok_dbt, "export": export, "bundle": fixture_bundle}
+
+    env.run(**arguments, said=FakeSaid())
+    result = env.run(**arguments, said=FakeSaid(RuntimeError("no answer for test-gemini-key")))
+
+    assert result.status == "succeeded"
+    assert export.said == [{"p1": SECTION}, {"p1": SECTION}]
+    (finding,) = env.rows(
+        "SELECT severity, detail FROM ops.data_quality_result WHERE check_name = 'said_skipped'"
+    )
+    assert finding.severity == "warn"
+    assert finding.detail.startswith("RuntimeError: no answer")
+    assert "test-gemini-key" not in finding.detail
+
+
+def test_a_said_run_writes_the_sections_and_nothing_else(
+    env: Env, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("patchpulse.agent.store.bundle_verdicts", always_a_fall)
+    settings, said = env.settings.model_copy(update={"said_budget_minutes": 12}), FakeSaid()
+
+    result = run_said(
+        settings,
+        engine=env.engine,
+        now=NOW,
+        clock=lambda: 0.0,
+        bundle=fixture_bundle,
+        said=said,
+    )
+
+    assert said.deadlines == [NIGHT_SECONDS - SAID_RESERVE_S]  # the whole job, not a night's 12
+    assert result.stages["said"]["written"] == 1
+    assert (env.steam.requests, env.publisher.calls) == ([], [])
+    (run,) = env.rows("SELECT kind, status FROM ops.pipeline_run")
+    assert tuple(run) == ("said", "succeeded")
+    with pytest.raises(SettingsError, match="turned off"):
+        run_said(env.settings, engine=env.engine, now=NOW)
 
 
 def test_a_failing_reports_stage_is_a_warning_without_secrets(env: Env) -> None:

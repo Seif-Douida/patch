@@ -233,6 +233,22 @@ def test_a_spent_key_hands_its_review_to_the_others(store: ScoreStore) -> None:
     assert run.stopped == {"key 1": "daily quota"}
 
 
+def test_a_run_ends_when_its_time_is_up(store: ScoreStore) -> None:
+    client = FakeDecider()
+
+    run = score_reviews(
+        [client],
+        store,
+        reviews("a", "b", "c"),
+        prompt_d2(),
+        model="m",
+        stop=lambda: len(client.texts) == 2,
+    )
+
+    assert (run.scored, run.remaining) == (2, 1)
+    assert run.stopped == {"key 1": "out of time"}
+
+
 @pytest.mark.parametrize(
     ("error", "why"),
     [

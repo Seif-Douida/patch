@@ -48,18 +48,21 @@ publish.
     searchable. No PP_GEMINI_API_KEY, or a budget of 0, is an INFO line; a failure is a
     `reports_skipped` warning. Basic reports (no model answered) are a `report_basic` warning and
     an alert, closed by a night that leaves no basic report shown.
-12. Publish the agent's data to the orphan `agent-data` branch for the API: the bundle and the
+    Then every update's verdict from tonight's bundle (a failure there is a `verdicts_skipped`
+    warning, and the site keeps the verdicts its reports were written with).
+12. Said: "What players say" on each clear fall that has none yet, latest first, within
+    PP_SAID_BUDGET_MINUTES (pipeline/said.py). A budget of 0 is an INFO line, and the site shows
+    none; any failure is a `said_skipped` warning, and the site shows the sections already stored.
+13. Publish the agent's data to the orphan `agent-data` branch for the API: the bundle and the
     reports each bundle shows. A failure is an `agent_data_skipped` warning.
-13. Export the site JSON, with every update's verdict from tonight's bundle (a failure there is a
-    `verdicts_skipped` warning, and the site keeps the verdicts its reports were written with),
-    and publish it; purge raw payloads older than 30 days; finish the run.
-14. Report the outcome to the publisher (in Azure: a GitHub issue on failure, closed by the next
+14. Export the site JSON and publish it; purge raw payloads older than 30 days; finish the run.
+15. Report the outcome to the publisher (in Azure: a GitHub issue on failure, closed by the next
     success). A failure to report is logged and never changes the run's own result. A run that
     can't be recorded in ops.pipeline_run (the database gone for good mid-run) is still reported,
     as failed.
 
 A night that runs late skips steps 8 and 9 once its budgeted time is over (NIGHT_RESERVE_S before
-the job's end), and steps 10 to 12 from BUNDLE_GRACE_S later: each is a warning, and the site still
+the job's end), and steps 10 to 13 from BUNDLE_GRACE_S later: each is a warning, and the site still
 goes out before Azure stops the job.
 
 Raw data is committed page by page, so what was fetched is kept even when a later stage fails.
@@ -67,7 +70,8 @@ Raw data is committed page by page, so what was fetched is kept even when a late
 `run_history` is the nightly's step 5 alone, for a new game's history: started by hand, back to
 back, between two nights. It spends the job's whole time on Steam and changes nothing on the site.
 `run_score` is step 6 alone, in the same way: a new model scores the whole history in a few runs
-instead of a week of nights.
+instead of a week of nights. `run_said` is step 12 alone, for the first sections of the falls
+already on the site: a night has room for one or two.
 """
 
 from __future__ import annotations
@@ -118,10 +122,12 @@ from patchpulse.pipeline.taxonomy_switch import scored_in_old_taxonomy_only, swi
 
 if TYPE_CHECKING:
     from patchpulse.agent.bundle import Bundle
+    from patchpulse.agent.said import Said
     from patchpulse.agent.verdict import Verdict
     from patchpulse.pipeline.effects import EffectsOutcome
     from patchpulse.pipeline.indexing import IndexOutcome
     from patchpulse.pipeline.reports import ReportsOutcome
+    from patchpulse.pipeline.said import SaidOutcome
 
 log = logging.getLogger("patchpulse.pipeline")
 
@@ -156,6 +162,7 @@ BUNDLE_GRACE_S = NIGHT_RESERVE_S - JOB_START_S - LAST_STAGES_S
 # (about 90 s before the run's clock) and the last page.
 HISTORY_RESERVE_S = 240
 SCORE_RESERVE_S = 240  # the same, and the last page of scores
+SAID_RESERVE_S = 240
 # dbt meeting a transient Azure SQL error (one a failover or a resume can give) runs once more
 # after this pause; its adapter retries a failed connection only seconds apart, and not at all
 # when mssql-python calls 40613 a ProgrammingError, as it does.
@@ -273,6 +280,22 @@ class ReportsStage(Protocol):
     ) -> ReportsOutcome: ...
 
 
+class SaidStage(Protocol):
+    """pipeline.said.write_sections, or a fake in tests."""
+
+    def __call__(
+        self,
+        engine: Engine,
+        settings: Settings,
+        bundle: Bundle,
+        verdicts: Mapping[str, Verdict],
+        *,
+        run_id: int,
+        clock: Callable[[], float],
+        deadline: float,
+    ) -> SaidOutcome: ...
+
+
 class Exporter(Protocol):
     def __call__(
         self,
@@ -282,6 +305,7 @@ class Exporter(Protocol):
         generated_at: datetime,
         aspect_model: AspectModel | None = None,
         verdicts: Mapping[str, Verdict] | None = None,
+        said: Mapping[str, Said] | None = None,
     ) -> dict[str, bytes]: ...
 
 
@@ -380,9 +404,10 @@ def run_nightly(
     monitor: Callable[..., Any] | None = None,
     online_eval: Callable[..., Any] | None = None,
     monitoring_file: Callable[..., bytes] | None = None,
+    said: SaidStage | None = None,
 ) -> RunResult:
-    """`index`, `effects`, `bundle` and `reports` replace those stages' work in tests; by default
-    each is imported when needed."""
+    """`index`, `effects`, `bundle`, `reports` and `said` replace those stages' work in tests; by
+    default each is imported when needed."""
     if settings.author_hash_salt is None:
         raise SettingsError("missing or invalid settings: PP_AUTHOR_HASH_SALT")
     night_end = clock() + NIGHT_SECONDS - NIGHT_RESERVE_S
@@ -411,6 +436,7 @@ def run_nightly(
             monitor,
             online_eval,
             monitoring_file,
+            said,
         )
     except Exception as error:
         unrecorded = _finish(run, "failed", str(error))
@@ -488,6 +514,37 @@ def run_score(
     if error or unrecorded:
         raise PipelineError(f"score run {run_id} failed: {error or unrecorded}")
     log.info("score run %d succeeded: %d left", run_id, run.stages["score"]["remaining"])
+    return RunResult(run_id, "succeeded", run.stages)
+
+
+def run_said(
+    settings: Settings,
+    *,
+    engine: Engine,
+    now: datetime,
+    clock: Callable[[], float] = time.monotonic,
+    bundle: BundleBuilder | None = None,
+    said: SaidStage | None = None,
+) -> RunResult:
+    """Write the sections of "What players say" that are due until the job's time runs out; the next
+    night puts them on the site. Google's free tier has about 9,000 answers a day: a dozen falls."""
+    if settings.said_budget_minutes <= 0:
+        raise SettingsError("the section is turned off: PP_SAID_BUDGET_MINUTES is 0")
+    with engine.begin() as connection:
+        run_id = start_run(connection, kind="said", image_version=os.environ.get("APP_VERSION"))
+    run = _Run(engine, run_id, "", night_end=clock() + NIGHT_SECONDS - SAID_RESERVE_S)
+    log.info("said run %d started", run_id)
+    whole_run = settings.model_copy(update={"said_budget_minutes": NIGHT_SECONDS // 60})
+    with run.stage("bundle"):
+        built, _, run.stages["bundle"] = _bundle(run, bundle, now, settings, clock)
+    verdicts = _verdicts(run, built, settings)
+    with run.stage("said"):
+        run.stages["said"], _ = _said(run, whole_run, said, built, verdicts, clock)
+    error = run.stages["said"].get("skipped")
+    unrecorded = _finish(run, "failed" if error else "succeeded", error)
+    if error or unrecorded:
+        raise PipelineError(f"said run {run_id} failed: {error or unrecorded}")
+    log.info("said run %d succeeded: %d left", run_id, run.stages["said"]["remaining"])
     return RunResult(run_id, "succeeded", run.stages)
 
 
@@ -588,6 +645,7 @@ def _run_stages(
     monitor: Callable[..., Any] | None = None,
     online_eval: Callable[..., Any] | None = None,
     monitoring_file: Callable[..., bytes] | None = None,
+    said: SaidStage | None = None,
 ) -> None:
     games = load_games(games_file, today=now.date())
     # Comparison games (Phase 4) get news and daily counts only: no reviews, prices or coverage.
@@ -712,11 +770,14 @@ def _run_stages(
     with run.stage("online_eval"):
         run.stages["online_eval"] = _online_eval(run, settings, publisher, online_eval, now, clock)
 
+    verdicts = _verdicts(run, agent_bundle, settings)
+    with run.stage("said"):
+        run.stages["said"], shown = _said(run, settings, said, agent_bundle, verdicts, clock)
+
     with run.stage("agent_data"):
         run.stages["agent_data"] = _agent_data(run, publisher, agent_bundle, dumped, settings)
 
     with run.stage("export"):
-        verdicts = _verdicts(run, agent_bundle, settings)
         with run.engine.connect() as connection:
             files = export(
                 connection,
@@ -724,11 +785,16 @@ def _run_stages(
                 generated_at=now,
                 aspect_model=read_aspect_model(settings.model_dir),
                 verdicts=verdicts,
+                said=shown,
             )
         monitoring = _monitoring_file(run, settings, monitoring_file, now)
         if monitoring is not None:
             files = {**files, MONITORING_FILE: monitoring}
-        run.stages["export"] = {"files": len(files), "verdicts": len(verdicts)}
+        run.stages["export"] = {
+            "files": len(files),
+            "verdicts": len(verdicts),
+            "said": len(shown),
+        }
 
     with run.stage("publish"):
         publisher.publish(files, data_version=run.run_id)
@@ -1056,6 +1122,49 @@ def _verdicts(run: _Run, bundle: Bundle | None, settings: Settings) -> dict[str,
         return {}
     log.info("verdicts: %d updates (%.1f s)", len(verdicts), time.monotonic() - began)
     return verdicts
+
+
+def _said(
+    run: _Run,
+    settings: Settings,
+    stage: SaidStage | None,
+    bundle: Bundle | None,
+    verdicts: Mapping[str, Verdict],
+    clock: Callable[[], float],
+) -> tuple[dict[str, Any], dict[str, Said]]:
+    """The step's record, and the sections the site shows, by bundle; never raises."""
+    if settings.said_budget_minutes <= 0:
+        reason = "turned off (PP_SAID_BUDGET_MINUTES is 0)"
+        log.info("said stage skipped: %s", reason)
+        return {"skipped": reason}, {}
+    if bundle is None:
+        return {"skipped": "no bundle tonight"}, {}
+    try:
+        from patchpulse.pipeline.said import write_sections
+
+        outcome = (stage or write_sections)(
+            run.engine,
+            settings,
+            bundle,
+            verdicts,
+            run_id=run.run_id,
+            clock=clock,
+            deadline=run.deadline(settings.said_budget_minutes * 60, clock),
+        )
+        record = asdict(outcome)
+    except Exception as error:  # the new ones wait a night
+        detail = scrub_secrets(f"{type(error).__name__}: {error}", settings)
+        _warn(run, "said_skipped", detail)
+        record = {"skipped": detail[:500]}
+    try:
+        from patchpulse.agent.said_store import falls, latest_said, sections
+
+        with run.engine.connect() as connection:
+            stored = latest_said(connection)
+        return record, sections(falls(bundle, verdicts), stored)
+    except Exception as error:  # the site goes on without them
+        _warn(run, "said_not_shown", scrub_secrets(f"{type(error).__name__}: {error}", settings))
+        return record, {}
 
 
 def _index(

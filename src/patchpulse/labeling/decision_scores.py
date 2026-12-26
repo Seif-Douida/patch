@@ -38,6 +38,7 @@ from patchpulse.labeling.topics_v2 import DecisionPrompt
 SCORES_FILE = "decision_scores.sqlite"  # in data/local
 REFUSALS_IN_A_ROW = 5  # other than content blocks: the key or the request is wrong, not a review
 PROGRESS_EVERY = 100
+TIME_UP = "out of time"
 QUOTA_SPENT, GOOGLE_DOWN = FOR_A_WHILE = ("daily quota", "Google unavailable")  # why a key stopped
 # score_until_done: keys that stopped are tried again after each chunk.
 CHUNK = 1_000
@@ -106,8 +107,10 @@ def score_reviews(
     prompt: DecisionPrompt,
     *,
     model: str,
+    stop: Callable[[], bool] | None = None,
 ) -> ScoreRun:
-    """Ask about every review without scores for this model and prompt, one worker per client."""
+    """Ask about every review without scores for this model and prompt, one worker per client.
+    `stop` is asked before each review."""
     wanted = list(reviews)
     known = store.get_many([r.review_id for r in wanted], model=model, digest=prompt.digest)
     todo = deque(r for r in wanted if r.review_id not in known)
@@ -120,7 +123,7 @@ def score_reviews(
         name = f"key {number}"
         refusals: list[ReviewIn] = []  # in a row, not content blocks
 
-        def stop(why: str, hand_back: ReviewIn | None = None) -> None:
+        def end(why: str, hand_back: ReviewIn | None = None) -> None:
             with lock:
                 run.stopped[name] = why
                 if hand_back is not None:
@@ -132,12 +135,14 @@ def score_reviews(
                 if not todo:
                     return
                 review = todo.popleft()
+            if stop is not None and stop():
+                return end(TIME_UP, review)
             try:
                 answer = client.decide(prompt.input_for(review), prompt.questions)
             except QuotaExhaustedError:
-                return stop(QUOTA_SPENT, review)
+                return end(QUOTA_SPENT, review)
             except TeacherUnavailableError:
-                return stop(GOOGLE_DOWN, review)
+                return end(GOOGLE_DOWN, review)
             except TeacherRequestError as error:  # never Google's message: it could quote a review
                 code = refusal_code(error)
                 with lock:
@@ -145,7 +150,7 @@ def score_reviews(
                 log.warning("review %d refused (%s)", review.review_id, code)
                 refusals = [] if content_blocked(error) else [*refusals, review]
                 if len(refusals) >= REFUSALS_IN_A_ROW:
-                    return stop(f"{REFUSALS_IN_A_ROW} refusals in a row")
+                    return end(f"{REFUSALS_IN_A_ROW} refusals in a row")
                 continue
             refusals = []
             with lock:

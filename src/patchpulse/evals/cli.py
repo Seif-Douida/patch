@@ -27,6 +27,7 @@
 - `verdict-dates --out JSON --comment MD [--main DIR]`: the verdict rules on the frozen dates
   (evals/dates/, ADR-031), most of them without an update; no model, database or key. DIR holds
   main's thresholds.yaml and frozen.sha256: main's marks judge a PR. Exits 1 past a mark.
+- `said ...`: the test of "What players say" (evals/said_cli.py).
 - `report`: write reports/evals/<date>.md and .json from the stored runs and the judge's
   cached verdicts (`--mlflow` logs it).
 
@@ -61,6 +62,7 @@ from patchpulse.agent.search import ReviewSearch, open_pinned_search
 from patchpulse.api.bundle_source import http_fetch
 from patchpulse.api.settings import AGENT_DATA_URL
 from patchpulse.config import get_lab_settings
+from patchpulse.evals import said_cli
 from patchpulse.evals.arms import ARMS, Arm
 from patchpulse.evals.bundle import (
     THRESHOLDS_PATH,
@@ -652,6 +654,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     decision.add_argument("--check", action="store_true", help="print what's cached; ask nothing")
     commands.add_parser("label-sample", help="draw and export the judge's calibration sample")
     commands.add_parser("kappa", help=f"the judge's agreement with Seif ({AGREEMENT_PATH})")
+    said_cli.register(commands)
     report = commands.add_parser("report", help="write the eval report from the stored runs")
     report.add_argument("--date", help="the report's date (default: today, UTC)")
     report.add_argument("--mlflow", action="store_true", help="also log it to MLflow (DagsHub)")
@@ -679,6 +682,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             return _verdict_dates(args.out, args.comment, args.main, args.workers)
         if args.command == "decision-judge":
             return _decision_judge(check=args.check)
+        if args.command == "said":
+            return said_cli.run(args)
         if args.command == "label-sample":
             return _label_sample()
         if args.command == "kappa":

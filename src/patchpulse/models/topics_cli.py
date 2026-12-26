@@ -26,10 +26,9 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-import httpx2
 import pandas as pd
 
-from patchpulse.config import LabSettings, SettingsError
+from patchpulse.config import LabSettings
 from patchpulse.labeling.decision_bakeoff import SMOKE_REVIEW
 from patchpulse.labeling.decision_scores import (
     SCORES_FILE,
@@ -37,14 +36,15 @@ from patchpulse.labeling.decision_scores import (
     score_reviews,
     score_until_done,
 )
-from patchpulse.labeling.decisions import CONTENT_BLOCKS, DecisionClient
+from patchpulse.labeling.decisions import CONTENT_BLOCKS
 from patchpulse.labeling.gold import CLAUDE_LABELS_FILE, SAMPLE_FILE, export_batch, read_labels
-from patchpulse.labeling.limits import USAGE_FILE, QuotaExhaustedError, RequestLimiter
+from patchpulse.labeling.google_keys import decision_clients, google_keys
+from patchpulse.labeling.limits import QuotaExhaustedError
 from patchpulse.labeling.llm import TeacherRequestError, TeacherUnavailableError
 from patchpulse.labeling.silver import IDS_FILE, SILVER_DIR
 from patchpulse.labeling.taxonomy import V1_ASPECTS
 from patchpulse.labeling.teacher import ReviewIn, review_inputs
-from patchpulse.labeling.teachers import ModelConfig, load_model_config
+from patchpulse.labeling.teachers import load_model_config
 from patchpulse.labeling.topics_pilot import (
     DECISION_1,
     DECISION_2,
@@ -193,34 +193,6 @@ def _draw(settings: LabSettings, number: int, *, force: bool) -> int:
     return 0
 
 
-def _keys(settings: LabSettings) -> list[tuple[str, str]]:
-    """(day-count file, key) for each different key: two names for one key are one project."""
-    if settings.gemini_api_key is None:
-        raise SettingsError("missing or invalid settings: PP_GEMINI_API_KEY")
-    named = [
-        (USAGE_FILE, settings.gemini_api_key),
-        ("gemini_usage_project1.json", settings.key_project1),
-        ("gemini_usage_project2.json", settings.key_project2),
-    ]
-    found: dict[str, str] = {}
-    for file, secret in named:
-        if secret is not None and secret.get_secret_value():
-            found.setdefault(secret.get_secret_value(), file)
-    return [(file, key) for key, file in found.items()]
-
-
-def _clients(settings: LabSettings, model: ModelConfig) -> list[DecisionClient]:
-    return [
-        DecisionClient(
-            key,
-            httpx2.Client(),
-            RequestLimiter(model, state_path=settings.data_dir / file),
-            model,
-        )
-        for file, key in _keys(settings)
-    ]
-
-
 @dataclass(frozen=True)
 class Job:
     model: str
@@ -279,7 +251,7 @@ def ask_jobs(
     daily quota's reset and for Google's outages, then goes on."""
     store = _store(settings)
     if check:
-        print(f"{len(_keys(settings))} keys")
+        print(f"{len(google_keys(settings))} keys")
         for job in jobs:
             done = len(store.get_many(job.ids, model=job.model, digest=job.prompt.digest))
             print(
@@ -289,7 +261,7 @@ def ask_jobs(
         return 0
     config = load_model_config()
     names = sorted({job.model for job in jobs})
-    clients = {name: _clients(settings, config.candidates[name]) for name in names}
+    clients = {name: decision_clients(settings, config.candidates[name]) for name in names}
     snapshot = load_snapshot(settings.data_dir)
     unfinished = False
     score = score_until_done if keep_going else score_reviews
@@ -316,7 +288,7 @@ def _smoke(settings: LabSettings) -> int:
     prompt = prompt_d4()
     review = ReviewIn(0, "An Invented Game", False, SMOKE_REVIEW)
     failed = False
-    for number, client in enumerate(_clients(settings, model), start=1):
+    for number, client in enumerate(decision_clients(settings, model), start=1):
         try:
             answer = client.decide(prompt.input_for(review), prompt.questions)
         except (TeacherRequestError, TeacherUnavailableError, QuotaExhaustedError) as error:

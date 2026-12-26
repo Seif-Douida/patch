@@ -83,6 +83,10 @@ def test_sample_shows_each_kind_of_report() -> None:
     assert clear["around"][0]["title"] == "Update 2.0: new progression system"
     assert [c["aspect"] for c in clear["complaints"]] == ["balance_difficulty", "content"]
     assert clear["limit"]
+    # What players say stands beside the clear fall, and only there.
+    sections = {d["verdict"]["level"]: d["said"] for d in documents.values()}
+    assert sections["none"] is None
+    assert [p["share"] for p in sections["clear"]["points"]] == [41, 27, 16]
     # Invented quote spans and review ids stay out, as the real ones do.
     for content in (files[name] for name in reports):
         assert b"progression grind" not in content

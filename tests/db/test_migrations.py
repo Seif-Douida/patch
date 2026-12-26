@@ -38,6 +38,7 @@ EXPECTED_TABLES = {
     "raw.steam_review_daily",
     "app.patch_effect",
     "app.report",
+    "app.said",
     "app.update_mentions",
     "raw.teacher_label",
     "ops.eval_metric",

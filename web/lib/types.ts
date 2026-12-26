@@ -161,6 +161,24 @@ export type Around = {
 // Reviews that complain about a topic, per 100 reviews.
 export type Complaint = { aspect: string; before: number; after: number };
 
+// "What players say" on a clear fall (src/patchpulse/agent/said.py): sentences a model wrote from
+// the negative reviews, each with how many of 100 negative reviews another model says make it.
+export type Said = {
+  version: string;
+  points: SaidPoint[]; // the most common first, three at most
+  counted: number; // negative reviews checked
+  total: number; // of the period's, long enough to read
+  counted_before: number;
+  total_before: number;
+  withheld: string[]; // why the other sentences aren't shown: codes
+};
+
+export type SaidPoint = {
+  text: string;
+  share: number;
+  before: number | null; // null: too few negative reviews before to say
+};
+
 export type HypothesisCode = "H1" | "H2" | "H3" | "H4" | "H5";
 
 export type Hypothesis = {
@@ -217,6 +235,7 @@ export type PublicReport = {
 export type ReportFile = Header & {
   report: PublicReport;
   verdict?: Verdict | null; // schema 6: the last night's, which can be newer than the report's
+  said?: Said | null; // schema 6: null without a clear fall, or until it is counted
 };
 
 // Phase 7 (design D10): monitoring.json, the Monitoring page's data (schema 1), and alerts.json,

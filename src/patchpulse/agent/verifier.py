@@ -134,7 +134,7 @@ HEDGE_REASONS = {
 _ISO_DATE = re.compile(r"\b\d{4}-\d{2}-\d{2}\b")
 # A number in words escapes V2's check, so a claim states numbers in digits; "one" counts only
 # before a unit ("no one" is fine).
-_NUMBER_WORDS = re.compile(
+NUMBER_WORDS = re.compile(
     r"\b(?:zero|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen"
     r"|fifteen|sixteen|seventeen|eighteen|nineteen|twenty|thirty|forty|fifty|sixty|seventy"
     r"|eighty|ninety|hundred|thousand|million|billion)\b"
@@ -332,7 +332,7 @@ def _numbers_hold(claim: Claim, call: ToolCall | None, trace: Trace) -> bool:
     rounded, a number in this run's results of the cited tool (the window's and the baseline's
     series are two calls of one tool); a claim without a value states no number. A number in
     words fails: it can't be checked."""
-    if _NUMBER_WORDS.search(claim.text):
+    if NUMBER_WORDS.search(claim.text):
         return False
     stated = _stated(claim.text)
     if not stated:

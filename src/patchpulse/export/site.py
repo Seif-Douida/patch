@@ -28,7 +28,8 @@ Files (paths relative to the site's data folder):
   reports a patch links to are written. `verdict` (schema 6) is tonight's verdict on the bundle
   (agent/verdict.py), which the page shows even when the stored report is older; null when
   neither tonight's data nor the report has one. An older report's claims about what the update
-  did are left out: reports name no cause.
+  did are left out: reports name no cause. `said` (schema 6) is "What players say" on a clear fall
+  (agent/said.py `Said`: a few sentences and their counts, no review and no id), else null.
 
 While no report may name a cause (`names_causes` in config/causal.yaml), every patch's `effect`
 and the index's `causal` are null. Otherwise a patch's `effect` (schema 3) is null unless it's a
@@ -68,6 +69,7 @@ from typing import Any
 from sqlalchemy import Connection, text
 
 from patchpulse.agent.report import Report, public_copy
+from patchpulse.agent.said import Said
 from patchpulse.agent.verdict import Verdict
 from patchpulse.causal.bundles import LONG_HORIZON, Patch, bundle_patches, window_complete
 from patchpulse.causal.config import CAUSAL_CONFIG_PATH, read_causal_config
@@ -353,11 +355,13 @@ def shape_site_export(
     effects: Effects | None = None,
     reports: Mapping[str, Report] | None = None,
     verdicts: Mapping[str, Verdict] | None = None,
+    said: Mapping[str, Said] | None = None,
 ) -> dict[str, bytes]:
     """Turn mart rows into site files: {relative path: file bytes}. Without `effects` (no
     estimates read), the index's `causal` and every patch's `effect` are null. `reports` are the
     stored reports each bundle shows, by bundle id; only their public copies are written.
-    `verdicts` are tonight's, by bundle id; a bundle without one keeps its report's."""
+    `verdicts` are tonight's, by bundle id; a bundle without one keeps its report's. `said` are the
+    sections of "What players say" to show beside the reports, by bundle id."""
     header = {
         "schema_version": SCHEMA_VERSION,
         "data_version": data_version,
@@ -397,12 +401,13 @@ def shape_site_export(
             if b in decided
         }
         for bundle_id in sorted(set(linked.values())):
-            verdict = decided.get(bundle_id)
+            verdict, section = decided.get(bundle_id), (said or {}).get(bundle_id)
             files[f"reports/{bundle_id}.json"] = _dump(
                 {
                     **header,
                     "report": _shown_copy(available[bundle_id]),
                     "verdict": verdict.model_dump(mode="json") if verdict else None,
+                    "said": section.model_dump(mode="json") if section else None,
                 }
             )
         genres = [genre.strip() for genre in game.genres.split(",") if genre.strip()]
@@ -557,6 +562,7 @@ def build_site_export(
     aspect_model: AspectModel | None = None,
     causal_config_path: Path = CAUSAL_CONFIG_PATH,
     verdicts: Mapping[str, Verdict] | None = None,
+    said: Mapping[str, Said] | None = None,
 ) -> dict[str, bytes]:
     """Read the marts, app.patch_effect and app.report and shape the site files; aspects only
     with a model."""
@@ -616,4 +622,5 @@ def build_site_export(
         effects=_effects(connection, causal_config_path),
         reports={b: row.report for b, row in shown_reports(latest_reports(connection)).items()},
         verdicts=verdicts,
+        said=said,
     )

@@ -156,7 +156,7 @@ def bundle_verdicts(bundle: Bundle, *, only: str | None = None) -> dict[str, Ver
     alone."""
     tools = Tools(bundle, Trace(run="verdicts"))  # one for all: it sums a game's days once
     verdicts: dict[str, Verdict] = {}
-    longest = {bundle_id: horizon for bundle_id, horizon, _ in sorted(_candidates(bundle))}
+    longest = {bundle_id: horizon for bundle_id, horizon, _ in sorted(complete_horizons(bundle))}
     for bundle_id, horizon in longest.items():
         if only is not None and bundle_id != only:
             continue
@@ -178,7 +178,7 @@ def horizons_of(start: date, others: Collection[date], last_day: date) -> list[i
     ]
 
 
-def _candidates(bundle: Bundle) -> list[tuple[str, int, date]]:
+def complete_horizons(bundle: Bundle) -> list[tuple[str, int, date]]:
     """(bundle id, horizon, the window's last day) for every horizon a report is due at."""
     found: list[tuple[str, int, date]] = []
     last_day = max((g.days[-1].date for g in bundle.games if g.days), default=date.min)
@@ -201,7 +201,7 @@ def reports_due(
 ) -> list[Key]:
     """The complete horizons with no report, a basic one, or one whose fingerprint changed; the
     latest windows first (a bundle's 14-day report before its 7-day one)."""
-    ordered = sorted(_candidates(bundle), key=lambda c: (-c[2].toordinal(), c[0], -c[1]))
+    ordered = sorted(complete_horizons(bundle), key=lambda c: (-c[2].toordinal(), c[0], -c[1]))
     due: list[Key] = []
     for bundle_id, horizon, _ in ordered:
         old = stored.get((bundle_id, horizon))
