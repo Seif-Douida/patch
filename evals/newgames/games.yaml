@@ -1,0 +1,210 @@
+# The games of the test on new games (src/patchpulse/evals/new_games.py): never followed by PatchPulse,
+# and not used to choose any rule. From Steam's best-seller list, the first 100 paid games PatchPulse
+# didn't have (60 on 25 December 2026, the next 40 on the 26th). Names, genres and launch days are
+# from Steam's public pages.
+#
+# 68 of the 100 aren't here:
+# - 3 weren't out yet and 49 had under five updates to test since January 2024;
+# - 8 whose posts our update list misreads. Of five posts drawn at random that it calls an update,
+#   two or more weren't one on that day (test builds, previews, announcements): Dead by Daylight,
+#   Project Zomboid, Bodycam, EA SPORTS FC 27, American Truck Simulator, Disney Dreamlight Valley,
+#   theHunter: Call of the Wild, Warhammer 40,000: Rogue Trader;
+# - 8 whose review totals had been looked at earlier in the project, when its games were chosen:
+#   Elden Ring, Palworld, Borderlands 4, Dune: Awakening, ARC Raiders, Total War: WARHAMMER III,
+#   Enshrouded, Satisfactory.
+#
+# backfill_start: the first day counted, the launch (early access included) or 1 January 2024, since
+# the calendar of Steam Awards weeks starts that year.
+games:
+  - appid: 39210
+    name: "FINAL FANTASY XIV Online"
+    genres: [Massively Multiplayer, RPG]
+    role: tracked
+    backfill_start: 2024-01-01
+    release_date: 2014-02-18
+  - appid: 284160
+    name: "BeamNG.drive"
+    genres: [Racing, Simulation]
+    role: tracked
+    backfill_start: 2024-01-01
+    release_date: 2015-05-29
+  - appid: 306130
+    name: "The Elder Scrolls® Online"
+    genres: [Action, Adventure, Massively Multiplayer, RPG]
+    role: tracked
+    backfill_start: 2024-01-01
+    release_date: 2017-05-22
+  - appid: 394360
+    name: "Hearts of Iron IV"
+    genres: [Simulation, Strategy]
+    role: tracked
+    backfill_start: 2024-01-01
+    release_date: 2016-06-06
+  - appid: 413150
+    name: "Stardew Valley"
+    genres: [Indie, RPG, Simulation]
+    role: tracked
+    backfill_start: 2024-01-01
+    release_date: 2016-02-26
+  - appid: 632360
+    name: "Risk of Rain 2"
+    genres: [Action, Indie]
+    role: tracked
+    backfill_start: 2024-01-01
+    release_date: 2019-03-28
+  - appid: 1144200
+    name: "Ready or Not"
+    genres: [Action, Adventure, Indie]
+    role: tracked
+    backfill_start: 2024-01-01
+    release_date: 2021-12-17
+  - appid: 1229490
+    name: "ULTRAKILL"
+    genres: [Action, Indie]
+    role: tracked
+    backfill_start: 2024-01-01
+    release_date: 2020-09-03
+  - appid: 1304930
+    name: "The Outlast Trials"
+    genres: [Action, Adventure, Indie]
+    role: tracked
+    backfill_start: 2024-01-01  # early access; Steam's page gives the day of 1.0 only
+    release_date: 2023-05-18
+  - appid: 1313140
+    name: "Cult of the Lamb"
+    genres: [Action, Adventure, Indie, Strategy]
+    role: tracked
+    backfill_start: 2024-01-01
+    release_date: 2022-08-11
+  - appid: 1361210
+    name: "Warhammer 40,000: Darktide"
+    genres: [Action, Adventure, RPG]
+    role: tracked
+    backfill_start: 2024-01-01
+    release_date: 2022-11-30
+  - appid: 1374490
+    name: "RuneScape: Dragonwilds"
+    genres: [Action, Adventure, RPG]
+    role: tracked
+    backfill_start: 2025-04-15  # early access; Steam's page gives the day of 1.0 only
+    release_date: 2025-04-15
+  - appid: 1627720
+    name: "Lies of P"
+    genres: [Action, Adventure, RPG]
+    role: tracked
+    backfill_start: 2024-01-01
+    release_date: 2023-09-18
+  - appid: 1643320
+    name: "S.T.A.L.K.E.R. 2: Heart of Chornobyl"
+    genres: [Action, Adventure, RPG]
+    role: tracked
+    backfill_start: 2024-11-20
+    release_date: 2024-11-20
+  - appid: 1671210
+    name: "DELTARUNE"
+    genres: [Indie, RPG]
+    role: tracked
+    backfill_start: 2025-06-04
+    release_date: 2025-06-04
+  - appid: 1771300
+    name: "Kingdom Come: Deliverance II"
+    genres: [Action, Adventure, RPG]
+    role: tracked
+    backfill_start: 2025-02-04
+    release_date: 2025-02-04
+  - appid: 1888160
+    name: "ARMORED CORE™ VI FIRES OF RUBICON™"
+    genres: [Action]
+    role: tracked
+    backfill_start: 2024-01-01
+    release_date: 2023-08-24
+  - appid: 2183900
+    name: "Warhammer 40,000: Space Marine 2"
+    genres: [Action, Adventure, RPG]
+    role: tracked
+    backfill_start: 2024-09-09
+    release_date: 2024-09-09
+  - appid: 2322010
+    name: "God of War Ragnarök"
+    genres: [Action, Adventure, RPG]
+    role: tracked
+    backfill_start: 2024-09-19
+    release_date: 2024-09-19
+  - appid: 2358720
+    name: "Black Myth: Wukong"
+    genres: [Action, Adventure, RPG]
+    role: tracked
+    backfill_start: 2024-08-20
+    release_date: 2024-08-20
+  - appid: 2537590
+    name: "Microsoft Flight Simulator 2024"
+    genres: [Simulation]
+    role: tracked
+    backfill_start: 2024-11-19
+    release_date: 2024-11-19
+  - appid: 2592160
+    name: "Dispatch"
+    genres: [Action, Adventure, Casual, Indie, Strategy]
+    role: tracked
+    backfill_start: 2025-10-22
+    release_date: 2025-10-22
+  - appid: 2651280
+    name: "Marvel's Spider-Man 2"
+    genres: [Action, Adventure]
+    role: tracked
+    backfill_start: 2025-01-30
+    release_date: 2025-01-30
+  - appid: 2661300
+    name: "Grounded 2"
+    genres: [Action, Adventure]
+    role: tracked
+    backfill_start: 2025-07-29
+    release_date: 2025-07-29
+  - appid: 2958130
+    name: "Jurassic World Evolution 3"
+    genres: [Simulation, Strategy]
+    role: tracked
+    backfill_start: 2025-10-21
+    release_date: 2025-10-21
+  - appid: 3065800
+    name: "Marathon"
+    genres: [Action]
+    role: tracked
+    backfill_start: 2026-03-05
+    release_date: 2026-03-05
+  - appid: 3124540
+    name: "Far Far West"
+    genres: [Action, Adventure, Indie]
+    role: tracked
+    backfill_start: 2026-04-28
+    release_date: 2026-04-28
+  - appid: 3156770
+    name: "Witchfire"
+    genres: [Action]
+    role: tracked
+    backfill_start: 2024-09-23
+    release_date: 2024-09-23
+  - appid: 3164500
+    name: "Schedule I"
+    genres: [Action, Indie, Simulation, Strategy]
+    role: tracked
+    backfill_start: 2025-03-24
+    release_date: 2025-03-24
+  - appid: 3321460
+    name: "Crimson Desert Enhanced"
+    genres: [Action, Adventure]
+    role: tracked
+    backfill_start: 2026-03-19
+    release_date: 2026-03-19
+  - appid: 3768760
+    name: "007 First Light"
+    genres: [Action, Adventure]
+    role: tracked
+    backfill_start: 2026-05-26
+    release_date: 2026-05-26
+  - appid: 3932890
+    name: "Escape from Tarkov"
+    genres: [Action, Massively Multiplayer, RPG, Simulation]
+    role: tracked
+    backfill_start: 2025-11-15
+    release_date: 2025-11-15

@@ -10,10 +10,12 @@ from pathlib import Path
 
 import pandas as pd
 import pytest
+import yaml
 
 from patchpulse.agent.bundle import AspectRow, BucketRow, DayRow, GameData, MentionRow
 from patchpulse.evals.frozen import DATES_DIR
 from patchpulse.evals.verdict_dates import (
+    GAMES_NAME,
     NO_UPDATE,
     DateCase,
     Dates,
@@ -221,3 +223,67 @@ def test_processes_dont_change_a_verdict() -> None:
     assert replay_all(REPO / DATES_DIR, cases, workers=2) == replay_all(
         REPO / DATES_DIR, cases, workers=1
     )
+
+
+# A folder with games of its own (the test on new games): counts per day and nothing else.
+
+
+def counts_only(folder: Path, dates: Dates) -> Path:
+    """The same dates as a folder with its own games, none of them a comparison game."""
+    write_dates(folder, dates)
+    for name in ("playtime", "topics", "mentions"):
+        (folder / f"{name}.parquet").unlink()
+    (folder / "about.yaml").unlink()
+    daily = pd.read_parquet(folder / "daily.parquet").drop(columns="discount")
+    daily.to_parquet(folder / "daily.parquet", index=False)
+    games = [
+        {"appid": g.appid, "name": g.name, "genres": g.genres.split(", "), "role": "tracked",
+         "backfill_start": g.days[0].date}
+        for g in dates.games
+    ]  # fmt: skip
+    text = yaml.safe_dump({"games": games}, sort_keys=False, allow_unicode=True)
+    (folder / GAMES_NAME).write_text(text, encoding="utf-8")
+    return folder
+
+
+def test_a_folder_with_its_own_games_needs_only_daily_counts(tmp_path: Path) -> None:
+    read = read_dates(counts_only(tmp_path, toy()))
+    game = read.games[0]
+
+    assert [g.appid for g in read.own] == [MANOR]
+    assert (game.name, game.genres) == ("Manor Lords", "Simulation, Strategy")
+    assert [(d.positives, d.totals, d.discount) for d in game.days] == [(8, 10, None)] * 3
+    assert (game.aspects, game.mentions) == ((), ())
+    assert [(b.bucket, b.positives, b.totals) for b in game.buckets] == [("lt_2h", 8, 10)] * 3
+    assert (read.cases, read.updates, game.events) == (
+        toy().cases, toy().updates, toy().games[0].events
+    )  # fmt: skip
+
+
+def test_the_daily_counts_alone_name_the_same_updates(tmp_path: Path) -> None:
+    """Why the new games need no review text: every real update a level credits, and a few of every
+    other kind. All 8,998 dates were compared once, by hand (docs of the test on new games)."""
+    named = [
+        (HELLDIVERS, date(2025, 9, 2)),
+        (HELLDIVERS, date(2026, 4, 28)),
+        (PATH2, date(2025, 4, 4)),
+    ]
+    cases = [DateCase("update", *n) for n in named]
+    cases += [c for g in ("update", *NO_UPDATE) for c in frozen().cases if c.group == g][::900]
+    folder = counts_only(tmp_path, frozen())
+
+    full = replay_all(REPO / DATES_DIR, cases, workers=1)
+    alone = replay_all(folder, cases, workers=1)
+
+    credited = ("established", "likely")
+    assert [o.level in credited for o in alone] == [o.level in credited for o in full]
+    assert [o.level for o in alone[:3]] == ["likely"] * 3  # nothing says what the reviews mention
+
+
+def test_an_outcome_keeps_what_the_report_would_say() -> None:
+    case = DateCase("update", PATH2, date(2025, 4, 4))
+
+    [found] = replay_all(REPO / DATES_DIR, [case], workers=1)
+
+    assert found.verdict == product().verdict(case)
+    assert found.old_rule is False  # ADR-030's reason: a burst of reviews used to count against

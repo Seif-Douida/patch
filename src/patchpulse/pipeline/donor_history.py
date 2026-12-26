@@ -83,13 +83,20 @@ def read_history_csv(path: Path) -> list[DayCounts]:
 
 
 def merge_history(directory: Path, games: Sequence[Game], last_day: date) -> list[DayCounts]:
-    """Every comparison game's rows, by game and day, once each check passes: one file per game
-    (found anywhere under `directory`, as artifact downloads nest them), every day from its
+    """Every comparison game's rows, by game and day, once each check of `merge_files` passes."""
+    return merge_files(directory, [g for g in games if g.donor], last_day, prefix="donor")
+
+
+def merge_files(
+    directory: Path, games: Sequence[Game], last_day: date, *, prefix: str
+) -> list[DayCounts]:
+    """The games' rows, by game and day, once each check passes: one file `<prefix>-<appid>.csv` per
+    game (found anywhere under `directory`, as artifact downloads nest them), every day from its
     backfill_start to `last_day` exactly once, no negative counts. Raises naming every problem."""
     problems: list[str] = []
     merged: list[DayCounts] = []
-    for game in sorted((g for g in games if g.donor), key=lambda g: g.appid):
-        name = f"donor-{game.appid}.csv"
+    for game in sorted(games, key=lambda g: g.appid):
+        name = f"{prefix}-{game.appid}.csv"
         found = sorted(directory.rglob(name))
         if not found:
             problems.append(f"{game.appid}: no {name}")
@@ -112,7 +119,7 @@ def merge_history(directory: Path, games: Sequence[Game], last_day: date) -> lis
             day += timedelta(days=1)
         problems.extend(f"{game.appid}: {extra} is outside the history" for extra in sorted(by_day))
     if problems:
-        raise ValueError("the donor history doesn't check out:\n" + "\n".join(problems))
+        raise ValueError(f"the {prefix} history doesn't check out:\n" + "\n".join(problems))
     return merged
 
 
