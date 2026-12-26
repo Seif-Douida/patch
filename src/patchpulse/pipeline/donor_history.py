@@ -35,14 +35,25 @@ def fetch_history(
     *,
     sleep: Callable[[float], None] = time.sleep,
 ) -> list[DayCounts]:
-    """One request per day from `first` to `last`. When Steam keeps refusing (the client already
-    paused once), waits 5 minutes and carries on, at most 3 times; then raises."""
-    rows: list[DayCounts] = []
+    """One request per day from `first` to `last`."""
+    days = [first + timedelta(days=n) for n in range((last - first).days + 1)]
+    return each_day(http, days, lambda day: fetch_day_counts(http, appid, day), sleep=sleep)
+
+
+def each_day[Row](
+    http: SteamHttp,
+    days: Sequence[date],
+    fetch: Callable[[date], Row],
+    *,
+    sleep: Callable[[float], None],
+) -> list[Row]:
+    """`fetch` for every day, in order. When Steam keeps refusing (the client already paused once),
+    waits 5 minutes and asks for the day again, at most 3 times; then raises."""
+    rows: list[Row] = []
     pauses = errors = 0
-    day = first
-    while day <= last:
+    while len(rows) < len(days):
         try:
-            rows.append(fetch_day_counts(http, appid, day))
+            rows.append(fetch(days[len(rows)]))
         except SteamUnavailableError:
             if pauses >= MAX_PAUSES:
                 raise
@@ -56,7 +67,6 @@ def fetch_history(
                 raise
             continue
         errors = 0
-        day += timedelta(days=1)
     return rows
 
 

@@ -236,6 +236,32 @@ def _donor_candidates(appids: Sequence[int], games_file: Path) -> int:
     return 0
 
 
+def _mention_history(args: argparse.Namespace) -> int:
+    """How many reviews mention an update, on chosen days (Steam only; no database)."""
+    # Here, not above: it needs pandas, which the nightly job's image doesn't have.
+    from patchpulse.pipeline.mention_history import (
+        fetch_mentions,
+        mention_plan,
+        merge_mentions,
+        read_days,
+        write_mentions_csv,
+    )
+
+    if args.step == "plan":
+        print("\n".join(mention_plan(args.days, done=args.out.exists())))
+    elif args.step == "fetch":
+        with httpx2.Client() as client:
+            steam = SteamHttp(client, limiter=RateLimiter())
+            rows = fetch_mentions(steam, args.appid, read_days(args.days, args.appid))
+        write_mentions_csv(rows, args.out)
+        print(f"{args.appid}: {len(rows)} days, {sum(r.reviews for r in rows):,} reviews read")
+    else:
+        merged = merge_mentions(args.directory, args.days)
+        merged.to_parquet(args.out, index=False, compression="zstd")
+        print(f"{len(merged):,} days of {merged['appid'].nunique()} games in {args.out}")
+    return 0
+
+
 def _donor_history(args: argparse.Namespace) -> int:
     """Phase 4: the comparison games' history (Steam only; no database)."""
     if args.step == "plan":
@@ -324,6 +350,21 @@ def main(argv: Sequence[str] | None = None) -> int:
     merge.add_argument("--games-file", type=Path, default=GAMES_FILE)
     merge.add_argument("--last", required=True)
     merge.add_argument("--out", type=Path, required=True)
+    mentions = commands.add_parser(
+        "mention-history", help="how many reviews mention an update, on chosen days of other games"
+    ).add_subparsers(dest="step", required=True)
+    for step, words in (
+        ("plan", "GITHUB_OUTPUT line: the matrix; empty once --out exists"),
+        ("fetch", "one game's days into a CSV (a runner per game)"),
+        ("merge", "check the downloaded CSVs and write one Parquet file"),
+    ):
+        command = mentions.add_parser(step, help=words)
+        command.add_argument("--days", type=Path, required=True, help="CSV: appid, date, reviews")
+        command.add_argument("--out", type=Path, required=True)
+        if step == "fetch":
+            command.add_argument("--appid", type=int, required=True)
+        if step == "merge":
+            command.add_argument("directory", type=Path)
     args = parser.parse_args(argv)
 
     configure_logging()
@@ -331,6 +372,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         return _donor_candidates(args.appids, args.games_file)
     if args.command == "donor-history":
         return _donor_history(args)
+    if args.command == "mention-history":
+        return _mention_history(args)
     try:
         settings = get_settings()
         if args.command == "migrate":

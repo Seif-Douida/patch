@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import pytest
 
-from patchpulse.labeling.update_words import LANGUAGE_WORDS, mentions_update
+from patchpulse.labeling.update_words import LANGUAGE_WORDS, mentions_release, mentions_update
 
 
 @pytest.mark.parametrize(
@@ -51,3 +51,25 @@ def test_the_big_languages_have_their_own_words() -> None:
     assert {"schinese", "russian", "spanish", "brazilian", "german", "french"} <= set(
         LANGUAGE_WORDS
     )
+
+
+@pytest.mark.parametrize(
+    ("text", "language"),
+    [
+        ("Season 6 is great", "english"),
+        ("not worth it as a DLC", "english"),
+        ("since 4.0 it crashes", "english"),
+        ("Новый сезон хуже", "russian"),
+        ("эта лига хуже", "russian"),
+        ("без ДЛС скучно", "russian"),
+        ("这个赛季很差", "schinese"),
+        ("la extensión, digo la expansión, es corta", "spanish"),
+    ],
+)
+def test_new_content_counts_by_the_name_players_give_it(text: str, language: str) -> None:
+    assert mentions_release(text, language)
+
+
+@pytest.mark.parametrize("text", ["seasoned players only", "10.05 euros", "the 1.0.2 build", "fun"])
+def test_other_words_and_small_versions_are_not_new_content(text: str) -> None:
+    assert not mentions_release(text, "english")
