@@ -15,8 +15,9 @@ a Steam Awards week, which lifts almost every game's share. Phase 4's `serve` is
 
 from __future__ import annotations
 
+from bisect import bisect_left, bisect_right
 from collections import defaultdict
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import date, timedelta
 from math import sqrt
@@ -25,7 +26,19 @@ from typing import Any, Protocol
 import numpy as np
 from numpy.typing import NDArray
 
+from patchpulse.agent.around import (
+    AWARDS,
+    DISCOUNT,
+    MIN_HISTORY_DAYS,
+    YEAR_DAYS,
+    Happening,
+    close_to,
+    happenings,
+    prices_known,
+    share_as_close,
+)
 from patchpulse.agent.bundle import Bundle, GameData
+from patchpulse.agent.level import usual_level
 from patchpulse.agent.llm_cache import ToolNotRecordedError
 from patchpulse.agent.patch_notes import fetch_patch_notes
 from patchpulse.agent.search import (
@@ -61,6 +74,15 @@ Result = dict[str, Any]
 
 class ToolError(ValueError):
     """A call the tool can't answer; its message becomes the recorded result."""
+
+
+class _Dated(Protocol):
+    @property
+    def date(self) -> date: ...
+
+
+def _date_of(row: _Dated) -> date:
+    return row.date
 
 
 class ExternalCalls(Protocol):
@@ -153,6 +175,13 @@ def _within(day: date, window: Window) -> bool:
     return window[0] <= day <= window[1]
 
 
+def _rows_in[Row: _Dated](rows: Sequence[Row], window: Window) -> Sequence[Row]:
+    """The window's rows of a game's table, which the bundle keeps in order of day."""
+    return rows[
+        bisect_left(rows, window[0], key=_date_of) : bisect_right(rows, window[1], key=_date_of)
+    ]
+
+
 class Tools:
     """The tools on one loaded bundle, recording into one trace. The model's two tools need their
     sources: `search` (Qdrant and the query encoder) and `steam` (the shared Steam client); without
@@ -180,6 +209,7 @@ class Tools:
         self._games = {g.appid: g for g in bundle.games}
         self._patches = {p.patch_id: (g, p) for g in bundle.games for p in g.patches}
         self._sums: dict[int, _BucketSums] = {}
+        self._happenings: dict[int, tuple[Happening, ...]] = {}
         # After a change of topics, the bundle and the search index keep the earlier ones until a
         # night has rebuilt both.
         topics = {a.aspect for g in bundle.games for a in g.aspects}
@@ -193,6 +223,8 @@ class Tools:
             "decompose_change": self._decompose,
             "update_mentions": self._mentions,
             "other_events": self._other_events,
+            "came_out": self._came_out,
+            "usual_level": self._usual_level,
             "search_reviews": self._search_reviews,
             "get_patch_notes": self._patch_notes,
         }
@@ -296,6 +328,15 @@ class Tools:
     def other_events(self, appid: int, window: Window) -> Result:
         """Free days, going free to play and new prices that the game's own posts tell of."""
         return self._call("other_events", {"appid": appid, "window": [_iso(d) for d in window]})
+
+    def came_out(self, appid: int, window: Window) -> Result:
+        """Updates, new content, sales, free days, new prices and awards weeks of those days, and
+        how often as many days of the year before hold one of the same kinds."""
+        return self._call("came_out", {"appid": appid, "window": [_iso(d) for d in window]})
+
+    def usual_level(self, appid: int, before: date) -> Result:
+        """The positive share of the game's typical month before that day."""
+        return self._call("usual_level", {"appid": appid, "before": _iso(before)})
 
     def search_reviews(
         self,
@@ -485,12 +526,13 @@ class Tools:
     @staticmethod
     def _period(game: GameData, window: Window, leave_out_awards: bool) -> Result:
         def counted(day: date) -> bool:
-            return _within(day, window) and not (leave_out_awards and is_awards_day(day))
+            return not (leave_out_awards and is_awards_day(day))
 
-        days = [d for d in game.days if counted(d.date)]
+        days = [d for d in _rows_in(game.days, window) if counted(d.date)]
         positives = sum(d.positives for d in days)
         totals = sum(d.totals for d in days)
-        new = sum(b.totals for b in game.buckets if b.bucket == NEW_PLAYERS and counted(b.date))
+        buckets = _rows_in(game.buckets, window)
+        new = sum(b.totals for b in buckets if b.bucket == NEW_PLAYERS and counted(b.date))
         interval = wilson(positives, totals)
         known = [d.discount for d in days if d.discount is not None]
         span = ordinary_days(*window) if leave_out_awards else (window[1] - window[0]).days + 1
@@ -516,9 +558,9 @@ class Tools:
         game = self._game(args["appid"])
         window, baseline = _window(args["window"]), _window(args["baseline_window"])
         sums: dict[tuple[str, str, str], list[int]] = defaultdict(lambda: [0, 0])
-        for a in game.aspects:
-            for period, span in (("window", window), ("baseline", baseline)):
-                if _within(a.date, span) and (period == "window" or not is_awards_day(a.date)):
+        for period, span in (("window", window), ("baseline", baseline)):
+            for a in _rows_in(game.aspects, span):
+                if period == "window" or not is_awards_day(a.date):
                     for polarity, mentions, scored in (
                         ("negative", a.neg_mentions, a.neg_scored),
                         ("positive", a.pos_mentions, a.pos_scored),
@@ -619,6 +661,50 @@ class Tools:
                 if e.first <= last and (e.last or e.first) >= first
             ],
         }
+
+    def _came_out(self, args: dict[str, Any]) -> Result:
+        game = self._game(args["appid"])
+        first, last = _window(args["window"])
+        if game.appid not in self._happenings:
+            self._happenings[game.appid] = happenings(game)
+        known = self._happenings[game.appid]
+        found = close_to(known, first, last)
+        kinds = {h.kind for h in found}
+        before = first - timedelta(days=1)
+        since = max(game.days[0].date if game.days else first, first - timedelta(days=YEAR_DAYS))
+        history = (first - since).days
+        often = None
+        if (
+            found
+            and history >= MIN_HISTORY_DAYS
+            and (DISCOUNT not in kinds or prices_known(game, since, before))
+        ):
+            often = share_as_close(known, kinds, (last - first).days + 1, since, before)
+        items = [
+            {
+                "kind": h.kind,
+                # An awards week that began earlier is here for its end.
+                "day": _iso(next(d for d in h.days if first <= d <= last)),
+                "ends": h.kind == AWARDS and h.first < first,
+                "last": None if h.last is None else _iso(h.last),
+                "title": h.title,
+                "gid": h.gid,
+                "percent": h.percent,
+            }
+            for h in found
+        ]
+        return {
+            "appid": game.appid,
+            "window": args["window"],
+            "items": sorted(items, key=lambda i: (i["day"], i["kind"])),
+            "often_pct": _round(often, 1),
+            "often_days": history,
+        }
+
+    def _usual_level(self, args: dict[str, Any]) -> Result:
+        game = self._game(args["appid"])
+        level, months = usual_level(game.days, date.fromisoformat(args["before"]))
+        return {**args, "level": level, "months": months}
 
     def _served(self, args: dict[str, Any]) -> tuple[str, list[StoredEstimate]]:
         found = self._patches.get(args["patch_id"])

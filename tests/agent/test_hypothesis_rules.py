@@ -281,7 +281,7 @@ RANGES = [(-14.0, -9.0), (-4.0, 1.0), (None, None), (9.0, 14.0), (-1.0, 1.0)]
 METHODS = [("its", None), ("synth", 0.05), ("synth", 0.5)]
 FLAGS = [(), ("confounded",), ("volume_spike",), ("discounts_unknown",)]
 CONFIGS = [
-    CausalConfig("its", "e2", None, validated=v, spike_causal_ok=s)
+    CausalConfig("its", "e2", None, validated=v, spike_causal_ok=s, names_causes=True)
     for v, s in itertools.product((True, False), repeat=2)
 ]
 

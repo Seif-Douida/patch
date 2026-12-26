@@ -1,19 +1,17 @@
-"""When a change started (ADR-030): whether it could have begun with the update.
+"""When a change started: the first day, or the days it can have been.
 
-An estimate compares the days after an update with the days before, so it credits the update with
-anything that moved the share in that time, however late. Cities: Skylines II's update of
-15 September 2026 was called the likely reason for a review bomb that began eight days later.
-
-The days before and after are split in two at every day, each side with its own positive share, and
-the best-fitting split is when the change started. The update loses the credit only when the data
-rule out a start on ON_TIME: one single best day decides nothing when several fit as well.
+The days before and after are split in two at every day, each side with its own positive share. The
+best-fitting split is when the change started, and every split that fits nearly as well could be it
+too (`first` to `last`). Comparing the days after an update with those before credits it with
+anything that moved the share in that time, however late: Cities: Skylines II's update of
+15 September 2026 was once called the likely reason for a review bomb that began eight days later.
 """
 
 from __future__ import annotations
 
 from collections.abc import Sequence
 from dataclasses import dataclass
-from datetime import date
+from datetime import date, timedelta
 from itertools import accumulate
 from math import log
 
@@ -35,6 +33,14 @@ class Start:
     day: date  # the first day of the best split's second part
     offset: int  # its days from the update
     on_time: bool  # the data don't rule out a start on ON_TIME
+    first: date  # the first and the last day it can have been, 9 times in 10
+    last: date
+    up: bool  # the share is higher from that day on
+
+    @property
+    def width(self) -> int:
+        """How many days it can have been."""
+        return (self.last - self.first).days + 1
 
 
 def _fit(positives: int, totals: int) -> float:
@@ -46,8 +52,8 @@ def _fit(positives: int, totals: int) -> float:
 
 
 def change_start(days: Sequence[DayRow], update: date) -> Start | None:
-    """From the days compared, in order: those before the update and those from it on. None when
-    they can't tell: no reviews, or too few days on one side."""
+    """From the days compared, in order: those before the update (or the first day asked about) and
+    those from it on. None when they can't tell: no reviews, or too few days on one side."""
     good = list(accumulate((d.positives for d in days), initial=0))
     seen = list(accumulate((d.totals for d in days), initial=0))
     fits = {
@@ -59,5 +65,15 @@ def change_start(days: Sequence[DayRow], update: date) -> Start | None:
     if seen[-1] == 0 or not on_time or max(fits) < 0:
         return None
     best = max(fits, key=lambda offset: (fits[offset], -abs(offset)))
-    day = next(d.date for d in days if (d.date - update).days == best)
-    return Start(day, best, on_time=fits[best] - max(on_time) <= LARGEST_GAP)
+    day = update + timedelta(days=best)
+    near = [offset for offset, fit in fits.items() if fits[best] - fit <= LARGEST_GAP]
+    at = next(i for i, d in enumerate(days) if d.date == day)
+    before, after = seen[at], seen[-1] - seen[at]
+    return Start(
+        day,
+        best,
+        on_time=fits[best] - max(on_time) <= LARGEST_GAP,
+        first=update + timedelta(days=min(near)),
+        last=update + timedelta(days=max(near)),
+        up=before > 0 and after > 0 and (good[-1] - good[at]) / after > good[at] / before,
+    )

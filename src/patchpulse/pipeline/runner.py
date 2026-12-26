@@ -28,11 +28,13 @@ publish.
    a failed night leaves no gap: the next one re-reads from the old watermark.
    Then the mentions (ADR-030): how many reviews of each finished day mention an update, newest days
    first, for at most MENTIONS_BUDGET_S (pipeline/mentions.py). A failure is a `mentions_skipped`
-   warning: until a day is counted, no report calls a change around it "established".
+   warning: until a day is counted, the reports around it don't say how many mention one.
 8. Effects (Phase 4, design D10): estimate the patch bundles whose window has ended or whose
    inputs changed, newest first, for PP_EFFECTS_BUDGET_MINUTES once its inputs are read
-   (pipeline/effects.py); what's left waits a night. A budget of 0 is an INFO line; any failure
-   is an `effects_skipped` warning, the stored estimates stay as they were, and the night goes on.
+   (pipeline/effects.py); what's left waits a night. A budget of 0, or `names_causes: false` in
+   config/causal.yaml (no report names a cause, so nothing reads an estimate), is an INFO line; any
+   failure is an `effects_skipped` warning, the stored estimates stay as they were, and the night
+   goes on.
 9. Index (Phase 3, design D5): keep the Qdrant collection in step with core.review_index within
    PP_INDEX_BUDGET_MINUTES, reconcile the counts per game and day, and check that a search
    answers (pipeline/indexing.py). No PP_QDRANT_URL or PP_ENCODER_DIR, or a budget of 0, is an
@@ -850,14 +852,19 @@ def _effects(
         reason = "turned off (PP_EFFECTS_BUDGET_MINUTES is 0)"
         log.info("effects stage skipped: %s", reason)
         return {"skipped": reason}
-    if clock() >= run.night_end:  # reading its inputs alone takes minutes
-        return _too_late(run, "effects_skipped")
     try:
         if effects is None:
             # Imported here: the stage needs the `causal` group, which an older image may lack.
+            from patchpulse.causal.config import read_causal_config
             from patchpulse.pipeline.effects import run_effects
 
+            if not read_causal_config().names_causes:
+                reason = "reports name no cause (names_causes in config/causal.yaml)"
+                log.info("effects stage skipped: %s", reason)
+                return {"skipped": reason}
             effects = run_effects
+        if clock() >= run.night_end:  # reading its inputs alone takes minutes
+            return _too_late(run, "effects_skipped")
         outcome = effects(
             run.engine,
             run_id=run.run_id,

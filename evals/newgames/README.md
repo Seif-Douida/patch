@@ -13,6 +13,7 @@ The rules that name an update as the cause of a change were tuned on 15 games. T
 
 ## Good to know
 
+- **The code** that chose the games, counted their reviews and judged the dates is at commit `8d8be1c`. It left with the rules it tested: reports name no cause any more.
 - **Before the lock**, five best-sellers were left out because the project had already looked at their review totals, and eight because their posts were misread as updates.
 - **After the lock**, the first download stopped on every machine before asking Steam for anything: a Python package was missing. The workflow was fixed. No locked file changed.
 - **The causes** were read by an AI agent that didn't see the verdicts. A second AI look at its 15 links found the claim fully in 13 and partly in 2 (ids 11 and 18). No answer was changed, and no person checked them.

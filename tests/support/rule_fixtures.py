@@ -13,7 +13,7 @@ from patchpulse.causal.config import CausalConfig
 from patchpulse.causal.store import StoredEstimate
 from patchpulse.labeling.taxonomy import NO_REASON
 
-CONFIG = CausalConfig("its", "e2", "ab" * 32, validated=True)
+CONFIG = CausalConfig("its", "e2", "ab" * 32, validated=True, names_causes=True)
 
 
 def row(
@@ -36,6 +36,7 @@ def period(
     return {
         "share": share,
         "reviews": reviews,
+        "positives": 0 if share is None else round(reviews * share / 100),
         "new_players": new_players,
         "sale_days": sale,
         "discount_days": discount,
@@ -49,10 +50,20 @@ def shares(**moved: tuple[float | None, float | None, float | None]) -> dict[str
 
     def side(signal: str) -> dict[str, Any]:
         change, lo, hi = moved.get(signal, (0.5, -3.0, 4.0))
-        return {"negative": {"change": change, "lo90": lo, "hi90": hi}}
+        return {"negative": {"change": change, "lo90": lo, "hi90": hi, **topic(0, 0)}}
 
     aspects = {signal: side(signal) for signal in H3_SIGNALS if signal != NO_REASON}
     return {"aspects": aspects, NO_REASON: side(NO_REASON)}
+
+
+def topic(before: int, after: int, *, scored: tuple[int, int] = (100, 100)) -> dict[str, int]:
+    """How many of the negative reviews scored mention a topic, before and after."""
+    return {
+        "baseline_mentions": before,
+        "baseline_scored": scored[0],
+        "window_mentions": after,
+        "window_scored": scored[1],
+    }
 
 
 def mentions(

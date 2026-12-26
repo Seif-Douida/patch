@@ -9,8 +9,8 @@ name: eval-gate
 # so does a missing key anywhere but a fork's PR. A PR is judged by main's tolerances, and fails
 # if it changes the frozen eval datasets.
 #
-# A second job, `verdict-dates` (ADR-031), runs the verdict rules on the frozen dates of
-# evals/dates/, most of them without an update, against fixed marks. It needs no bundle, model or
+# A second job, `verdict-dates` (ADR-031), counts how often the verdict rules find a clear change on
+# the frozen dates of evals/dates/, most of them without an update, against fixed marks. It needs no bundle, model or
 # secret, so it runs on a fork's PR too.
 on:
   pull_request:

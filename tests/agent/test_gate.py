@@ -4,6 +4,7 @@ the patch's effect, and the first condition that blocks it otherwise."""
 from __future__ import annotations
 
 from dataclasses import replace
+from pathlib import Path
 
 import pytest
 from agent_fixtures import estimate
@@ -12,6 +13,7 @@ from patchpulse.agent.gate import (
     AFTER_AWARDS,
     AWARDS_CAVEAT,
     BUSY_WINDOW,
+    CAUSES_OFF,
     CLOSE_CAVEAT,
     CLOSE_UPDATE,
     CONFOUNDED,
@@ -34,9 +36,12 @@ from patchpulse.agent.gate import (
     Change,
     Gate,
     causal_gate,
+    no_effect,
 )
-from patchpulse.causal.config import CausalConfig
+from patchpulse.causal.config import CausalConfig, read_causal_config
 from patchpulse.causal.store import StoredEstimate
+
+REPO = Path(__file__).resolve().parents[2]
 
 
 def config(
@@ -45,6 +50,7 @@ def config(
     spike_ok: bool = False,
     close_ok: bool = False,
     awards_ok: bool = False,
+    names_causes: bool = True,
 ) -> CausalConfig:
     return CausalConfig(
         "its",
@@ -54,6 +60,7 @@ def config(
         spike_causal_ok=spike_ok,
         close_causal_ok=close_ok,
         awards_causal_ok=awards_ok,
+        names_causes=names_causes,
     )
 
 
@@ -227,3 +234,13 @@ def test_the_estimates_own_failures_come_first() -> None:
     assert causal_gate(row(-2.0, 1.0), config(), change=small) == blocked(RANGE_INCLUDES_ZERO)
     confounded = row(flags=("confounded",))
     assert causal_gate(confounded, config(), change=small) == blocked(SMALL_CHANGE)
+
+
+def test_nothing_passes_while_no_report_may_name_a_cause() -> None:
+    """The rules failed on 30 games they had never seen (reports/evals/new-games.md)."""
+    off = config(names_causes=False)
+
+    assert causal_gate(row(), config()).allowed
+    assert causal_gate(row(), off).blocked_by == CAUSES_OFF
+    assert no_effect(row(), off, Change.of(85.0, 73.0, True, mentioned=True)) == CAUSES_OFF
+    assert not read_causal_config(REPO / "config" / "causal.yaml").names_causes

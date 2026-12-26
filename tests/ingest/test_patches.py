@@ -15,7 +15,7 @@ import pytest
 import yaml
 
 from patchpulse.ingest.models import NewsItem
-from patchpulse.ingest.patches import CLASSIFIER_VERSION, PatchType, classify
+from patchpulse.ingest.patches import CLASSIFIER_VERSION, PatchType, classify, launches_content
 
 OFFICIAL = "steam_community_announcements"
 NO_MANS_SKY, HELLDIVERS_2, DEEP_ROCK_GALACTIC = 275850, 553850, 548430
@@ -422,7 +422,7 @@ def test_the_games_added_in_december(
             date(2026, 12, 11),
         ),
         (
-            NIGHTREIGN,  # only the studios that post early are read
+            NIGHTREIGN,  # a day named for something else, by a studio that doesn't post early
             "ELDEN RING NIGHTREIGN - Patch Notes 1.02",
             datetime(2025, 7, 31, 9, tzinfo=UTC),
             "Next event on August 7",
@@ -445,8 +445,105 @@ def test_a_patch_posted_early_ships_on_the_day_its_notes_name(
     assert result.release_day == expected
 
 
+@pytest.mark.parametrize(
+    ("title", "posted", "contents", "expected"),
+    [
+        (  # Monster Hunter Wilds: the release's day in two time zones
+            "Update Summary (Ver.1.020)",
+            datetime(2025, 6, 27, 17, tzinfo=UTC),
+            "[p]You must install the latest version.[/p][h2]Release Date[/h2][p]Monday June 30, "
+            "2025 4:30 a.m. UTC (Sunday June 29, 2025 9:30 p.m. PT)[/p][p]Event on July 23.[/p]",
+            date(2025, 6, 30),
+        ),
+        (  # the title says "out now", five days early
+            "Free Title Update 4 out now!",
+            datetime(2025, 12, 11, 8, tzinfo=UTC),
+            "Free Title Update 4 - Ver. 1.040 Launch Date: December 16, 2025 Note: after a pause.",
+            date(2025, 12, 16),
+        ),
+        (  # Cyberpunk 2077
+            "Update 2.3 Patch Notes",
+            datetime(2025, 7, 16, 16, tzinfo=UTC),
+            "[b]Update 2.3 lands tomorrow![/b] Experience Night City in a whole new way.",
+            date(2025, 7, 17),
+        ),
+        (  # The Witcher 3
+            "See what's new in The Witcher 3: Wild Hunt - Remastered!",
+            datetime(2026, 9, 28, 15, tzinfo=UTC),
+            "Wild Hunt - Remastered releases tomorrow, September 29th. It is a free upgrade.",
+            date(2026, 9, 29),
+        ),
+        (  # S.T.A.L.K.E.R. 2, whose update the test on new games dated six days early
+            "S.T.A.L.K.E.R. 2: Update 2.0 - Back to the Zone",
+            datetime(2026, 8, 14, 12, tzinfo=UTC),
+            "Update 2.0 will be released on August 20, free for every owner.",
+            date(2026, 8, 20),
+        ),
+        ("Patch 1.3.0", datetime(2025, 6, 10, 9, tzinfo=UTC), "Tomorrow comes!", None),
+        (  # out the day it is posted
+            "Patch 7",
+            datetime(2024, 9, 5, 9, tzinfo=UTC),
+            "Patch 7 releases on PC, today! An event starts on September 9.",
+            None,
+        ),
+        (  # another machine's day
+            "Update 48 Now Live on PC",
+            datetime(2025, 10, 28, 9, tzinfo=UTC),
+            "Now live on PC, and arrives for Xbox and PlayStation consoles November 12.",
+            None,
+        ),
+        (  # far below, the notes give the day of something else
+            "Patch 1.7",
+            datetime(2026, 3, 17, 9, tzinfo=UTC),
+            "Bug fixes. " * 80 + "The new mission releases on March 20.",
+            None,
+        ),
+    ],
+)
+def test_the_first_lines_give_the_day_of_a_patch_posted_early(
+    title: str, posted: datetime, contents: str, expected: date | None
+) -> None:
+    result = classify(news(title, contents=contents, posted=posted))
+
+    assert result.is_treatment_candidate
+    assert result.release_day == expected
+
+
+@pytest.mark.parametrize(
+    "title",
+    [
+        "Office Evolution & City Stations - Available Now!",
+        "Park Adventures is Out Now - Let the Fun Begin!",
+        "The Anniversary Event + Skullcrusher DLC are live now!",
+        'Expedition 17: "Titan" Now Live!',
+        "Path of Exile 2 1.0 Full Release is Here!",
+    ],
+)
+def test_a_title_that_launches_new_content(title: str) -> None:
+    assert launches_content(title)
+
+
+@pytest.mark.parametrize(
+    "title",
+    [
+        "Season 07 is coming to Steam December 3rd",
+        "Autumn Sale is live now!",
+        "The official Abyss Bar mug Kickstarter is live NOW!",
+        "Exclusive Wylder Helmet Replica is Available!",
+        "New Displates Are Now Available",
+        "From August 4, the game is Available at a New Price",
+        "Community Update #33 - Patch 8 Stress Test Now Live",
+        "Free Trial Live Now",
+        "Global release timings are here!",
+        "Weekly Community Spotlight",
+    ],
+)
+def test_a_title_that_launches_nothing_for_the_game(title: str) -> None:
+    assert not launches_content(title)
+
+
 def test_classifier_version_is_recorded() -> None:
-    assert CLASSIFIER_VERSION == "rules-v3"
+    assert CLASSIFIER_VERSION == "rules-v4"
 
 
 def test_dbt_reads_the_classifier_version_python_writes() -> None:

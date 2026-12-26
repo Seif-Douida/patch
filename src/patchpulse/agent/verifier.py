@@ -14,8 +14,9 @@ it can't allow when there's an estimate to state.
   is part of its text once whitespace is normalised.
 - V4 the causal gate: a claim typed causal, or using causal words, needs an estimate_patch_effect
   row the gate allows (its caveat is appended), given the change the page shows and whether the
-  rules support a review bomb (H3), in a report whose verdict is "established"; otherwise it's
-  reworded by a fixed hedge when the row has an estimate, and withheld when it hasn't.
+  rules support a review bomb (H3); otherwise it's reworded by a fixed hedge when the row has an
+  estimate, and withheld when it hasn't. While no report may name a cause (`names_causes`), no
+  report asks for an estimate, so every such claim is withheld.
 - V5 type consistency: a descriptive or comparative claim using causal words is withheld.
 - V7 no review text: a claim whose text or unit repeats LEAK_WORDS words in a row from a review
   retrieved in this run is withheld (casefolded, punctuation and spacing ignored).
@@ -35,6 +36,7 @@ from typing import Any, Literal
 from patchpulse.agent.gate import (
     AFTER_AWARDS,
     BUSY_WINDOW,
+    CAUSES_OFF,
     CLEAR_PTS,
     CLOSE_UPDATE,
     CONFOUNDED,
@@ -102,10 +104,9 @@ ASPECT_WORDS = {
     for code, name in ASPECT_NAMES.items()
 }
 METHOD_WORDS = {"its": "interrupted time series", "synth": "synthetic control"}
-# V4's own cause: the gate allows the row cited (another horizon's), but not the report's.
-NOT_ESTABLISHED = "not_established"
 # Why a hedged claim stops short of crediting the patch, by the gate's blocker.
 HEDGE_REASONS = {
+    CAUSES_OFF: "our rule for crediting one wasn't reliable enough on games it had never seen",
     RANGE_INCLUDES_ZERO: "its 90% range includes no change at all",
     PLACEBO_FAILED: "the method's placebo check didn't pass",
     NOT_VALIDATED: "the method's benchmark doesn't cover this estimate",
@@ -128,7 +129,6 @@ HEDGE_REASONS = {
     OTHER_EVENT: "free days or a new price came with it, which the method can't tell apart from "
     "the patch",
     NOT_MENTIONED: "nothing shows that the reviews mention an update much more than before",
-    NOT_ESTABLISHED: "the estimate behind the report's verdict doesn't pass every check",
 }
 
 _ISO_DATE = re.compile(r"\b\d{4}-\d{2}-\d{2}\b")
@@ -460,17 +460,13 @@ def verify_claims(
     *,
     review_bomb: bool = False,
     change: Change | None = None,
-    established: bool = True,
 ) -> Verified:
     """Every claim through V1-V5 and V7, in order; the stored claim as drafted when withheld.
     What V4's gate reads: `review_bomb`, the rules support H3 for this window; `change`, what the
-    page shows of the change; `established`, the report's verdict is that the patch caused it."""
+    page shows of the change."""
 
     def gate_of(row: StoredEstimate) -> Gate:
-        gate = causal_gate(row, config, review_bomb=review_bomb, change=change)
-        if gate.allowed and not established:
-            return Gate(allowed=False, caveat=None, blocked_by=NOT_ESTABLISHED)
-        return gate
+        return causal_gate(row, config, review_bomb=review_bomb, change=change)
 
     runs = retrieved_runs(trace.retrieved.values())
     tally = _Tally()

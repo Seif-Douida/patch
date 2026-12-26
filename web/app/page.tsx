@@ -1,103 +1,112 @@
 import Link from "next/link";
 
-import { MethodNote } from "@/components/MethodNote";
-import { Pulse } from "@/components/Pulse";
-import { MIN_ASPECT_F1, topComplaint } from "@/lib/aspects";
+import { LevelBar } from "@/components/LevelBar";
 import { loadGame, loadIndex } from "@/lib/data";
-import { fillDays, formatCount, formatShare, lastDays, rollingShare } from "@/lib/series";
+import { gameLevel, type Level } from "@/lib/level";
+import { awardsNote, awayLine, gamesLine, gamesTitle, isAway, unknownLine } from "@/lib/levelWords";
 
-const PULSE_DAYS = 90;
-// The model finds mentions, not whether a mention is praise or a complaint (per-aspect
-// polarity is a later version), so the column says what it counts.
-const ASPECT_COLUMN = "Most mentioned in negative reviews (30 days)";
+type Game = { appid: number; name: string; level: Level };
 
+const gap = ({ level }: Game) => Math.abs((level.now ?? 0) - (level.usual ?? 0));
+
+// The games list answers one question: which games need a look? Those away from their usual level
+// come first, furthest first; the others follow by name, without comment (site design, 24 Dec).
 export default function Home() {
-  const index = loadIndex();
-  // Aspects need schema 2 and a night with a model; until then the column stays off.
-  const withAspects = Boolean(index.aspect_model);
-  const games = index.games.map((game) => {
-    const series = fillDays(loadGame(game.appid).series);
-    return { game, pulse: lastDays(rollingShare(series, 7), PULSE_DAYS) };
-  });
+  const games: Game[] = loadIndex()
+    .games.map(({ appid, name }) => ({ appid, name, level: gameLevel(loadGame(appid).series) }))
+    .sort((a, b) => a.name.localeCompare(b.name, "en"));
+  const away = games.filter(({ level }) => isAway(level)).sort((a, b) => gap(b) - gap(a));
+  const usual = games.filter(({ level }) => level.state === "usual");
+  const unknown = games.filter(({ level }) => level.state === "new" || level.state === "few");
+  const note = awardsNote(games);
 
   return (
-    <>
-      <section className="intro">
-        <h1>How players reacted to each patch</h1>
-        <p>
-          PatchPulse reads the new Steam reviews of these games every other night and tracks the share
-          that recommend the game. Open a game to see that share day by day, with its patches and
-          Steam sales marked.
+    <div className="answer-page">
+      <header className="answer">
+        <p className="answer-subject">
+          {games.length} {games.length === 1 ? "game" : "games"} on Steam
         </p>
-      </section>
+        <h1>{gamesTitle(games)}</h1>
+        <p className="answer-line">{gamesLine([...away, ...usual, ...unknown])}</p>
+        {note && (
+          <p className="awards-note">
+            <strong>{note.lead}</strong> <span>{note.rest}</span>
+          </p>
+        )}
+      </header>
 
-      <table className="game-list">
-        <caption className="visually-hidden">Tracked games</caption>
-        <thead>
-          <tr>
-            <th scope="col">Game</th>
-            <th scope="col">Last {PULSE_DAYS} days</th>
-            <th scope="col">Recommend it (30 days)</th>
-            {withAspects && <th scope="col">{ASPECT_COLUMN}</th>}
-          </tr>
-        </thead>
-        <tbody>
-          {games.map(({ game, pulse }) => (
-            <tr key={game.appid}>
-              <th scope="row">
-                {/* No prefetch: Next's static export misnames the prefetch files of dynamic
-                    routes, so prefetching only produces 404s; a click loads the page normally. */}
-                <Link href={`/games/${game.appid}/`} className="game-name" prefetch={false}>
-                  {game.name}
-                </Link>
-                <span className="game-genres">{game.genres.join(", ")}</span>
-              </th>
-              <td className="game-pulse">
-                <Pulse points={pulse} />
-              </td>
-              <td className="game-share">
-                <span className="share-figure">{formatShare(game.latest?.share ?? null)}</span>
-                <span className="share-count">
-                  {game.latest ? `of ${formatCount(game.latest.n)} reviews` : "no reviews yet"}
-                </span>
-              </td>
-              {withAspects && <ComplaintCell complaint={topComplaint(game)} />}
-            </tr>
-          ))}
-        </tbody>
-      </table>
-      {withAspects && (
-        <p className="method-note">
-          The most mentioned aspect leaves out fun and enjoyment, which doesn&apos;t say what is
-          wrong, and the aspects detected less reliably (F1 under {MIN_ASPECT_F1} on our test
-          set).
-        </p>
+      {away.length > 0 && (
+        <section aria-labelledby="away-title">
+          <h2 id="away-title">Away from their usual level</h2>
+          <BarKey />
+          <ul className="away-games">
+            {away.map((game) => (
+              <li key={game.appid}>
+                <GameLink game={game}>
+                  <span className="game-line">{awayLine(game.level)}</span>
+                </GameLink>
+              </li>
+            ))}
+          </ul>
+        </section>
       )}
-      {withAspects && <MethodNote model={index.aspect_model} />}
-    </>
+
+      {usual.length > 0 && (
+        <section aria-labelledby="usual-title">
+          <h2 id="usual-title">At their usual level</h2>
+          {away.length === 0 && <BarKey />}
+          <ul className="usual-games">
+            {usual.map((game) => (
+              <li key={game.appid}>
+                <GameLink game={game} />
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+
+      {unknown.length > 0 && (
+        <section aria-labelledby="unknown-title">
+          <h2 id="unknown-title">Can&apos;t be judged yet</h2>
+          <ul className="unknown-games">
+            {unknown.map(({ appid, name, level }) => (
+              <li key={appid}>
+                <Link href={`/games/${appid}/`} prefetch={false}>
+                  {name}
+                </Link>{" "}
+                <span className="game-line">{unknownLine(level)}</span>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+    </div>
   );
 }
 
-function ComplaintCell({ complaint }: { complaint: ReturnType<typeof topComplaint> }) {
+function BarKey() {
   return (
-    <td className="game-complaint">
-      {/* The column header is hidden on narrow screens; this names the figure there. */}
-      <span className="complaint-context" aria-hidden="true">
-        {ASPECT_COLUMN}
+    <p className="bar-key">
+      Share of the reviews that recommend the game, over the last 30 days. The line on each bar is
+      the game&apos;s typical month.
+    </p>
+  );
+}
+
+function GameLink({ game, children }: { game: Game; children?: React.ReactNode }) {
+  const { now, usual } = game.level;
+  return (
+    // No prefetch: Next's static export misnames the prefetch files of dynamic routes, so
+    // prefetching only produces 404s; a click loads the page normally.
+    <Link href={`/games/${game.appid}/`} className="game-level" prefetch={false}>
+      <span className="game-level-head">
+        <span className="game-level-name">{game.name}</span>{" "}
+        <span className="game-level-numbers">
+          <strong>{now}%</strong> <span>usually {usual}%</span>
+        </span>
       </span>
-      {complaint ? (
-        <>
-          <span className="complaint-name">{complaint.label}</span>
-          <span className="share-count">
-            in {formatShare(complaint.share)} of {formatCount(complaint.n)} negative reviews
-          </span>
-        </>
-      ) : (
-        <>
-          <span className="complaint-name">&ndash;</span>
-          <span className="share-count">too few negative reviews</span>
-        </>
-      )}
-    </td>
+      <LevelBar now={now ?? 0} usual={usual} />
+      {children}
+    </Link>
   );
 }

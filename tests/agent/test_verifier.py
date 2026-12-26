@@ -23,7 +23,6 @@ from patchpulse.agent.verifier import (
     HEDGE_REASONS,
     LEAK_WORDS,
     NO_ESTIMATE_CITED,
-    NOT_ESTABLISHED,
     CausalCheck,
     basic_claims,
     hedge,
@@ -329,7 +328,10 @@ def blocked_row(blocker: str) -> tuple[StoredEstimate, bool, str]:
 @pytest.mark.parametrize("blocker", BLOCKERS)
 def test_causal_claim_needs_the_gate(blocker: str) -> None:
     row, validated, default = blocked_row(blocker)
-    run = Run(bundle_with(row, validated=validated, default=default))
+    bundle = bundle_with(row, validated=validated, default=default)
+    if blocker == "causes_off":
+        bundle = replace(bundle, causal=replace(bundle.causal, names_causes=False))
+    run = Run(bundle)
     more = BLOCKED_BY_MORE.get(blocker, {})
     gate = causal_gate(row, run.bundle.causal, **more)
     assert gate.blocked_by == blocker
@@ -356,23 +358,7 @@ def test_causal_claim_needs_the_gate(blocker: str) -> None:
 
 def test_every_blocker_says_why_in_its_own_words() -> None:
     # Without an estimate the claim is withheld, so there is nothing to reword.
-    assert set(HEDGE_REASONS) == {*BLOCKERS, NOT_ESTABLISHED} - {NO_ESTIMATE}
-
-
-def test_no_claim_says_caused_under_a_lesser_verdict() -> None:
-    """The gate can allow the 7-day row while the report, at 14 days, isn't "established"."""
-    row, _, default = BURST_ROW
-    run = Run(bundle_with(row, default=default))
-    caused = claim("The patch caused a fall in the positive share.", claim_type="causal",
-                   value=row.effect, call="r1.1", path="horizons.7.effect")  # fmt: skip
-
-    (allowed,) = run.verify(caused, change=CLEAR).claims
-    under = run.verify(caused, change=CLEAR, established=False)
-
-    assert not allowed.reworded
-    assert under.claims[0].reworded
-    assert HEDGE_REASONS[NOT_ESTABLISHED] in under.claims[0].text
-    assert under.causal_checks == (CausalCheck("c1", "reworded", NOT_ESTABLISHED),)
+    assert set(HEDGE_REASONS) == set(BLOCKERS) - {NO_ESTIMATE}
 
 
 def test_failed_causal_claim_with_an_estimate_is_reworded() -> None:
@@ -459,14 +445,15 @@ def test_causal_checks_record_each_outcome_and_its_cause() -> None:
 def test_hedges_never_use_causal_words() -> None:
     for blocker in BLOCKERS:
         row, validated, _ = blocked_row(blocker)
-        config = CausalConfig("its", "e2", None, validated=validated)
+        names = blocker != "causes_off"
+        config = CausalConfig("its", "e2", None, validated=validated, names_causes=names)
         gate = causal_gate(row, config, **BLOCKED_BY_MORE.get(blocker, {}))
         assert gate.blocked_by == blocker
         if row.effect is not None:
             text = hedge(row, gate)
             assert not CAUSAL_LEXICON.search(text), text
     aspect = replace(estimate(7, "its", 4.0, outcome="aspect:stability_bugs"))
-    text = hedge(aspect, causal_gate(aspect, CausalConfig("its", "e2", None, validated=True)))
+    text = hedge(aspect, causal_gate(aspect, replace(config, validated=True)))
     assert "stability and bugs" in text
     assert not CAUSAL_LEXICON.search(text)
 

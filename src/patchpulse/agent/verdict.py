@@ -1,132 +1,169 @@
-"""The verdict (ADR-030): what a report opens with. Was it the update, and how sure are we?
+"""The verdict: what a report opens with. What changed, since when, and what came out around then.
 
-Four levels, checked in this order, plus a missing answer:
+It names no cause. The rules that did (ADR-030) failed on 30 games they had never seen
+(reports/evals/new-games.md), so a report says what can be counted and leaves the why to the reader.
+
+Three levels, checked in this order, plus a missing answer:
 - `none`, no clear change: under CLEAR_PTS points on the whole percentages shown, or no more than
   the game does in its quiet weeks (ADR-029);
-- `established`: a clear change with an estimated effect and a burst of reviews that mention an
-  update much more than before, and nothing else going on: it passes every check of the causal gate.
-  The only level that says "caused";
-- `likely`: the same beside a doubt that keeps the sign common at real updates and rare elsewhere
-  (`_likely`);
-- `clear`, cause unknown: a clear change and neither of the above. Beside free days, a new price or
-  going free to play it is this level too, with both named: nothing tells the two apart;
+- `back`: a clear change that brings the share back to the game's usual level (agent/level.py);
+- `clear`: any other clear change;
 - `no_data`: too few reviews or past weeks to tell.
 
-The levels and their lines were tested on dates without an update, where any level that credits the
-update is wrong; ADR-030 has the rates. The sentences are fixed: no model writes or changes one, so
-the site, the stored reports and Ask can't disagree. A change to a line or a sentence needs a new
-VERDICT_VERSION, which makes every stored report due again.
+A clear change comes with the days it can have started on, what came out close to them with how
+often that happens anyway, and the complaints that moved with it. The sentences are fixed: no model
+writes or changes one, so the site, the stored reports and Ask can't disagree. A change to a line or
+a sentence needs a new VERDICT_VERSION, which makes every stored report due again.
 """
 
 from __future__ import annotations
 
 from collections.abc import Sequence
-from datetime import date, timedelta
+from datetime import date
+from math import sqrt
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict
 
-from patchpulse.agent import gate
-from patchpulse.agent.evidence import NEAR_START_DAYS, Scope, days_in
-from patchpulse.agent.gate import CLEAR_PTS, NO_BURST, NOT_MENTIONED, Change, no_effect
+from patchpulse.agent.around import (
+    AWARDS,
+    CONTENT,
+    DISCOUNT,
+    HOTFIX,
+    SALE,
+    UPDATE,
+    YEAR_DAYS,
+)
+from patchpulse.agent.evidence import Scope, days_in
+from patchpulse.agent.gate import CLEAR_PTS, Change
+from patchpulse.agent.level import AWAY_PTS
 from patchpulse.agent.rules import (
     H3_RISE_PTS,
     H3_SIGNALS,
     CoreEvidence,
     HypothesisResult,
     change_in,
+    dated_start,
     enough_to_check,
     is_supported,
     mention_side,
     signal_side,
 )
-from patchpulse.causal.config import CausalConfig
+from patchpulse.agent.timing import EXTRA_VARIANCE
 from patchpulse.causal.placebos import MIN_PLACEBOS
 from patchpulse.ingest.events import EventKind
-from patchpulse.labeling.taxonomy import NO_REASON
+from patchpulse.labeling.taxonomy import ASPECT_NAMES, NO_REASON
 
-VERDICT_VERSION = "v2"
+VERDICT_VERSION = "v3"
 
-Level = Literal["established", "likely", "clear", "none", "no_data"]
-CLEAR_LEVELS = frozenset({"established", "likely", "clear"})
-PERIODS = ("window", "baseline")
-
-# What keeps a clear change with an estimated effect from being the update's, with the gate's
-# NO_BURST and NOT_MENTIONED.
-SALE = "sale"
-AFTER_AWARDS = "after_awards"
-AWARDS_WEEK = "awards_week"
-CLOSE_UPDATE = "close_update"
-REVIEW_BOMB = "review_bomb"
-WHO_REVIEWED = "who_reviewed"
-# What else happened, in the order a title names one (ingest/events.py's kinds).
-EVENTS = (EventKind.FREE_TO_PLAY, EventKind.FREE_DAYS, EventKind.NEW_PRICE)
-EVENT_CODES = frozenset(kind.value for kind in EVENTS)
-WEEKEND_DAYS = 5  # free days up to this many, over a Saturday and a Sunday, are a weekend
-
+Level = Literal["clear", "back", "none", "no_data"]
+CLEAR_LEVELS = frozenset({"clear", "back"})
 TITLES: dict[Level, str] = {
-    "established": "Established: the update caused it",
-    "likely": "Likely the update",
-    "clear": "A clear change, cause unknown",
+    "back": "Back to its usual level",
     "none": "No clear change",
     "no_data": "Not enough data to tell",
-}
-# With one of these, the cause isn't quite unknown; the first that applies is in the title.
-NAMED_TITLES = {
-    REVIEW_BOMB: "A clear change, with the marks of a review bomb",
-    AWARDS_WEEK: "A clear change, most likely Steam Awards week",
-    WHO_REVIEWED: "A clear change, mostly from who reviewed",
-}
+}  # a clear change's title is the change itself
+
+LIMIT = (
+    "We don't name a cause: our rule for that wasn't reliable enough on 30 games it had never seen."
+)
+
+# The complaints that moved with the share, per 100 reviews. Measured on 71 clear changes at real
+# updates and 6,343 quiet weeks (26 December 2026): a line shows for 49 and for 60 of them (0.9%).
+COMPLAINT_PTS = 3.0
+COMPLAINT_Z = 1.645  # a 90% range, with the variance `EXTRA_VARIANCE` times the sampling one
+MIN_COMPLAINT_REVIEWS = 100  # before and after
+MAX_COMPLAINTS = 3
+# Not complaints to show: `enjoyment` says the game is bad, not what is; and the topic model gets
+# access_drm wrong too often (F1 0.46; the others are all over 0.5).
+NOT_SHOWN = frozenset({"enjoyment", "access_drm"})
+
+DAY_WIDTH = 3  # days a start can fall on and still be "around" one day
+MAX_AROUND = 5
+RARE_PCT = 10  # periods with something like it, of 100, under which we call it rare
+# Which ones a full list keeps.
+IMPORTANCE = (
+    UPDATE,
+    CONTENT,
+    EventKind.FREE_TO_PLAY.value,
+    EventKind.FREE_DAYS.value,
+    EventKind.NEW_PRICE.value,
+    AWARDS,
+    SALE,
+    DISCOUNT,
+    HOTFIX,
+)
+
+# Codes of what else marks a change, for the evals.
+AWARDS_WEEK = "awards_week"
+REVIEW_BOMB = "review_bomb"
+WHO_REVIEWED = "who_reviewed"
 WHO_RULES = frozenset({"H4.composition_large", "H4.explained_by_price"})  # half the change or more
 
-_AWARDS = "Steam Awards week fell in these days, and it lifts almost every game's reviews."
 _BOMB_SIGNS = {
     NO_REASON: "that give no reason",
     "access_drm": "about access or DRM",
     "developer_trust": "about trust in the developer",
     "community": "about the community",
 }
-# The estimate's own reason for having no number, by how it starts.
-_NO_ESTIMATE_WHY = {
-    "window not complete": "the days after the update aren't over",
-    "pre-period": "the game had too few days of reviews before the update",
-    "too few reviews": "the game gets too few reviews a day",
-    "no reviews": "no reviews came after the update",
-    "the Steam Awards week covers": "Steam Awards week covers most of the days after the update",
-    "too little quiet history": "the game has too few quiet weeks to check it against",
-}
 
 
-class OtherEvent(BaseModel):
-    """Free days, a new price or going free to play, with Steam's id of the post that says it."""
-
+class _Model(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
 
-    kind: EventKind
-    first: date
-    last: date | None
-    gid: str
+
+class Around(_Model):
+    """Something that came out or changed on a day."""
+
+    kind: str  # agent/around.py's kinds
+    day: date
+    ends: bool = False  # an awards week that ends that day
+    last: date | None = None
+    title: str | None = None  # a release's post
+    gid: str | None = None  # Steam's id of the post that tells of it
+    percent: int | None = None  # a discount's
 
 
-class Verdict(BaseModel):
-    model_config = ConfigDict(frozen=True, extra="forbid")
+class Complaint(_Model):
+    """A topic of complaint, per 100 reviews."""
 
+    aspect: str
+    before: float
+    after: float
+
+
+class Verdict(_Model):
     version: str = VERDICT_VERSION
     level: Level
     title: str
     lede: str
     before: int | None  # the share of positive reviews, in whole percent
     after: int | None
+    usual: int | None  # the game's usual level, in whole percent
     reasons: list[str]  # why this level
-    held_back: list[str]  # why not a surer one, or what still can't be ruled out
-    also: list[str]  # what else was going on
-    doubts: list[str]  # codes: everything that isn't as it should be for "established"
-    named: list[str]  # codes: the other causes the report names
-    events: list[OtherEvent] = []  # those named; none in a report from before v2
+    started: str | None = None  # since when; None without a clear change
+    start_first: date | None = None  # the days it can have started on; None when we can't tell
+    start_last: date | None = None
+    around: list[Around] = []
+    around_more: int = 0  # further ones, not listed
+    around_note: str | None = None
+    complaints: list[Complaint] = []
+    complaints_note: str | None = None  # why there are none
+    also: list[str] = []
+    marks: list[str] = []  # codes: what else marks the change
+    limit: str | None = None
 
 
 def _day(day: date) -> str:
     return f"{day.day} {day:%B} {day.year}"
+
+
+def _days(first: date, last: date) -> str:
+    """Two days, without repeating their month or year."""
+    if (first.year, first.month) == (last.year, last.month):
+        return f"{first.day} and {_day(last)}"
+    start = f"{first.day} {first:%B}" if first.year == last.year else _day(first)
+    return f"{start} and {_day(last)}"
 
 
 def _points(value: float) -> str:
@@ -134,95 +171,20 @@ def _points(value: float) -> str:
     return "1 point" if whole == 1 else f"{whole} points"
 
 
-def _doubts(evidence: CoreEvidence, config: CausalConfig, change: Change, bomb: bool) -> list[str]:
-    """What the update lacks, and what else went on that the estimate can't tell apart from it."""
-    flags = frozenset() if evidence.estimate is None else evidence.estimate.flags
-    found = {
-        NO_BURST: "volume_spike" not in flags,
-        SALE: bool("confounded" in flags or change.sale_days or change.discount_days),
-        CLOSE_UPDATE: "close_update" in flags and not config.close_causal_ok,
-        AFTER_AWARDS: "after_awards" in flags and not config.awards_causal_ok,
-        AWARDS_WEEK: change.awards_days > 0,
-        REVIEW_BOMB: bomb,
-        NOT_MENTIONED: change.mentioned is not True,
-    }
-    happened = {e["kind"] for e in evidence.events}
-    return [
-        *(code for code, there in found.items() if there),
-        *(kind.value for kind in EVENTS if kind in happened),
-    ]
+def _moved(change: Change) -> str:
+    fell = (change.points or 0) < 0
+    return f"{'fell' if fell else 'rose'} from {change.before}% to {change.after}%"
 
 
-def _likely(doubts: Sequence[str]) -> bool:
-    """Every doubt "likely the update" allows was measured at dates without an update (ADR-030).
-    The others aren't among them: without a burst of reviews and with an awards day in the window
-    the sign failed, and one more update just before, or free days or a new price, was never
-    tested."""
-    return not {NO_BURST, CLOSE_UPDATE, AWARDS_WEEK, *EVENT_CODES} & set(doubts)
-
-
-def _named(
-    evidence: CoreEvidence,
-    hypotheses: Sequence[HypothesisResult],
-    change: Change,
-    bomb: bool,
-    beside: bool,
-) -> list[str]:
-    """`beside`: an update was asked about and our own data don't speak against it, so an event is
-    named with it, in the title. Otherwise it is only told, after who reviewed."""
-    rules = {h.code: h.rule for h in hypotheses}
-    near = evidence.near_start
-    points = change.points or 0
-    happened = {e["kind"] for e in evidence.events}
-    events = {kind.value: kind in happened for kind in EVENTS}
-    who = {WHO_REVIEWED: rules["H4"] in WHO_RULES}
-    found = {
-        REVIEW_BOMB: bomb and points < 0,
-        AWARDS_WEEK: change.awards_days > 0 and points > 0,
-        **(events | who if beside else who | events),
-        SALE: bool(
-            near["sale_days"] or near["discount_days"] or change.sale_days or change.discount_days
-        ),
-    }
-    return [code for code, there in found.items() if there]
-
-
-def _event(evidence: CoreEvidence, code: str) -> OtherEvent:
-    """The first of its kind around the update."""
-    return next(OtherEvent(**e) for e in evidence.events if e["kind"] == code)
-
-
-def _event_title(event: OtherEvent, start: date) -> str:
-    if event.kind is EventKind.FREE_TO_PLAY:
-        return "A clear change: the update, or the game going free to play"
-    what = "new price" if event.kind is EventKind.NEW_PRICE else "free days"
-    if event.kind is EventKind.FREE_DAYS and event.last is not None:
-        length = (event.last - event.first).days + 1
-        weekdays = {(event.first + timedelta(days=k)).weekday() for k in range(length)}
-        if length <= WEEKEND_DAYS and {5, 6} <= weekdays:
-            what = "free weekend"
-    when = "with" if event.first <= start + timedelta(days=NEAR_START_DAYS) else "after"
-    return f"A clear change: the update, or the {what} that came {when} it"
-
-
-def _event_line(event: OtherEvent, *, apart: bool) -> str:
-    """`apart`: say that the update's part can't be told from it."""
-    first, last = event.first, event.last
-    who = "players"
-    if event.kind is EventKind.NEW_PRICE:
-        line, who = f"The game has had a new price since {_day(first)}.", "buyers"
-    elif event.kind is EventKind.FREE_TO_PLAY:
-        line = f"The game went free to play on {_day(first)}."
-    elif last is None:
-        line = f"The game was free to play for a few days from {_day(first)}."
-    elif (first.year, first.month) == (last.year, last.month):
-        line = f"The game was free to play from {first.day} to {_day(last)}."
-    elif first.year == last.year:
-        line = f"The game was free to play from {first.day} {first:%B} to {_day(last)}."
-    else:
-        line = f"The game was free to play from {_day(first)} to {_day(last)}."
-    line += f" That can bring in other {who}"
-    return f"{line}, and we can't tell the two apart." if apart else f"{line}."
+def _level(change: Change, usual: int | None) -> Level:
+    if change.points is None or (change.large and change.confirmed is None):
+        return "no_data"
+    if not change.clear:
+        return "none"
+    if change.before is None or change.after is None or usual is None:
+        return "clear"
+    was_away = abs(change.before - usual) >= AWAY_PTS
+    return "back" if was_away and abs(change.after - usual) < AWAY_PTS else "clear"
 
 
 def _lede(level: Level, change: Change, scope: Scope) -> str:
@@ -231,24 +193,17 @@ def _lede(level: Level, change: Change, scope: Scope) -> str:
     days = (
         f"in the {days_in(scope.window)} days from the update of {_day(first)}"
         if from_update
-        else f"between {_day(first)} and {_day(last)}"
+        else f"between {_days(first, last)}"
     )
-    before, after = change.before, change.after
-    if after is None:
+    if change.after is None:
         return f"No reviews came {days}."
-    if before is None:
-        return f"{after}% of reviews were positive {days}, with none before them to compare."
-    if from_update:
-        if before == after:
-            line = f"Positive reviews stayed at {after}% {days}."
-        else:
-            moved = "went" if level not in CLEAR_LEVELS else "rose" if after > before else "fell"
-            line = f"Positive reviews {moved} from {before}% to {after}% {days}."
-    else:
-        line = f"{after}% of reviews were positive {days}, against {before}% in the days before."
-    if level == "clear" and from_update:
-        line += " We can't say the update did it."
-    return line
+    if change.before is None:
+        return f"{change.after}% of reviews were positive {days}, with none before to compare."
+    if level in CLEAR_LEVELS:
+        return f"Positive reviews {_moved(change)} {days}."
+    if change.before == change.after:
+        return f"Positive reviews stayed at {change.after}% {days}."
+    return f"Positive reviews went from {change.before}% to {change.after}% {days}."
 
 
 def _swing(evidence: CoreEvidence) -> tuple[float | None, str]:
@@ -262,19 +217,21 @@ def _swing(evidence: CoreEvidence) -> tuple[float | None, str]:
     return max(split["total"] - low, high - split["total"]), weeks
 
 
-def _effect_line(evidence: CoreEvidence) -> str:
-    row = evidence.estimate
-    if row is None or row.effect is None or row.lo90 is None or row.hi90 is None:
-        raise ValueError("no estimate to state")
-    side = "higher" if row.effect > 0 else "lower"
-    low, high = sorted((abs(row.lo90), abs(row.hi90)))
-    return (
-        f"The share was {_points(row.effect)} {side} than we'd expect without the update "
-        f"(from {round(low) or 'under 1'} to {round(high)})."
-    )
+def _usual_line(level: Level, change: Change, usual: int) -> str:
+    before, after = change.before or 0, change.after or 0
+    if level == "back":
+        side = "below" if before < usual else "above"
+        return (
+            f"Its usual level is {usual}%, and the days before were "
+            f"{_points(before - usual)} {side} it."
+        )
+    if abs(after - usual) < AWAY_PTS:
+        return f"It is now close to its usual {usual}%."
+    side = "below" if after < usual else "above"
+    return f"Its usual level is {usual}%, so it is now {_points(after - usual)} {side} that."
 
 
-def _reasons(level: Level, evidence: CoreEvidence, change: Change) -> list[str]:
+def _reasons(level: Level, evidence: CoreEvidence, change: Change, usual: int | None) -> list[str]:
     if level == "no_data":
         if change.after is None:
             return ["There is nothing to compare."]
@@ -296,97 +253,116 @@ def _reasons(level: Level, evidence: CoreEvidence, change: Change) -> list[str]:
             f"A move of {_points(points)} isn't unusual for this game: its share can swing by "
             f"{_points(swing or 0)} {weeks}."
         ]
-    lines = [f"That is more than this game moves by itself {weeks}."]
-    if level in ("established", "likely"):
-        lines.append(_effect_line(evidence))
-        lines.append("Reviews came in a burst too. Both together are rare without an update.")
-    if level == "established":
-        side, words = _mention_words(evidence)
-        lines.append(
-            f"{words['window']} of {side} reviews mention an update, against "
-            f"{words['baseline']} before."
-        )
-        lines.append("No sale or Steam Awards week ran on those days.")
+    lines = [f"This game rarely moves that much by itself {weeks}."]
+    if usual is not None:
+        lines.append(_usual_line(level, change, usual))
     return lines
 
 
-def _mention_words(evidence: CoreEvidence) -> tuple[str, dict[str, str]]:
-    found = mention_side(evidence)
-    if found is None or not enough_to_check(found[1]):
-        raise ValueError("no count of mentions to state")
-    side, counts = found
-    return side, {period: f"{round(counts[f'{period}_share'])}%" for period in PERIODS}
+def _started(evidence: CoreEvidence, scope: Scope) -> str:
+    start = dated_start(evidence)
+    if start is None:
+        return "We can't tell which day it started."
+    if start.width > DAY_WIDTH:
+        return f"It started between {_days(start.first, start.last)}."
+    line = f"It started {'on' if start.width == 1 else 'around'} {_day(start.day)}"
+    if scope.bundle_id is None or scope.patch is None:
+        return f"{line}."
+    late = (start.day - scope.patch.day).days
+    if start.first <= scope.patch.day <= start.last or late == 0:
+        return f"{line}, the day of the update." if start.width == 1 else f"{line}."
+    side = "after" if late > 0 else "before"
+    return f"{line}, {abs(late)} {'day' if abs(late) == 1 else 'days'} {side} the update."
 
 
-def _silence(evidence: CoreEvidence) -> str:
-    """Why the reviews themselves don't settle it."""
-    found = mention_side(evidence)
-    if found is None:
-        return "We haven't counted yet how many of these reviews mention an update."
-    side, counts = found
-    if not enough_to_check(counts):
-        return f"There are too few {side} reviews to check whether they mention the update."
-    _, words = _mention_words(evidence)
-    share, before = words["window"], words["baseline"]
-    if counts["change"] <= 0 or share == before:
+def _around(evidence: CoreEvidence) -> tuple[list[Around], int, str | None]:
+    """What came out, how many more there are, and what being on the list is worth."""
+    found = evidence.around
+    if found is None or "error" in found:
+        return [], 0, None
+    items = [Around(**item) for item in found["items"]]
+    kept = sorted(items, key=lambda i: (IMPORTANCE.index(i.kind), i.day))[:MAX_AROUND]
+    shown = [i for i in items if i in kept]
+    more = len(items) - len(shown)
+    if dated_start(evidence) is None:
+        return shown, more, None
+    if not items:
+        note = (
+            "We follow updates, new content, sales, free days, new prices and Steam Awards week. "
+            "None came close to it."
+        )
+        return [], 0, note
+    first, last = (date.fromisoformat(d) for d in found["window"])
+    often, history = found["often_pct"], found["often_days"]
+    if often is None:
+        return shown, more, "Being close to a change doesn't make something its cause."
+    span = "year" if history >= YEAR_DAYS else f"{history // 30} months"
+    periods = f"{(last - first).days + 1}-day periods"
+    if often < RARE_PCT:
         return (
-            f"{side.capitalize()} reviews don't mention an update more than before: "
-            f"{share}, against {before}."
+            shown,
+            more,
+            (
+                f"That is rare for this game: {round(often) or 'under 1'}% of the {periods} in the "
+                f"{span} before had something like it. Still, being close doesn't prove anything."
+            ),
         )
     return (
-        f"More {side} reviews mention an update than before, but not enough to be sure: "
-        f"{share}, against {before}."
+        shown,
+        more,
+        (
+            f"In the {span} before, {round(often)}% of all {periods} had something like it too, so "
+            "being close doesn't make it the cause."
+        ),
     )
 
 
-def _why_no_effect(evidence: CoreEvidence, scope: Scope, failed: str) -> str:
-    row = evidence.estimate
-    if scope.bundle_id is None:
-        return "No update was named in the question, so we tested none."
-    if failed == gate.NO_ESTIMATE:
-        known = "" if row is None or row.reason is None else row.reason
-        why = next((w for start, w in _NO_ESTIMATE_WHY.items() if known.startswith(start)), None)
-        return "We couldn't estimate the update's part" + (f": {why}." if why else ".")
-    if row is None or row.effect is None or row.lo90 is None or row.hi90 is None:
-        raise ValueError(f"{failed} is about an estimate, and there is none")
-    if failed == gate.RANGE_INCLUDES_ZERO:
-        return (
-            "Our estimate isn't sure the update did anything: its part is between "
-            f"{_side(row.lo90)} and {_side(row.hi90)}."
-        )
-    if failed == gate.OPPOSITE:
-        return f"Our estimate points the other way: the update's part is {_side(row.effect)}."
-    if failed == gate.OTHER_START and evidence.start is not None:
-        start = evidence.start
-        when = f"{start.offset} days after the update" if start.offset > 0 else "before the update"
-        return (
-            f"The change started around {_day(start.day)}, {when}, "
-            "so the update doesn't explain it."
-        )
-    if failed == gate.PLACEBO_FAILED:
-        return "We compared with similar games, and that comparison failed its own check."
-    if failed == gate.OTHER_DAYS:
-        return (
-            f"Our estimate covers the {row.horizon} days from the update, not the days asked about."
-        )
-    return "Our estimate comes from an earlier or untested method."
+def _complaints(evidence: CoreEvidence, change: Change) -> tuple[list[Complaint], str | None]:
+    """The topics whose complaints moved the way the share did: more of them in a fall, fewer in a
+    rise."""
+    periods = {"baseline": evidence.baseline, "window": evidence.window}
+    if min(p["reviews"] for p in periods.values()) < MIN_COMPLAINT_REVIEWS:
+        return [], "There are too few reviews to compare what they complain about."
+    if "error" in evidence.aspects:
+        return [], "We can't compare what they complain about tonight."
+    fell = (change.points or 0) < 0
+    found: list[tuple[float, Complaint]] = []
+    for aspect, sides in evidence.aspects["aspects"].items():
+        side = sides["negative"]
+        rates, variance = {}, 0.0
+        for name, period in periods.items():
+            scored, reviews = side[f"{name}_scored"], period["reviews"]
+            if aspect in NOT_SHOWN or scored == 0:
+                break
+            topic = side[f"{name}_mentions"] / scored
+            negative = 1 - period["positives"] / reviews
+            rates[name] = 100 * topic * negative
+            variance += negative**2 * topic * (1 - topic) / scored
+            variance += topic**2 * negative * (1 - negative) / reviews
+        else:
+            moved = (rates["window"] - rates["baseline"]) * (1 if fell else -1)
+            if moved >= COMPLAINT_PTS and moved >= 100 * COMPLAINT_Z * sqrt(
+                EXTRA_VARIANCE * variance
+            ):
+                before, after = round(rates["baseline"], 1), round(rates["window"], 1)
+                found.append((moved, Complaint(aspect=aspect, before=before, after=after)))
+    if not found:
+        return [], f"No single complaint {'grew' if fell else 'shrank'} enough to stand out."
+    return [c for _, c in sorted(found, key=lambda f: (-f[0], f[1].aspect))[:MAX_COMPLAINTS]], None
 
 
-def _side(value: float) -> str:
-    whole = round(abs(value))
-    return "0" if whole == 0 else f"{_points(value)} {'up' if value > 0 else 'down'}"
+def _mentions(evidence: CoreEvidence) -> str | None:
+    found = mention_side(evidence)
+    if found is None or not enough_to_check(found[1]):
+        return None
+    side, counts = found
+    return (
+        f"{round(counts['window_share'])}% of {side} reviews mention an update, against "
+        f"{round(counts['baseline_share'])}% before."
+    )
 
 
-def _sale_words(evidence: CoreEvidence, change: Change) -> str:
-    near = evidence.near_start
-    if near["sale_days"] or change.sale_days:
-        return "A Steam sale was running"
-    if near["discount_days"] or change.discount_days:
-        return "The game was on discount"
-    return "A sale or discount was running"
-
-
-def _bomb_sign(evidence: CoreEvidence) -> str:
+def _bomb_line(evidence: CoreEvidence) -> str:
     """The review-bomb sign that rose the most, of those past the line."""
 
     def rise(signal: str) -> tuple[float, float]:
@@ -396,130 +372,110 @@ def _bomb_sign(evidence: CoreEvidence) -> str:
     signal = max(H3_SIGNALS, key=rise)
     if rise(signal)[0] < H3_RISE_PTS:
         raise ValueError("no sign of a review bomb to state")
-    return f"egative reviews {_BOMB_SIGNS[signal]} rose by {_points(rise(signal)[1])}"
-
-
-def _doubt_lines(doubts: Sequence[str], evidence: CoreEvidence, change: Change) -> list[str]:
-    """One sentence each, an event first: it is what took the credit away. The awards week is told
-    once, and "the two apart" only of an event that is the update's one rival."""
-    told = [c for c in doubts if c != AFTER_AWARDS or AWARDS_WEEK not in doubts]
-    told.sort(key=lambda code: code not in EVENT_CODES)
-    apart = not {REVIEW_BOMB, AWARDS_WEEK} & set(doubts)
-    return [
-        _event_line(_event(evidence, code), apart=apart)
-        if code in EVENT_CODES
-        else _doubt_line(code, evidence, change)
-        for code in told
-    ]
-
-
-def _doubt_line(code: str, evidence: CoreEvidence, change: Change) -> str:
-    if code == NO_BURST:
-        return (
-            "Our estimate points to the update, but no burst of reviews came with it, and such "
-            "moves happen without an update too."
-        )
-    if code == REVIEW_BOMB:
-        if (change.points or 0) < 0:
-            return "Our estimate can't separate the update from the review bomb."
-        return f"N{_bomb_sign(evidence)}, so something else may be going on."
-    if code == SALE:
-        return f"{_sale_words(evidence, change)}. That rarely moves the share."
-    if code == CLOSE_UPDATE:
-        return "Another update came out less than two weeks before."
-    if code == AFTER_AWARDS:
-        return "Steam Awards week was less than four weeks before, which weakens our estimate."
-    if code == AWARDS_WEEK:
-        return _AWARDS
-    if code == NOT_MENTIONED:
-        return _silence(evidence)
-    raise ValueError(f"no sentence for the doubt {code}")
-
-
-def _also_line(code: str, evidence: CoreEvidence, change: Change) -> str:
-    if code == REVIEW_BOMB:
-        return f"It has the marks of a review bomb: n{_bomb_sign(evidence)}."
-    if code == AWARDS_WEEK:
-        return _AWARDS
-    if code == WHO_REVIEWED:
-        return "At least half of the change comes from another mix of new and long-time players."
-    if code in EVENT_CODES:
-        return _event_line(_event(evidence, code), apart=False)
-    return f"{_sale_words(evidence, change)}. That rarely moves the share."
-
-
-def decide_verdict(
-    evidence: CoreEvidence,
-    hypotheses: Sequence[HypothesisResult],
-    config: CausalConfig,
-    scope: Scope,
-) -> Verdict:
-    """The verdict on the scope's days, from the core evidence and the rules' results alone."""
-    change = change_in(evidence)
-    row = evidence.estimate
-    bomb = is_supported(hypotheses, "H3")
-    failed = no_effect(row, config, change)
-    doubts = _doubts(evidence, config, change, bomb)
-
-    level: Level
-    if change.points is None or (change.large and change.confirmed is None):
-        level = "no_data"
-    elif not change.clear:
-        level = "none"
-    elif failed is None and not doubts:
-        level = "established"
-    elif failed is None and _likely(doubts):
-        level = "likely"
-    else:
-        level = "clear"
-
-    held_back: list[str] = []
-    named: list[str] = []
-    beside = scope.bundle_id is not None and failed not in (gate.OPPOSITE, gate.OTHER_START)
-    # Without a burst the rest of the doubts change nothing; what else ran is still named below.
-    stated = [NO_BURST] if NO_BURST in doubts else doubts
-    if level != "none" and change.points is not None:
-        named = _named(evidence, hypotheses, change, bomb, beside)
-    if level in CLEAR_LEVELS:
-        if failed is not None:
-            held_back.append(_why_no_effect(evidence, scope, failed))
-        else:
-            held_back += _doubt_lines(stated, evidence, change)
-    flags = frozenset() if row is None else row.flags
-    if level == "established":
-        held_back.append("Other news of those days could have played a part.")
-    if level == "established" and "close_update" in flags:
-        held_back.append("Another update came out less than two weeks before.")
-    if level in ("established", "likely") and "discounts_unknown" in flags and SALE not in doubts:
-        held_back.append("We have no price records for those days, so a discount is possible.")
-    in_held_back = set(stated) if failed is None and level in CLEAR_LEVELS else set()
-    also = [
-        _also_line(code, evidence, change)
-        for code in named
-        if code == REVIEW_BOMB or code not in in_held_back
-    ]
-    title = TITLES[level]
-    if level == "clear":
-        titles = dict(NAMED_TITLES)
-        if beside:
-            events = [_event(evidence, c) for c in named if c in EVENT_CODES]
-            titles |= {e.kind.value: _event_title(e, scope.start) for e in events}
-        title = next((titles[c] for c in named if c in titles), title)
-    return Verdict(
-        level=level,
-        title=title,
-        lede=_lede(level, change, scope),
-        before=change.before,
-        after=change.after,
-        reasons=_reasons(level, evidence, change),
-        held_back=held_back,
-        also=also,
-        doubts=[*([failed] if failed is not None else []), *doubts],
-        named=named,
-        events=[OtherEvent(**e) for e in evidence.events if e["kind"] in named],
+    return (
+        f"It has the marks of a review bomb: negative reviews {_BOMB_SIGNS[signal]} rose by "
+        f"{_points(rise(signal)[1])}."
     )
 
 
+def _marks(
+    evidence: CoreEvidence, hypotheses: Sequence[HypothesisResult], change: Change
+) -> dict[str, str]:
+    """What else marks the change, each with its sentence."""
+    rules = {h.code: h.rule for h in hypotheses}
+    found = {}
+    if is_supported(hypotheses, "H3") and (change.points or 0) < 0:
+        found[REVIEW_BOMB] = _bomb_line(evidence)
+    if change.awards_days:
+        found[AWARDS_WEEK] = (
+            "Steam Awards week fell in these days, when almost every game's share rises."
+        )
+    if rules["H4"] in WHO_RULES:
+        found[WHO_REVIEWED] = (
+            "At least half of the change is another mix of new and long-time players."
+        )
+    return found
+
+
+def decide_verdict(
+    evidence: CoreEvidence, hypotheses: Sequence[HypothesisResult], scope: Scope
+) -> Verdict:
+    """The verdict on the scope's days, from the core evidence and the rules' results alone."""
+    change = change_in(evidence)
+    usual = None if evidence.usual is None else evidence.usual["level"]
+    level = _level(change, usual)
+    told = Verdict(
+        level=level,
+        title=f"Positive reviews {_moved(change)}" if level == "clear" else TITLES[level],
+        lede=_lede(level, change, scope),
+        before=change.before,
+        after=change.after,
+        usual=usual,
+        reasons=_reasons(level, evidence, change, usual),
+    )
+    if level not in CLEAR_LEVELS:
+        return told
+    start = dated_start(evidence)
+    around, more, around_note = _around(evidence)
+    complaints, complaints_note = _complaints(evidence, change)
+    mentions, marks = _mentions(evidence), _marks(evidence, hypotheses, change)
+    return told.model_copy(
+        update={
+            "started": _started(evidence, scope),
+            "start_first": None if start is None else start.first,
+            "start_last": None if start is None else start.last,
+            "around": around,
+            "around_more": more,
+            "around_note": around_note,
+            "complaints": complaints,
+            "complaints_note": complaints_note,
+            "also": [*([mentions] if mentions else []), *marks.values()],
+            "marks": list(marks),
+            "limit": LIMIT,
+        }
+    )
+
+
+_KINDS = {
+    UPDATE: "an update",
+    HOTFIX: "a hotfix",
+    CONTENT: "new content",
+    SALE: "a Steam sale",
+    EventKind.FREE_DAYS.value: "free days",
+    EventKind.FREE_TO_PLAY.value: "the game going free to play",
+    EventKind.NEW_PRICE.value: "a new price",
+}
+
+
+def _kind_words(item: Around) -> str:
+    if item.kind == DISCOUNT:
+        words = f"a {item.percent}% discount"
+    elif item.kind == AWARDS:
+        words = f"the {'end' if item.ends else 'start'} of Steam Awards week"
+    elif item.kind == SALE and item.percent:
+        words = f"a Steam sale ({item.percent}% off)"
+    else:
+        words = _KINDS[item.kind]
+    return f"{words} on {item.day.day} {item.day:%B}"
+
+
 def verdict_text(verdict: Verdict) -> str:
-    """The verdict in one paragraph, as a stored report's summary."""
-    return " ".join([verdict.lede, *verdict.reasons, *verdict.held_back, *verdict.also])
+    """The verdict in one paragraph, as a stored report's summary. A release's title is left out:
+    it is the studio's text."""
+    parts = [verdict.lede, *verdict.reasons]
+    if verdict.started:
+        parts.append(verdict.started)
+    if verdict.around:
+        close = "Close to it" if verdict.start_first else "In these days"
+        parts.append(f"{close}: {', '.join(_kind_words(i) for i in verdict.around)}.")
+    if verdict.around_note:
+        parts.append(verdict.around_note)
+    if verdict.complaints:
+        moves = ", ".join(
+            f"{ASPECT_NAMES[c.aspect].lower()} from {c.before:g} to {c.after:g}"
+            for c in verdict.complaints
+        )
+        parts.append(f"Complaints per 100 reviews: {moves}.")
+    if verdict.complaints_note:
+        parts.append(verdict.complaints_note)
+    return " ".join([*parts, *verdict.also, *([verdict.limit] if verdict.limit else [])])

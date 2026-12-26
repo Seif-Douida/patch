@@ -1181,6 +1181,14 @@ def test_effects_stage_is_off_at_a_budget_of_0(env: Env) -> None:
     assert effects.limits == []
 
 
+def test_no_estimate_is_made_while_no_report_names_a_cause(env: Env) -> None:
+    result = env.run(dbt=ok_dbt, export=stub_export, effects=None)
+
+    assert result.stages["effects"]["skipped"].startswith("reports name no cause")
+    checks = {row.check_name for row in env.rows("SELECT check_name FROM ops.data_quality_result")}
+    assert "effects_skipped" not in checks  # nothing went wrong
+
+
 # Phase 5 (plan Task 12, design D10): the agent's data bundle and the nightly reports.
 
 
@@ -1476,7 +1484,7 @@ def test_the_site_gets_tonights_verdicts(env: Env) -> None:
     result = env.run(settings=env.settings, dbt=ok_dbt, export=export, bundle=fixture_bundle)
 
     ((level,),) = [list(night.values()) for night in export.verdicts]
-    assert level in ("established", "likely", "clear", "none", "no_data")
+    assert level in ("clear", "back", "none", "no_data")
     assert list(export.verdicts[0]) == ["p1"]  # whether or not its report is written yet
     assert result.stages["export"]["verdicts"] == 1
 

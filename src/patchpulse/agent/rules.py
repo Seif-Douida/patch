@@ -53,6 +53,9 @@ H4_SMALL_PTS = 1.0
 # much to tell: 3% of quiet weeks move that far (before April 2026, a week against four).
 H5_BIG_PTS = 8.0
 
+# A change is dated when the days it can have started on are at most a week.
+DATED_DAYS = 7
+
 Status = Literal["supported", "rejected", "inconclusive"]
 Evidence = dict[str, float | bool | None]
 Result = dict[str, Any]
@@ -79,10 +82,12 @@ class CoreEvidence:
     call behind each of them (keys: estimate, window, baseline, near_start, aspects,
     decomposition), so the basic report's claims can cite them. `awards_days` counts the window's
     days in a Steam Awards week; `same_days` says the estimate covers exactly the window's days,
-    which a visitor's question may not ask for. `start` is when the change started (None without
-    an update, or with too few days to tell). `mentions` is update_mentions over the same days
-    (None without an update; an error while a day isn't counted). `events` is other_events from
-    3 days before the start to the window's last day."""
+    which a visitor's question may not ask for. `start` is when the change started (None with too
+    few days to tell). `mentions` is update_mentions over the same days
+    (an error while a day isn't counted). `events` is other_events from 3 days before the start to
+    the window's last day. `usual` is usual_level before the window, and `around` came_out: of the
+    days close to the start of a clear change when we can date it (`dated_start`), of all the days
+    otherwise."""
 
     estimate: StoredEstimate | None
     window: Result
@@ -96,6 +101,8 @@ class CoreEvidence:
     start: Start | None = None
     mentions: Result | None = None
     events: tuple[Result, ...] = ()
+    usual: Result | None = None
+    around: Result | None = None
 
 
 def is_supported(hypotheses: Sequence[HypothesisResult], code: str) -> bool:
@@ -157,6 +164,15 @@ def change_in(evidence: CoreEvidence) -> Change:
         mentioned=_mentioned(evidence),
         other_event=bool(evidence.events),
     )
+
+
+def dated_start(evidence: CoreEvidence) -> Start | None:
+    """When a clear change started, if the days say it to within a week and the share moved the
+    same way from there."""
+    change, start = change_in(evidence), evidence.start
+    if start is None or not change.clear or start.width > DATED_DAYS:
+        return None
+    return start if start.up == ((change.points or 0) > 0) else None
 
 
 def _h1(evidence: CoreEvidence, config: CausalConfig, h3: HypothesisResult) -> HypothesisResult:

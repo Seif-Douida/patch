@@ -71,7 +71,7 @@ describe("ReportsSection", () => {
     const row = only(rows());
     expect(within(row).getByText("4 of 4")).toBeTruthy();
     expect(within(row).getByText('Reworded to drop "caused" (1)')).toBeTruthy();
-    expect(screen.getByText(/reworded to drop "caused" instead/)).toBeTruthy();
+    expect(screen.getByText(/so is one that names a cause/)).toBeTruthy();
     expect(container.textContent).not.toMatch(/as written/);
   });
 
@@ -102,7 +102,7 @@ describe("ReportsSection", () => {
 
     expect(
       within(only(rows())).getByText(
-        'Cited data it hadn\'t fetched (1); Said "caused" without an estimate to back it (1); Reworded to drop "caused" (1)',
+        'Cited data it hadn\'t fetched (1); Named a cause (1); Reworded to drop "caused" (1)',
       ),
     ).toBeTruthy();
   });

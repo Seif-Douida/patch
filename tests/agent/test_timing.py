@@ -14,6 +14,10 @@ from patchpulse.agent.timing import Start, change_start
 UPDATE = date(2026, 9, 15)
 
 
+def day(late: int) -> date:
+    return UPDATE + timedelta(days=late)
+
+
 def days(shares: Sequence[int], *, reviews: int = 100, before: int = 14) -> list[DayRow]:
     """A game's days, from `before` days before the update, by their positive share in percent."""
     first = UPDATE - timedelta(days=before)
@@ -27,7 +31,8 @@ def days(shares: Sequence[int], *, reviews: int = 100, before: int = 14) -> list
 def test_a_change_that_starts_with_the_update_is_on_time(late: int) -> None:
     start = change_start(days([80] * (14 + late) + [40] * (14 - late)), UPDATE)
 
-    assert start == Start(UPDATE + timedelta(days=late), late, on_time=True)
+    assert start == Start(day(late), late, on_time=True, first=day(late), last=day(late), up=False)
+    assert start.width == 1
 
 
 @pytest.mark.parametrize("late", [-6, 5, 8, 12])
@@ -36,7 +41,7 @@ def test_a_change_that_starts_on_other_days_isnt(late: int) -> None:
     first day of a review bomb."""
     start = change_start(days([80] * (14 + late) + [40] * (14 - late)), UPDATE)
 
-    assert start == Start(UPDATE + timedelta(days=late), late, on_time=False)
+    assert start == Start(day(late), late, on_time=False, first=day(late), last=day(late), up=False)
 
 
 def test_a_near_tie_goes_to_the_update() -> None:
@@ -51,7 +56,21 @@ def test_a_near_tie_goes_to_the_update() -> None:
         for row, good, n in zip(days([0] * 21), positives, reviews, strict=True)
     ]
 
-    assert change_start(rows, UPDATE) == Start(date(2026, 9, 13), -2, on_time=True)
+    start = change_start(rows, UPDATE)
+    assert start == Start(day(-2), -2, on_time=True, first=day(-2), last=day(0), up=False)
+    assert start.width == 3
+
+
+def test_a_change_says_which_way_and_how_sure_its_day_is() -> None:
+    sharp = change_start(days([40] * 14 + [80] * 14), UPDATE)
+    # The same 40 points with few reviews and a day in between: several days fit as well.
+    loose = change_start(days([80] * 14 + [60] + [40] * 13, reviews=8), UPDATE)
+
+    assert sharp is not None
+    assert (sharp.up, sharp.width) == (True, 1)
+    assert loose is not None
+    assert (loose.up, loose.width > 1) == (False, True)
+    assert loose.first <= loose.day <= loose.last
 
 
 def test_few_reviews_rule_nothing_out() -> None:

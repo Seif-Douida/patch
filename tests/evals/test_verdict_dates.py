@@ -10,12 +10,10 @@ from pathlib import Path
 
 import pandas as pd
 import pytest
-import yaml
 
 from patchpulse.agent.bundle import AspectRow, BucketRow, DayRow, GameData, MentionRow
 from patchpulse.evals.frozen import DATES_DIR
 from patchpulse.evals.verdict_dates import (
-    GAMES_NAME,
     NO_UPDATE,
     DateCase,
     Dates,
@@ -167,34 +165,40 @@ def test_the_files_hold_counts_and_nothing_a_player_wrote() -> None:
 
 
 @pytest.mark.parametrize(
-    ("appid", "start"),
-    [(HELLDIVERS, date(2025, 9, 2)), (HELLDIVERS, date(2026, 4, 28)), (PATH2, date(2025, 4, 4))],
-)
-def test_the_established_updates(appid: int, start: date) -> None:
-    assert product().verdict(DateCase("update", appid, start)).level == "established"
-
-
-@pytest.mark.parametrize(
-    ("appid", "start", "title"),
+    ("appid", "start", "title", "started"),
     [
-        (PATH2, date(2025, 12, 12), "the free weekend that came with it"),
-        (PATH2, date(2026, 5, 29), "the free weekend that came with it"),
-        (PATH2, date(2026, 12, 11), "the game going free to play"),
-        (WILDS, date(2026, 8, 3), "the new price that came with it"),
+        (HELLDIVERS, date(2026, 4, 28), "Positive reviews fell from 70% to 27%", "2026-04-26"),
+        (PATH2, date(2025, 4, 4), "Positive reviews fell from 78% to 50%", "2025-04-05"),
+        # The review bomb of 23 September, eight days after an update it was once blamed on.
+        (CITIES, date(2026, 9, 15), "Positive reviews fell from 70% to 27%", "2026-09-23"),
+        # Up again after another review bomb, which had begun ten days before.
+        (HELLDIVERS, date(2025, 6, 10), "Back to its usual level", "2025-05-31"),
     ],
 )
-def test_an_update_beside_another_event_isnt_credited(appid: int, start: date, title: str) -> None:
+def test_known_changes_are_dated(appid: int, start: date, title: str, started: str) -> None:
     found = product().verdict(DateCase("update", appid, start))
 
-    assert (found.level, found.title) == ("clear", f"A clear change: the update, or {title}")
+    assert found.title == title
+    assert found.start_first is not None
+    assert found.start_last is not None
+    assert found.start_first <= date.fromisoformat(started) <= found.start_last
 
 
-def test_a_late_event_isnt_blamed_on_the_date_before_it() -> None:
+def test_free_days_beside_an_update_are_listed_with_it() -> None:
+    found = product().verdict(DateCase("update", PATH2, date(2025, 12, 12)))
+
+    assert {a.kind for a in found.around} >= {"update", "free_days"}
+
+
+def test_a_late_event_isnt_dated_to_the_day_before_it() -> None:
     """Helldivers 2's fall of 28 April 2026, with a pretend update eight days earlier."""
     case = DateCase("late", HELLDIVERS, date(2026, 4, 20), hides=date(2026, 4, 28))
 
     assert case in frozen().cases
-    assert product().verdict(case).level not in ("established", "likely")
+    found = product().verdict(case)
+    assert found.start_first is not None
+    assert found.start_first > case.start
+    assert "update" not in {a.kind for a in found.around}
 
 
 def test_the_hidden_update_is_really_hidden() -> None:
@@ -214,7 +218,7 @@ def test_a_date_that_fails_is_counted_as_failed() -> None:
 
     assert (failed.case, failed.level) == (broken, None)
     assert failed.error
-    assert (kept.case, kept.level, kept.error) == (good, "established", None)
+    assert (kept.case, kept.level, kept.error) == (good, "clear", None)
 
 
 def test_processes_dont_change_a_verdict() -> None:
@@ -225,65 +229,9 @@ def test_processes_dont_change_a_verdict() -> None:
     )
 
 
-# A folder with games of its own (the test on new games): counts per day and nothing else.
-
-
-def counts_only(folder: Path, dates: Dates) -> Path:
-    """The same dates as a folder with its own games, none of them a comparison game."""
-    write_dates(folder, dates)
-    for name in ("playtime", "topics", "mentions"):
-        (folder / f"{name}.parquet").unlink()
-    (folder / "about.yaml").unlink()
-    daily = pd.read_parquet(folder / "daily.parquet").drop(columns="discount")
-    daily.to_parquet(folder / "daily.parquet", index=False)
-    games = [
-        {"appid": g.appid, "name": g.name, "genres": g.genres.split(", "), "role": "tracked",
-         "backfill_start": g.days[0].date}
-        for g in dates.games
-    ]  # fmt: skip
-    text = yaml.safe_dump({"games": games}, sort_keys=False, allow_unicode=True)
-    (folder / GAMES_NAME).write_text(text, encoding="utf-8")
-    return folder
-
-
-def test_a_folder_with_its_own_games_needs_only_daily_counts(tmp_path: Path) -> None:
-    read = read_dates(counts_only(tmp_path, toy()))
-    game = read.games[0]
-
-    assert [g.appid for g in read.own] == [MANOR]
-    assert (game.name, game.genres) == ("Manor Lords", "Simulation, Strategy")
-    assert [(d.positives, d.totals, d.discount) for d in game.days] == [(8, 10, None)] * 3
-    assert (game.aspects, game.mentions) == ((), ())
-    assert [(b.bucket, b.positives, b.totals) for b in game.buckets] == [("lt_2h", 8, 10)] * 3
-    assert (read.cases, read.updates, game.events) == (
-        toy().cases, toy().updates, toy().games[0].events
-    )  # fmt: skip
-
-
-def test_the_daily_counts_alone_name_the_same_updates(tmp_path: Path) -> None:
-    """Why the new games need no review text: every real update a level credits, and a few of every
-    other kind. All 8,998 dates were compared once, by hand (docs of the test on new games)."""
-    named = [
-        (HELLDIVERS, date(2025, 9, 2)),
-        (HELLDIVERS, date(2026, 4, 28)),
-        (PATH2, date(2025, 4, 4)),
-    ]
-    cases = [DateCase("update", *n) for n in named]
-    cases += [c for g in ("update", *NO_UPDATE) for c in frozen().cases if c.group == g][::900]
-    folder = counts_only(tmp_path, frozen())
-
-    full = replay_all(REPO / DATES_DIR, cases, workers=1)
-    alone = replay_all(folder, cases, workers=1)
-
-    credited = ("established", "likely")
-    assert [o.level in credited for o in alone] == [o.level in credited for o in full]
-    assert [o.level for o in alone[:3]] == ["likely"] * 3  # nothing says what the reviews mention
-
-
 def test_an_outcome_keeps_what_the_report_would_say() -> None:
     case = DateCase("update", PATH2, date(2025, 4, 4))
 
     [found] = replay_all(REPO / DATES_DIR, [case], workers=1)
 
     assert found.verdict == product().verdict(case)
-    assert found.old_rule is False  # ADR-030's reason: a burst of reviews used to count against

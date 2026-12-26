@@ -26,6 +26,8 @@
   --sale-edge: #3f9a52;
   --sale-wash: #daeadd;
   --chip: #ecedea;
+  --track: #ecedea; /* the empty part of a level bar */
+  --awards: #e6e8e3; /* Steam Awards week: its band and its note */
   --focus: #2a78d6;
   /* Aspect heatmap (design F5): darker is more. Positive reviews in the blue sequential ramp
      (steps 250-650), negative ones in a red ramp matched to it in OKLab lightness. Validator
@@ -51,10 +53,7 @@
   /* A failed night (Phase 7): the status palette's critical step, fixed in both modes and always
      beside a cross and the word; checked against the pulse blue with the dataviz validator. */
   --critical: #d03b3b;
-  /* A patch's estimate (design F7): filled blue when the whole 90% range is above zero, filled
-     red when it's all below, hollow grey otherwise. Validator (22 Nov) on --surface: ALL CHECKS
-     PASS, colour-blind ΔE 22.7 (protan), normal 30.1, both 3:1 or more. */
-  --up: var(--pulse);
+  /* A share of negative reviews, beside the pulse blue (validator, 22 Nov: all checks pass). */
   --down: #ca4442;
   /* The header bar's shadow once the page has scrolled under it. */
   --bar-shadow: 0 1px 0 var(--hairline), 0 6px 16px rgb(21 26 33 / 0.08);
@@ -88,6 +87,8 @@
     --sale-edge: #52a75f;
     --sale-wash: #263b2e;
     --chip: #25282d;
+    --track: #2b2e34;
+    --awards: #2b2f33;
     --focus: #6da7ec;
     /* Darker is more here too (Seif, 21 Nov): the lightest step is the smallest share, so the
        biggest shares sit closest to the page colour; the 2 px gaps keep each cell a tile.
@@ -375,183 +376,370 @@ a:hover {
   }
 }
 
-/* Home */
+/* The answer first (site design, 24 Dec): the title is the answer, then one picture, then short
+   lists. The games list and the top of a game's page share these parts. */
 
-.intro {
-  padding: 3.5rem 0 2.5rem;
-  max-width: 44rem;
+.answer-page {
+  display: grid;
+  gap: 3.25rem;
+  padding-top: 2.25rem;
 }
 
-.intro p {
-  margin-top: 1rem;
+.answer-page > * {
+  min-width: 0;
+}
+
+.answer h1 {
+  max-width: 24ch;
+  font-size: clamp(2rem, 5vw, 3rem);
+  line-height: 1.1;
+  letter-spacing: -0.015em;
+  text-wrap: balance;
+}
+
+/* What the answer is about, small above it: a game's name (part of the heading), or the games. */
+.answer-subject {
+  display: block;
+  margin-bottom: 0.875rem;
   color: var(--ink-2);
+  font-size: var(--step-1);
+  font-weight: 600;
+  letter-spacing: 0;
+  line-height: 1.5;
 }
 
-.game-list {
-  width: 100%;
-  border-collapse: collapse;
+.answer-line {
+  margin-top: 0.875rem;
+  max-width: 58ch;
+  color: var(--ink-2);
+  font-size: var(--step-1);
+  line-height: 1.45;
 }
 
-.game-list thead th {
-  white-space: nowrap;
-  text-align: left;
+/* The same grey as the week's band in a game's picture. */
+.awards-note {
+  margin-top: 1.25rem;
+  padding: 0.875rem 1.125rem;
+  max-width: 72ch;
+  border-radius: 10px;
+  background: var(--awards);
+}
+
+.bar-key,
+.picture-caption {
+  margin-top: 0.375rem;
+  max-width: 64ch;
+  color: var(--ink-2);
   font-size: var(--step--1);
-  font-weight: 400;
-  color: var(--ink-3);
-  padding: 0 1rem 0.5rem 0;
 }
 
-.game-list tbody tr {
+/* The one visual rule: the bar is now, the line on it is what is usual. */
+.level-bar {
+  position: relative;
+  display: block;
+  height: 14px;
+  border-radius: 4px;
+  background: var(--track);
+}
+
+.level-bar-now {
+  position: absolute;
+  inset: 0 auto 0 0;
+  border-radius: 4px;
+  background: var(--pulse);
+}
+
+.level-bar-negative .level-bar-now {
+  background: var(--down);
+}
+
+.level-bar-usual {
+  position: absolute;
+  top: -4px;
+  bottom: -4px;
+  width: 3px;
+  margin-left: -1.5px;
+  background: var(--ink);
+  box-shadow: 0 0 0 1.5px var(--page);
+}
+
+.away-games,
+.usual-games,
+.unknown-games,
+.topic-bars {
+  list-style: none;
+  margin: 1.125rem 0 0;
+  padding: 0;
+}
+
+.away-games {
+  border: 1px solid var(--hairline);
+  border-radius: 10px;
+  background: var(--surface);
+}
+
+.away-games li + li {
   border-top: 1px solid var(--hairline);
 }
 
-.game-list tbody th,
-.game-list td {
-  text-align: left;
-  vertical-align: middle;
-  padding: 1.25rem 1.5rem 1.25rem 0;
+.away-games .game-level {
+  gap: 0.75rem;
+  padding: 1.25rem clamp(0.875rem, 2vw, 1.5rem);
 }
 
-.game-name {
-  display: block;
-  font-size: var(--step-1);
+.away-games .game-level-name {
+  font-size: 1.375rem;
   font-weight: 700;
 }
 
-.game-genres {
-  display: block;
-  font-weight: 400;
+.away-games .game-level-numbers strong {
+  font-size: 1.625rem;
+}
+
+.usual-games {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 23.75rem), 1fr));
+  gap: 1.375rem 3rem;
+}
+
+.unknown-games {
+  display: grid;
+  gap: 0.75rem;
+}
+
+.unknown-games a {
+  font-weight: 600;
+}
+
+.topic-bars {
+  display: grid;
+  gap: 1rem;
+}
+
+.topic-bars li {
+  display: grid;
+  gap: 0.375rem;
+}
+
+.game-level {
+  display: grid;
+  gap: 0.375rem;
+  text-decoration: none;
+}
+
+.game-level:hover .game-level-name {
+  text-decoration: underline;
+  text-decoration-color: currentColor;
+}
+
+.game-level-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 1rem;
+}
+
+.game-level-name {
+  font-weight: 600;
+}
+
+.game-level-numbers {
+  flex: none;
+}
+
+.game-level-numbers span {
+  color: var(--ink-2);
   font-size: var(--step--1);
+}
+
+.game-line {
+  color: var(--ink-2);
+}
+
+/* A game page's picture (SharePicture): the plot between its scale and the usual level's name. */
+.picture {
+  --plot-left: 3rem;
+  --plot-right: 3.75rem;
+}
+
+.picture-frame {
+  display: grid;
+  grid-template-columns: var(--plot-left) minmax(0, 1fr) var(--plot-right);
+  height: 300px;
+  margin-top: 2.5rem;
+}
+
+.picture-scale,
+.picture-plot,
+.picture-margin {
+  position: relative;
+}
+
+.picture-scale span,
+.picture-margin span {
+  position: absolute;
+  transform: translateY(-50%);
+  font-size: var(--step--1);
+  line-height: 1.2;
+}
+
+.picture-scale span {
+  right: 0.625rem;
   color: var(--ink-3);
 }
 
-.game-pulse {
-  width: 216px;
+.picture-margin span {
+  left: 0.5rem;
+  color: var(--ink);
 }
 
-.pulse {
-  display: block;
+.picture-plot svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
   overflow: visible;
 }
 
-.pulse-line {
+.picture-plot line,
+.picture-plot path {
   fill: none;
+  vector-effect: non-scaling-stroke;
+}
+
+.picture-awards {
+  fill: var(--awards);
+}
+
+.picture-grid {
+  stroke: var(--hairline);
+}
+
+.picture-usual {
+  stroke: var(--ink);
+  stroke-width: 1.5;
+}
+
+.picture-share {
   stroke: var(--pulse);
-  stroke-width: 2;
+  stroke-width: 2.5;
   stroke-linejoin: round;
   stroke-linecap: round;
 }
 
-.pulse-dot {
-  fill: var(--pulse);
-  stroke: var(--page);
-  stroke-width: 2;
+/* A report's picture (ReportPicture): the days compared are shaded, the update is a line, and the
+   days the change can have started on are a second band when they are others. */
+.report-picture .picture-frame {
+  height: 280px;
 }
 
-.pulse-empty {
+.picture-window {
+  fill: var(--pulse-wash);
+}
+
+.picture-start {
+  fill: var(--ink);
+  fill-opacity: 0.22;
+}
+
+.picture-update {
+  stroke: var(--ink);
+  stroke-width: 1.5;
+}
+
+.picture-average {
+  stroke: var(--ink-2);
+  stroke-width: 1.5;
+  stroke-dasharray: 5 4;
+}
+
+.picture-mark {
+  position: absolute;
+  top: -1.6rem;
   font-size: var(--step--1);
-  color: var(--ink-3);
+  padding-inline: 0.3rem;
+  font-weight: 600;
+  white-space: nowrap;
 }
 
-.game-share {
-  width: 11rem;
+.picture-number,
+.picture-margin .picture-now {
+  color: var(--ink-2);
+  font-size: var(--step--1);
+  line-height: 1.15;
 }
 
-.game-complaint {
-  width: 13rem;
-}
-
-.complaint-name {
+.picture-number strong,
+.picture-now strong {
   display: block;
-  font-weight: 700;
-  line-height: 1.3;
-}
-
-.complaint-context {
-  display: none;
-}
-
-.share-figure {
-  display: block;
+  color: var(--ink);
   font-size: var(--step-2);
-  font-weight: 700;
-  line-height: 1.1;
 }
 
-.share-count {
+.picture-number {
+  position: absolute;
+  transform: translateY(calc(-100% - 0.75rem));
+}
+
+.picture-number[data-under="true"] {
+  transform: translateY(0.9rem);
+}
+
+.picture-awards-label {
+  position: absolute;
+  top: -1.75rem;
+  width: 8rem;
+  text-align: center;
+  color: var(--ink-2);
   font-size: var(--step--1);
-  color: var(--ink-3);
+  white-space: nowrap;
 }
 
-@media (max-width: 640px) {
-  .game-list thead {
-    position: absolute;
-    width: 1px;
-    height: 1px;
-    overflow: hidden;
-    clip-path: inset(50%);
-  }
+.picture-months {
+  position: relative;
+  height: 1.25rem;
+  margin: 0.625rem var(--plot-right) 0 var(--plot-left);
+  color: var(--ink-3);
+  font-size: var(--step--1);
+}
 
-  .game-list tbody tr {
-    display: grid;
-    grid-template-columns: 1fr auto;
-    padding: 1rem 0;
-    gap: 0.5rem 1rem;
-  }
+.picture-months span {
+  position: absolute;
+}
 
-  .game-list tbody th,
-  .game-list td {
-    padding: 0;
-  }
+/* The first and the last day only (ReportPicture). */
+.picture-ends span:last-child {
+  right: 0;
+}
 
-  .game-list tbody th {
-    grid-column: 1 / -1;
-  }
+/* What opens on a click. */
+.proof > details {
+  border-top: 1px solid var(--axis);
+}
 
-  .game-pulse {
-    width: auto;
-  }
+.proof > details:last-child {
+  border-bottom: 1px solid var(--axis);
+}
 
-  .game-share {
-    width: auto;
-    text-align: right;
-  }
+.proof h2 {
+  margin-bottom: 0.75rem;
+}
 
-  .game-complaint {
-    grid-column: 1 / -1;
-    width: auto;
-  }
+.proof > details > summary {
+  padding: 0.75rem 0;
+  cursor: pointer;
+  font-weight: 600;
+}
 
-  .complaint-context {
-    display: block;
-    font-size: var(--step--1);
-    color: var(--ink-3);
-  }
+.proof-body {
+  padding-bottom: 1.25rem;
+}
+
+.proof-body > .method-note:first-child {
+  margin-top: 0;
 }
 
 /* Game page */
-
-.breadcrumb {
-  padding: 2rem 0 0;
-  font-size: var(--step--1);
-}
-
-.game-header {
-  padding: 1rem 0 2rem;
-}
-
-.game-header .game-genres {
-  margin-top: 0.25rem;
-}
-
-.game-latest {
-  margin-top: 1.5rem;
-  display: flex;
-  align-items: baseline;
-  gap: 0.75rem;
-  flex-wrap: wrap;
-  color: var(--ink-2);
-}
 
 .range-filter {
   display: flex;
@@ -871,15 +1059,6 @@ a:hover {
 }
 
 @media (max-width: 640px) {
-  .aspect-shift table {
-    font-size: 0.8125rem;
-  }
-
-  .aspect-shift th,
-  .aspect-shift td {
-    padding-right: 0.6rem;
-  }
-
   .heatmap-scroll {
     --label: 7.25rem;
   }
@@ -898,132 +1077,66 @@ a:hover {
   }
 }
 
-/* The patch list (design F7): one row per estimate, newest first; a row opens to its details. */
-
-.patch-list {
-  margin: 0 0 2.5rem;
-}
-
-.patch-list > .chart-note {
-  margin: 0.4rem 0 0.75rem;
-  max-width: 44rem;
-}
+/* The list of updates: one row each, newest first, with how sure we are. */
 
 .patch-views {
-  margin-bottom: 0.75rem;
+  margin: 1rem 0 0.9rem;
 }
 
-.patch-key {
-  margin-bottom: 0.4rem;
-}
-
-.key-dot {
-  display: block;
-  width: 14px;
-  height: 14px;
-}
-
-.patch-key-note {
-  color: var(--ink-3);
-}
-
-.patch-rows {
+/* An update's row (PatchList): its name and what the reviews did, then how sure we are. */
+.update-rows {
   list-style: none;
   margin: 0;
   padding: 0;
-  border-bottom: 1px solid var(--hairline);
-}
-
-.patch-rows > li {
-  border-top: 1px solid var(--hairline);
-}
-
-.patch-row {
-  display: grid;
-  grid-template-columns: 1rem 6.5rem minmax(0, 1fr) minmax(10rem, 260px);
-  align-items: center;
-  gap: 0.75rem;
-  width: 100%;
-  padding: 0.45rem 0;
-  font: inherit;
-  font-size: var(--step--1);
-  color: var(--ink);
-  text-align: left;
-  background: none;
-  border: 0;
-  cursor: pointer;
-}
-
-.patch-row:hover .patch-title {
-  text-decoration: underline;
-  text-decoration-color: var(--axis);
-}
-
-.patch-head {
-  padding-bottom: 0.15rem;
-  font-size: 0.75rem;
-  color: var(--ink-3);
-  cursor: default;
-}
-
-.patch-date {
-  color: var(--ink-3);
-  white-space: nowrap;
-  font-variant-numeric: tabular-nums;
-}
-
-.patch-title {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.patch-row[aria-expanded="true"] .patch-title {
-  font-weight: 700;
-}
-
-.patch-caret {
-  width: 10px;
-  height: 10px;
-  fill: none;
-  stroke: var(--ink-3);
-  stroke-width: 1.5;
-  transition: transform 120ms ease;
-}
-
-.patch-row[aria-expanded="true"] .patch-caret {
-  transform: rotate(90deg);
-}
-
-.patch-panel {
-  margin: 0 0 0.75rem 1.75rem;
-  padding: 0.75rem 1rem;
-  border-left: 2px solid var(--axis);
-  border-radius: 0 6px 6px 0;
+  border: 1px solid var(--hairline);
+  border-radius: 10px;
   background: var(--surface);
 }
 
-.patch-panel .patch-effect {
-  margin: 0;
+.update-rows li + li {
+  border-top: 1px solid var(--hairline);
 }
 
-/* The verdict in words, leading the opened row in the text's ink, never a series colour. */
-.patch-verdict {
-  margin: 0 0 0.2rem;
-  font-weight: 700;
-  color: var(--ink);
+.update-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 0.125rem 1rem;
+  padding: 0.875rem clamp(0.875rem, 2vw, 1.25rem);
+  text-decoration: none;
 }
 
-.patch-posts {
-  list-style: none;
-  margin: 0.6rem 0 0;
-  padding: 0;
+.update-name {
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.update-row:hover .update-name {
+  text-decoration: underline;
+  text-decoration-color: currentColor;
+}
+
+.update-day {
+  grid-column: 1;
+  color: var(--ink-2);
   font-size: var(--step--1);
 }
 
-.patch-post-date {
-  color: var(--ink-3);
+.update-level {
+  grid-column: 2;
+  grid-row: 1 / span 2;
+  padding: 0.25rem 0.75rem;
+  border-radius: 999px;
+  background: var(--chip);
+  color: var(--ink-2);
+  font-size: var(--step--1);
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.update-level[data-level="clear"] {
+  background: var(--status-yes-wash);
+  color: var(--status-yes);
 }
 
 .patch-more {
@@ -1047,269 +1160,17 @@ a:hover {
 }
 
 @media (max-width: 40rem) {
-  .patch-row {
-    grid-template-columns: 1rem auto minmax(0, 1fr);
-    row-gap: 0.25rem;
+  .update-row {
+    grid-template-columns: minmax(0, 1fr);
   }
 
-  /* Full row width on a phone: the drawing scales with the row instead of shrinking to its
-     22 px height. */
-  .patch-row .estimate-mark,
-  .patch-head .scale-axis {
-    grid-column: 1 / -1;
-    max-width: none;
-    height: auto;
-  }
-
-  .patch-panel {
-    margin-left: 0;
+  .update-level {
+    grid-column: 1;
+    grid-row: auto;
+    justify-self: start;
+    margin-top: 0.375rem;
   }
 }
-
-@media (prefers-reduced-motion: reduce) {
-  .patch-caret {
-    transition: none;
-  }
-}
-
-.method-notes {
-  margin: 0 0 3rem;
-}
-
-.method-notes > .method-note {
-  margin: 0 0 0.75rem;
-}
-
-/* The patch's estimated effect (schema 3): a sentence in the text's ink, never a series colour. */
-.patch-effect {
-  margin: 0.6rem 0 0;
-  max-width: 44rem;
-}
-
-.patch-effect-line {
-  margin: 0;
-  color: var(--ink);
-}
-
-.patch-effect-notes {
-  margin: 0.3rem 0 0;
-  padding: 0;
-  list-style: none;
-  font-size: var(--step--1);
-  color: var(--ink-2);
-}
-
-.patch-aspect-notes {
-  margin: 0.6rem 0 0;
-  padding: 0;
-  list-style: none;
-  font-size: var(--step--1);
-  color: var(--ink-2);
-}
-
-/* A patch row's estimate (EstimateMark): a dot and its 90% range on the shared −100 to +100
-   scale. Filled when clear, hollow grey otherwise; the ring keeps the dot off its line. */
-.estimate-mark,
-.scale-axis {
-  display: block;
-  width: 100%;
-  max-width: 260px;
-}
-
-.estimate-mark {
-  height: 22px;
-}
-
-.scale-axis {
-  height: 14px;
-  fill: var(--ink-3);
-  font-size: 10px;
-}
-
-.mark-zero {
-  stroke: var(--axis);
-  stroke-width: 1;
-}
-
-.mark-range {
-  stroke-width: 2;
-  stroke-linecap: butt;
-}
-
-.mark-open {
-  fill: none;
-  stroke-width: 2;
-  stroke-linecap: round;
-  stroke-linejoin: round;
-}
-
-.mark-up {
-  stroke: var(--up);
-}
-
-.mark-down {
-  stroke: var(--down);
-}
-
-.mark-unclear {
-  stroke: var(--ink-3);
-}
-
-circle.mark-up,
-circle.mark-down {
-  stroke: var(--page);
-  stroke-width: 2;
-}
-
-circle.mark-up {
-  fill: var(--up);
-}
-
-circle.mark-down {
-  fill: var(--down);
-}
-
-circle.mark-unclear {
-  fill: var(--page);
-  stroke-width: 2;
-}
-
-.mark-none {
-  fill: var(--ink-3);
-  font-size: 11px;
-}
-
-/* What negative reviews mention before and after (AspectShift): neutral ink, labels as page
-   text, one strip of dots per aspect. Rows whose change could be chance are faded. */
-.aspect-shift {
-  margin-top: 0.9rem;
-}
-
-.shift-figure {
-  margin: 0.4rem 0 0.3rem;
-  max-width: 40rem;
-}
-
-.shift-figure figcaption {
-  margin-top: 0.3rem;
-  font-size: var(--step--1);
-  color: var(--ink-3);
-}
-
-/* The strip's column can shrink to nothing (minmax(0, ...)): an SVG's default 300 px width would
-   otherwise push a phone's page sideways. */
-.shift-row {
-  display: grid;
-  grid-template-columns: minmax(7rem, 11rem) minmax(0, 1fr) 4rem;
-  align-items: center;
-  gap: 0.5rem;
-  font-size: var(--step--1);
-}
-
-.shift-label {
-  color: var(--ink);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.shift-change {
-  text-align: right;
-  color: var(--ink);
-  font-variant-numeric: tabular-nums;
-}
-
-.shift-strip {
-  display: block;
-  width: 100%;
-  min-width: 0;
-  overflow: visible;
-}
-
-.shift-ticks {
-  position: relative;
-  height: 1.1rem;
-}
-
-.shift-tick {
-  position: absolute;
-  top: 0;
-  transform: translateX(-50%);
-  font-size: 0.6875rem;
-  color: var(--ink-3);
-  font-variant-numeric: tabular-nums;
-}
-
-.shift-grid {
-  stroke: var(--hairline);
-}
-
-.shift-link {
-  stroke: var(--ink-2);
-  stroke-width: 2;
-}
-
-.shift-before {
-  fill: var(--page);
-  stroke: var(--ink-3);
-  stroke-width: 1.5;
-}
-
-.shift-after {
-  fill: var(--ink);
-}
-
-.shift-row[data-faded="true"] .shift-label,
-.shift-row[data-faded="true"] .shift-change {
-  color: var(--ink-3);
-}
-
-.shift-row[data-faded="true"] .shift-link {
-  stroke: var(--axis);
-}
-
-.shift-row[data-faded="true"] .shift-after {
-  fill: var(--ink-3);
-}
-
-@media (max-width: 40rem) {
-  .shift-row {
-    grid-template-columns: minmax(5.5rem, 7.5rem) minmax(0, 1fr) 3.25rem;
-  }
-
-  /* Long aspect names wrap onto two lines rather than being cut off. */
-  .shift-label {
-    white-space: normal;
-    line-height: 1.15;
-  }
-}
-
-/* The opened row's folded table of the exact numbers. */
-.aspect-shift .table-view {
-  margin: 0.5rem 0 0;
-}
-
-.aspect-shift .table-scroll {
-  max-height: none;
-}
-
-.aspect-shift caption {
-  caption-side: top;
-  text-align: left;
-  padding-bottom: 0.4rem;
-  color: var(--ink-3);
-}
-
-.aspect-shift td {
-  white-space: nowrap;
-}
-
-.aspect-shift tbody th {
-  font-weight: 400;
-  color: var(--ink-2);
-}
-
-/* The day readout: the value leads, the label follows. */
 
 .day-details {
   background: var(--surface);
@@ -1431,100 +1292,84 @@ table {
   }
 }
 
-/* Reports: the verdict first, then each verified claim under the explanation it is about; what the
-   verifier withheld folds at the bottom. */
-
-.patch-report {
-  margin: 0.6rem 0 0;
-}
-
-.report-header {
-  margin: 0.5rem 0 0;
-}
+/* Reports: what changed, since when and what came out around then; the rest opens on a click. */
 
 .report {
-  margin: 1.25rem 0 3rem;
+  margin-bottom: 3rem;
 }
 
-.report-meta {
+.report-where {
+  margin-bottom: 0.875rem;
   color: var(--ink-2);
-  margin: 0 0 1.5rem;
 }
 
-.report-basic {
-  max-width: 44rem;
-  margin: 0 0 1.5rem;
-  padding: 0.65rem 0.9rem;
-  border-left: 3px solid var(--axis);
-  background: var(--surface);
+.report-where a {
+  font-weight: 600;
+}
+
+/* The same title whether it is the page's or an answer's on the Ask page. */
+.answer .report-title {
+  max-width: 24ch;
+  font-size: clamp(2rem, 5vw, 3rem);
+  line-height: 1.1;
+  letter-spacing: -0.015em;
+  text-wrap: balance;
+}
+
+.report-columns {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 2.75rem 3.5rem;
+}
+
+.around-list,
+.also-list {
+  list-style: none;
+  margin: 1rem 0 0;
+  padding: 0;
+  display: grid;
+  gap: 0.75rem;
+}
+
+.around-list li {
+  display: grid;
+  grid-template-columns: 7.5rem minmax(0, 1fr);
+  gap: 0.75rem;
+}
+
+.around-day {
   color: var(--ink-2);
-  font-size: var(--step--1);
 }
 
-/* The verdict is always in words; its edge only repeats how sure they are. */
-.verdict {
-  max-width: 44rem;
-  margin: 0 0 2.25rem;
-  padding: 1.1rem 1.25rem 1.2rem;
-  background: var(--surface);
-  border: 1px solid var(--hairline);
-  border-left: 4px solid var(--axis);
-  border-radius: 6px;
+.around-title {
+  display: block;
+  overflow-wrap: anywhere;
 }
 
-.verdict-established,
-.verdict-likely {
-  border-left-color: var(--status-yes);
+.around-note {
+  margin-top: 1rem;
+  color: var(--ink-2);
 }
 
-.verdict-clear {
-  border-left-color: var(--status-open);
+.report-sure {
+  align-self: start;
+  padding: 1rem 1.25rem 1.125rem;
+  border-radius: 10px;
+  background: var(--status-open-wash);
 }
 
-.verdict h2 {
-  margin: 0;
-  font-size: var(--step-2);
-  line-height: 1.2;
+.report-sure p {
+  margin-top: 0.4rem;
 }
 
-.verdict-lede {
-  margin: 0.5rem 0 0;
-  font-size: var(--step-1);
-  line-height: 1.45;
-}
-
-.verdict-list {
-  margin: 1.1rem 0 0;
-}
-
-.verdict-list h3 {
-  margin: 0;
+.report-sure h2 {
+  color: var(--status-open);
   font-size: var(--step-0);
-}
-
-.verdict-list ul {
-  margin: 0.3rem 0 0;
-  padding: 0 0 0 1.2rem;
-}
-
-.verdict-list li + li {
-  margin-top: 0.3rem;
-}
-
-.report-summary {
-  max-width: 44rem;
-  margin: 0 0 2.25rem;
-  font-size: var(--step-1);
-  line-height: 1.5;
 }
 
 .report-claims {
   max-width: 44rem;
-  margin: 0 0 1.75rem;
-}
-
-.report-findings {
-  margin: 0 0 0.25rem;
+  margin: 1.5rem 0 0;
 }
 
 .report-claims h3 {
@@ -1559,54 +1404,21 @@ table {
   white-space: nowrap; /* "from 2,310 reviews" moves to the next line whole */
 }
 
-.claim-reworded {
-  display: block;
-  margin-top: 0.2rem;
-  color: var(--ink-2);
-  font-size: var(--step--1);
-}
-
 .report-withheld {
   max-width: 44rem;
-  margin: 2rem 0 0;
-  padding: 0.75rem 0 0;
-  border-top: 1px dashed var(--axis);
+  margin: 1.5rem 0 0;
   color: var(--ink-2);
   font-size: var(--step--1);
-}
-
-.report-withheld summary {
-  cursor: pointer;
 }
 
 .report-withheld ul {
-  margin: 0.5rem 0;
+  margin: 0.25rem 0 0;
   padding: 0 0 0 1.2rem;
 }
 
-.report-withheld p {
-  color: var(--ink-3);
-}
-
-.report-provenance {
-  max-width: 44rem;
-  margin: 2.5rem 0 0;
-  color: var(--ink-3);
-  font-size: var(--step--1);
-}
-
-@media (max-width: 640px) {
-  .verdict {
-    padding: 0.9rem 1rem 1rem;
-  }
-
-  .verdict h2 {
-    font-size: var(--step-1);
-  }
-
-  .verdict-lede,
-  .report-summary {
-    font-size: var(--step-0);
+@media (max-width: 52rem) {
+  .report-columns {
+    grid-template-columns: minmax(0, 1fr);
   }
 }
 

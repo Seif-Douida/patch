@@ -25,13 +25,11 @@ from typing import Any
 import pandas as pd
 
 from patchpulse.agent.bundle import Bundle, load_bundle
-from patchpulse.agent.gate import NOT_MENTIONED, Change
 from patchpulse.agent.graph import ReportRequest, run_recorded
 from patchpulse.agent.llm_cache import ReplayCache
 from patchpulse.agent.report import Claim
 from patchpulse.agent.router import ModelRouter
 from patchpulse.agent.tools import Tools, Trace
-from patchpulse.agent.verdict import CLEAR_LEVELS
 from patchpulse.agent.verifier import verify_claims
 from patchpulse.evals.arms import ARMS, Arm
 from patchpulse.evals.classification_suite import ClassificationScores, run_classification
@@ -128,25 +126,9 @@ def verifier_decisions(stored: StoredCase, bundle: Bundle) -> dict[str, str]:
     ]
     tools = Tools(bundle, Trace(run=record.trace.run))  # V2's re-runs, never recorded
     bomb = any(h.code == "H3" and h.status == "supported" for h in record.hypotheses)
-    # A run from before the verdicts has none: the gate alone decided then.
-    verdict = None if stored.report is None else stored.report.verdict
-    change = None
-    if verdict is not None:
-        change = Change(
-            verdict.before,
-            verdict.after,
-            confirmed=verdict.level in CLEAR_LEVELS,
-            mentioned=NOT_MENTIONED not in verdict.doubts,
-        )
-    verified = verify_claims(
-        claims,
-        record.trace,
-        tools,
-        bundle.causal,
-        review_bomb=bomb,
-        change=change,
-        established=verdict is None or verdict.level == "established",
-    )
+    # The gate isn't given the change: a report doesn't hold all it reads of it. Nothing depends on
+    # that while no report may name a cause (`names_causes`), since the gate blocks every claim.
+    verified = verify_claims(claims, record.trace, tools, bundle.causal, review_bomb=bomb)
     decisions = {c.claim_id: "reworded" if c.reworded else "shipped" for c in verified.claims}
     decisions |= {w.claim.claim_id: f"withheld:{w.rule}" for w in verified.withheld}
     return dict(sorted(decisions.items()))

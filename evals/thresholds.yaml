@@ -18,11 +18,9 @@ tolerances:
   macro_f1: -0.02
   unreplayed_cases: 0  # absolute: every case must replay from the pinned bundle
 
-# verdict_dates: what the verdict rules must give on the dates of evals/dates/ (ADR-031). Counts of
-# dates, main's for a PR. quiet, awards and late dates have no update, so a credit there is wrong.
-# The last two keep the rules from passing by never crediting anything.
+# verdict_dates: what the verdicts must give on the dates of evals/dates/ (ADR-031). Counts of dates,
+# main's for a PR. Nothing came out on the quiet, awards and late dates, so a clear change there must
+# stay rare. The last one keeps the rules from passing by never calling a change clear.
 verdict_dates:
-  wrong_established: {quiet: 0, awards: 0, late: 0}  # at most
-  wrong_likely: {quiet: 17, awards: 0, late: 1}  # at most: as measured on 25 Dec 2026
-  credited: 9  # at least, of 181 updates (measured: 10)
-  established: 2  # at least (measured: 3)
+  clear: {quiet: 412, awards: 77, late: 148}  # at most (measured on 26 Dec 2026: 404, 71, 142)
+  clear_updates: 30  # at least, of 181 updates (measured: 33)

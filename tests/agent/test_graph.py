@@ -43,7 +43,7 @@ from patchpulse.agent.graph import (
 )
 from patchpulse.agent.prompts import PROMPT_VERSION
 from patchpulse.agent.report import ModelUse, public_copy
-from patchpulse.agent.verdict import verdict_text
+from patchpulse.agent.verdict import LIMIT, verdict_text
 from patchpulse.labeling.taxonomy import NO_REASON
 
 
@@ -111,15 +111,31 @@ def test_a_review_bomb_keeps_the_patch_from_being_credited(tmp_path: Path) -> No
         "H1.gate_allows",
         "rejected",
         False,
-        "Established: the update caused it",
+        "Positive reviews fell from 80% to 60%",
     )
     assert outcome(bombed) == (
         "inconclusive",
         "H1.blocked.review_bomb",
         "supported",
         True,
-        "Likely the update",
+        "Positive reviews fell from 80% to 60%",
     )
+
+
+def test_a_report_on_the_site_names_no_cause(tmp_path: Path) -> None:
+    """The same draft, with the switch as the site has it (config/causal.yaml): nothing is
+    estimated, and the sentence that credits the patch is withheld."""
+    world = in_a_burst(World(tmp_path, Scripted()), bomb=False)
+    causal = replace(world.deps.bundle.causal, names_causes=False)
+    world.deps = replace(world.deps, bundle=replace(world.deps.bundle, causal=causal))
+
+    report = report_of(world.run(ReportRequest.for_bundle("p1", 7)))
+
+    assert not [c for c in report.claims if c.claim_type == "causal" or c.reworded]
+    assert ("c2", "V4") in [(w.claim.claim_id, w.rule) for w in report.withheld_claims]
+    assert {h.code: h.rule for h in report.hypotheses}["H1"] == "H1.no_estimate"
+    assert report.verdict is not None
+    assert (report.verdict.level, report.verdict.limit) == ("clear", LIMIT)
 
 
 def test_an_ask_report_scopes_then_runs(tmp_path: Path) -> None:

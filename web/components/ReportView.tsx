@@ -1,6 +1,12 @@
+import Link from "next/link";
+import type { ReactNode } from "react";
+
+import { WatchedTitle } from "@/components/HeaderTitle";
+import { LevelBar } from "@/components/LevelBar";
+import { MethodNote } from "@/components/MethodNote";
+import { aspectLabel } from "@/lib/aspects";
+import { dayName } from "@/lib/levelWords";
 import {
-  EXPLANATIONS,
-  VERDICT_QUESTIONS,
   basisLine,
   fileClaims,
   formatRange,
@@ -8,10 +14,10 @@ import {
   modelNames,
   supportLine,
   withheldLines,
-  withheldTotal,
 } from "@/lib/reports";
 import { formatDate } from "@/lib/series";
-import type { PublicReport, ReportClaim, Verdict } from "@/lib/types";
+import type { AspectModel, Patch, PublicReport, ReportClaim, Verdict } from "@/lib/types";
+import { answerLine, aroundWords, howSure, isClear, postUrl } from "@/lib/verdict";
 
 const DAY_MS = 86_400_000;
 
@@ -22,30 +28,81 @@ function cutNote(report: PublicReport): string {
   return `The data runs only to ${formatDate(report.data_ends)}, so this covers ${days} days. `;
 }
 
-function VerdictList({ title, lines }: { title: string; lines: string[] }) {
-  if (lines.length === 0) return null;
+/** What came out close to the change, and what being close is worth. */
+function AroundSection({ verdict, patches }: { verdict: Verdict; patches: readonly Patch[] }) {
+  if (verdict.around.length === 0 && verdict.around_note === null) return null;
   return (
-    <div className="verdict-list">
-      <h3>{title}</h3>
-      <ul>
-        {lines.map((line) => (
-          <li key={line}>{line}</li>
-        ))}
-      </ul>
-    </div>
+    <section aria-labelledby="around-title">
+      <h2 id="around-title">
+        {verdict.start_first ? "What came out around then" : "What came out in these days"}
+      </h2>
+      {verdict.around.length > 0 && (
+        <ul className="around-list">
+          {verdict.around.map((item) => {
+            const url = postUrl(patches, item.gid);
+            const words = item.title ?? (url ? "Read the post" : null);
+            return (
+              <li key={`${item.kind}-${item.day}`}>
+                <span className="around-day">{dayName(item.day)}</span>
+                <span>
+                  <strong>{aroundWords(item)}</strong>
+                  {words && (
+                    <span className="around-title">
+                      {url ? (
+                        <a href={url} rel="noopener noreferrer">
+                          {words}
+                        </a>
+                      ) : (
+                        words
+                      )}
+                    </span>
+                  )}
+                </span>
+              </li>
+            );
+          })}
+        </ul>
+      )}
+      {verdict.around_more > 0 && <p className="around-note">And {verdict.around_more} more.</p>}
+      {verdict.around_note && <p className="around-note">{verdict.around_note}</p>}
+    </section>
   );
 }
 
-/** What the report opens with: was it the update, and how sure are we? */
-function VerdictBlock({ verdict }: { verdict: Verdict }) {
-  const questions = VERDICT_QUESTIONS[verdict.level];
+/** The complaints that moved with the share: the bar is now, the line on it is before. */
+function ComplaintSection({ verdict }: { verdict: Verdict }) {
+  const { complaints, complaints_note: note } = verdict;
+  if (complaints.length === 0 && note === null) return null;
+  const grew = (verdict.after ?? 0) < (verdict.before ?? 0);
   return (
-    <section className={`verdict verdict-${verdict.level}`} aria-labelledby="verdict-title">
-      <h2 id="verdict-title">{verdict.title}</h2>
-      <p className="verdict-lede">{verdict.lede}</p>
-      <VerdictList title={questions.why} lines={verdict.reasons} />
-      <VerdictList title={questions.held} lines={verdict.held_back} />
-      <VerdictList title="What else was going on" lines={verdict.also} />
+    <section aria-labelledby="complaints-title">
+      <h2 id="complaints-title">
+        {complaints.length === 0
+          ? "What players complain about"
+          : grew
+            ? "Complaints that grew"
+            : "Complaints that shrank"}
+      </h2>
+      {complaints.length === 0 ? (
+        <p className="around-note">{note}</p>
+      ) : (
+        <>
+          <p className="bar-key">In every 100 reviews. The line on each bar is the two weeks before.</p>
+          <ul className="topic-bars">
+            {complaints.map(({ aspect, before, after }) => (
+              <li key={aspect}>
+                <span className="game-level-head">
+                  <span className="game-level-name">{aspectLabel(aspect)}</span>{" "}
+                  <span className="game-level-numbers">
+                    <strong>{Math.round(after)}</strong> <span>from {Math.round(before)}</span>
+                  </span>
+                </span>
+                <LevelBar now={after} usual={before} tone="negative" />
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
     </section>
   );
 }
@@ -60,100 +117,164 @@ function Claim({ claim }: { claim: ReportClaim }) {
       <span className="visually-hidden">Verified: </span>
       <span className="claim-text">{claim.text}</span>
       {support && <span className="claim-support"> {support}</span>}
-      {claim.reworded && (
-        <span className="claim-reworded">
-          Reworded by the verifier: the evidence doesn&apos;t support saying the patch caused this.
-        </span>
-      )}
     </li>
   );
 }
 
-function ClaimSection({ id, title, claims }: { id: string; title: string; claims: ReportClaim[] }) {
-  return (
-    <section className="report-claims" aria-labelledby={id}>
-      <h3 id={id}>{title}</h3>
-      <ul>
-        {claims.map((claim) => (
-          <Claim key={claim.claim_id} claim={claim} />
-        ))}
-      </ul>
-    </section>
-  );
-}
-
-function Provenance({ report }: { report: PublicReport }) {
+/** Each verified claim under its finding, and what the verifier withheld, as counts only. */
+function Claims({ report }: { report: PublicReport }) {
+  const { filed, unfiled } = fileClaims(report);
+  const groups = unfiled.length > 0 ? [...filed, { title: "Also found", claims: unfiled }] : filed;
+  const withheld = withheldLines(report.withheld);
   const models = modelNames(report);
   const written = !report.basic && models.length > 0;
-  const by = written ? `by ${joinWords(models)}` : "without a language model";
   return (
-    <p className="report-provenance">
-      Written {by}, from data version {report.data_version} with prompt version{" "}
-      {report.prompt_version}.
-    </p>
-  );
-}
-
-/**
- * A report: the verdict first, then each verified claim under the explanation it is about, and
- * what the verifier withheld, folded, as kinds and counts only. Used for patch reports and, from
- * the API, for Ask's answers. `verdict` is the last night's, which can be newer than the report
- * (they are rewritten a few a night); without it the report's own shows, and a report from before
- * the verdicts keeps its summary.
- */
-export function ReportView({
-  report,
-  verdict,
-}: {
-  report: PublicReport;
-  verdict?: Verdict | null;
-}) {
-  const { filed, unfiled } = fileClaims(report);
-  const withheld = withheldLines(report.withheld);
-  const days = report.horizon && !report.data_ends ? `The ${report.horizon} days from` : "From";
-  const shown = verdict ?? report.verdict;
-  return (
-    <article className="report">
-      {shown ? <VerdictBlock verdict={shown} /> : <p className="report-summary">{report.summary}</p>}
-
-      <h2 className="report-findings">What the numbers and reviews show</h2>
-      <p className="report-meta">
-        {days} {formatRange(report.window.start, report.window.end)}. {cutNote(report)}
+    <>
+      <p className="method-note">
+        {cutNote(report)}
+        {report.basic
+          ? "No language model answered when this report was due, so it gives the core numbers " +
+            "only. It is written again at the next update."
+          : "A language model wrote these sentences, and a program checked each one against the " +
+            "data before it was shown."}
       </p>
-
-      {report.basic && (
-        <p className="report-basic" role="note">
-          Written without the language model: none answered when this report was due, so it gives
-          the core numbers only. It is written again at the next update.
-        </p>
-      )}
-
-      {filed.map(({ code, claims }) => (
-        <ClaimSection
-          key={code}
-          id={`claims-${code}`}
-          title={EXPLANATIONS[code]}
-          claims={claims}
-        />
+      {groups.map(({ title, claims }) => (
+        <section key={title} className="report-claims">
+          <h3>{title}</h3>
+          <ul>
+            {claims.map((claim) => (
+              <Claim key={claim.claim_id} claim={claim} />
+            ))}
+          </ul>
+        </section>
       ))}
-      {unfiled.length > 0 && <ClaimSection id="claims-other" title="Also found" claims={unfiled} />}
-
       {withheld.length > 0 && (
-        <details className="report-withheld">
-          <summary>Withheld by the verifier ({withheldTotal(report.withheld)})</summary>
+        <div className="report-withheld">
+          <p>The check withheld:</p>
           <ul>
             {withheld.map((line) => (
               <li key={line}>{line}</li>
             ))}
           </ul>
-          <p>
-            The verifier checks every claim against the data before it is shown; these didn&apos;t
-            pass, and their wording isn&apos;t shown.
-          </p>
-        </details>
+        </div>
+      )}
+      <p className="method-note">
+        Written {written ? `by ${joinWords(models)}` : "without a language model"}, from data
+        version {report.data_version} with prompt version {report.prompt_version}.
+      </p>
+    </>
+  );
+}
+
+// Counted on 26 December 2026 on 7,358 ordinary days and 181 updates of our games (evals/dates/):
+// 5.5% and 18% are followed by a clear change.
+function Method({ model }: { model: AspectModel | null | undefined }) {
+  return (
+    <>
+      <p className="method-note">
+        We compare the positive reviews of these days with those of the two weeks before. A change
+        is clear from 5 points, and only when it is more than the game moves by itself in weeks
+        without an update. About 1 in 5 of the updates we checked is followed by a clear change,
+        and so is about 1 in 18 ordinary days.
+      </p>
+      <p className="method-note">
+        Steam Awards week isn&apos;t counted in the days before, because it lifts almost every
+        game. When something came out close to a change, we list it and say how often that happens
+        anyway.
+      </p>
+      <MethodNote model={model} />
+    </>
+  );
+}
+
+type Props = {
+  report: PublicReport;
+  verdict?: Verdict | null;
+  heading?: "h1" | "h2";
+  fallbackTitle?: string;
+  game?: { appid: number; name: string };
+  picture?: ReactNode;
+  patches?: readonly Patch[];
+  model?: AspectModel | null;
+};
+
+/**
+ * A report: what changed, since when, and what came out around then; the claims and the method
+ * open on a click. Used for updates' pages and, from the API, for Ask's answers. `verdict` is the
+ * last night's, which can be newer than the report (they are rewritten a few a night); without it
+ * the report's own shows, and a report from before the verdicts keeps its summary. `game` is for a
+ * page of its own: an answer already sits under its game.
+ */
+export function ReportView({
+  report,
+  verdict,
+  heading: Heading = "h2",
+  fallbackTitle = "What the reviews show",
+  game,
+  picture,
+  patches = [],
+  model,
+}: Props) {
+  const shown = verdict ?? report.verdict ?? null;
+  const clear = shown !== null && isClear(shown.level);
+  const title = <Heading className="report-title">{shown ? shown.title : fallbackTitle}</Heading>;
+  return (
+    <article className="answer-page report">
+      <header className="answer">
+        <p className="report-where">
+          {game && (
+            <>
+              <Link href={`/games/${game.appid}/`} prefetch={false}>
+                {game.name}
+              </Link>
+              {", "}
+            </>
+          )}
+          {formatRange(report.window.start, report.window.end)}
+        </p>
+        {game ? <WatchedTitle name={game.name}>{title}</WatchedTitle> : title}
+        <p className="answer-line">{shown ? answerLine(shown) : report.summary}</p>
+      </header>
+
+      {picture}
+
+      {clear && (
+        <div className="report-columns">
+          <AroundSection verdict={shown} patches={patches} />
+          <ComplaintSection verdict={shown} />
+          {shown.also.length > 0 && (
+            <section aria-labelledby="also-title">
+              <h2 id="also-title">What else we saw</h2>
+              <ul className="also-list">
+                {shown.also.map((line) => (
+                  <li key={line}>{line}</li>
+                ))}
+              </ul>
+            </section>
+          )}
+          <section className="report-sure" aria-labelledby="sure-title">
+            <h2 id="sure-title">How sure are we?</h2>
+            {howSure(shown).map((line) => (
+              <p key={line}>{line}</p>
+            ))}
+          </section>
+        </div>
       )}
 
-      <Provenance report={report} />
+      <section className="proof" aria-label="How we know">
+        <details>
+          <summary>What the numbers and reviews say</summary>
+          <div className="proof-body">
+            <Claims report={report} />
+          </div>
+        </details>
+        <details>
+          <summary>How we measured this</summary>
+          <div className="proof-body">
+            <Method model={model} />
+          </div>
+        </details>
+      </section>
     </article>
   );
 }

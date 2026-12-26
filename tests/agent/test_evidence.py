@@ -17,6 +17,7 @@ from agent_world import Scripted, World
 from patchpulse.agent.bundle import (
     AspectRow,
     BucketRow,
+    Bundle,
     DayRow,
     GameData,
     MentionRow,
@@ -145,6 +146,11 @@ def test_past_weeks_are_compared_with_two_ordinary_weeks_too() -> None:
     assert result["intervals"]["total"] == [round(now.total - half, 2), round(now.total + half, 2)]
 
 
+def a_start(day: date, offset: int, *, on_time: bool) -> Start:
+    """A fall that can only have started that day."""
+    return Start(day, offset, on_time, first=day, last=day, up=False)
+
+
 def test_the_evidence_says_when_the_change_started() -> None:
     """From the same days the report compares: the two ordinary weeks before, and the window."""
     game = autumn(update=date(2025, 10, 15))
@@ -158,8 +164,8 @@ def test_the_evidence_says_when_the_change_started() -> None:
     # Eight times the reviews at 95% in the awards week: not a change before the update.
     _, after_awards = evidence(autumn(factor=8, share=0.95))
 
-    assert on_the_day.start == Start(date(2025, 10, 15), 0, on_time=True)
-    assert late.start == Start(date(2025, 10, 23), 8, on_time=False)
+    assert on_the_day.start == a_start(date(2025, 10, 15), 0, on_time=True)
+    assert late.start == a_start(date(2025, 10, 23), 8, on_time=False)
     assert not change_in(late).on_time
     assert after_awards.start is not None
     assert after_awards.start.on_time
@@ -208,13 +214,60 @@ def test_the_evidence_holds_what_else_happened_around_the_update() -> None:
     assert not change_in(quiet).other_event
 
 
-def test_a_question_without_an_update_has_no_start_to_judge() -> None:
-    game = autumn(update=date(2025, 10, 15))
-    bundle = make_bundle(game)
-    scope = replace(bundle_scope(bundle, "u", 7), bundle_id=None, horizon=None, patch=None)
+def fallen(game: GameData, day: date) -> GameData:
+    """The game with 2 positive reviews in 10 from that day on, new and long-time players alike."""
+    days = (replace(d, positives=20) if d.date >= day else d for d in game.days)
+    buckets = (
+        replace(b, positives=round(b.totals / 5)) if b.date >= day else b for b in game.buckets
+    )
+    return replace(game, days=tuple(days), buckets=tuple(buckets))
+
+
+def test_a_question_about_some_days_is_dated_too() -> None:
+    """Without an update: the change is dated within the days compared, and what came out then is
+    listed."""
+    bundle = make_bundle(fallen(autumn(update=date(2025, 10, 18)), date(2025, 10, 18)))
+    window = (date(2025, 10, 15), date(2025, 10, 21))
+    before = (date(2025, 10, 1), date(2025, 10, 14))
+    scope = Scope(GAME, window, before, window[0], bundle_id=None, horizon=None, patch=None)
 
     found = core_evidence(Tools(bundle, Trace()), scope)
-    assert (found.start, found.mentions) == (None, None)
+
+    assert found.start == a_start(date(2025, 10, 18), 3, on_time=False)
+    assert found.estimate is None
+    assert found.around is not None
+    assert [(i["kind"], i["day"]) for i in found.around["items"]] == [("update", "2025-10-18")]
+
+
+def test_no_estimate_is_asked_for_while_no_report_may_name_a_cause() -> None:
+    bundle = make_bundle(autumn(update=date(2025, 10, 15)))
+    off = replace(bundle, causal=replace(bundle.causal, names_causes=False))
+
+    def tools_called(data: Bundle) -> list[str]:
+        trace = Trace()
+        core_evidence(Tools(data, trace), bundle_scope(data, "u", 7))
+        return [c.tool for c in trace.calls]
+
+    asked = tools_called(bundle)
+    assert "estimate_patch_effect" in asked
+    assert tools_called(off) == [t for t in asked if t != "estimate_patch_effect"]
+    assert {"usual_level", "came_out"} <= set(asked)
+
+
+def test_a_dated_change_lists_what_came_out_close_to_it() -> None:
+    """The 3 days before the first day it can have started on, to the day after the last; without a
+    date, the days of the window and the 3 before."""
+    game = autumn(update=date(2025, 10, 15))
+
+    _, dated = evidence(fallen(game, date(2025, 10, 17)), 14)
+    _, flat = evidence(game, 14)
+
+    assert dated.around is not None
+    assert dated.around["window"] == ["2025-10-14", "2025-10-18"]
+    assert flat.around is not None
+    assert flat.around["window"] == ["2025-10-12", "2025-10-28"]
+    assert dated.usual is not None
+    assert dated.usual["level"] == 70
 
 
 def test_a_recorded_baseline_call_reruns_identically() -> None:

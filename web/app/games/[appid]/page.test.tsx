@@ -2,41 +2,52 @@ import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
-import { cleanup, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-// The charts need a browser layout engine (recharts measures its container); this test is about
-// the page's data, so they render nothing here.
-vi.mock("@/components/GameCharts", () => ({ GameCharts: () => null }));
+import { reviewDays } from "@/lib/level.fixture";
+import { addDays } from "@/lib/series";
+import type { AspectModel, AspectSeries, DayPoint } from "@/lib/types";
 
-// Site data from a night without a model (aspect fields null) and with no reports yet.
-function siteData(schema: number): string {
+// The charts need a browser layout engine (recharts measures its container); these tests are about
+// the page's data, so they only leave a mark here.
+vi.mock("@/components/GameCharts", () => ({ GameCharts: () => <p>The daily charts</p> }));
+
+const END = "2026-12-23";
+const MODEL: AspectModel = {
+  family: "s0",
+  version: "20261223T000000Z",
+  test_macro_f1: 0.7,
+  aspect_f1: { performance: 0.85, developer_trust: 0.6, access_drm: 0.41 },
+};
+
+function topics(share: number[]): AspectSeries {
+  return {
+    codes: ["performance", "developer_trust", "access_drm"],
+    days: Array.from({ length: 400 }, (_, i) => ({
+      date: addDays(END, i - 399),
+      scored: [100, 100],
+      neg: share,
+      pos: [0, 0, 0],
+    })),
+  };
+}
+
+type Data = { series?: DayPoint[]; aspects?: AspectSeries | null; model?: AspectModel | null };
+
+function siteData(schema: number, { series = [], aspects = null, model = null }: Data): string {
   const dir = mkdtempSync(path.join(tmpdir(), "site-data-"));
   const header = {
     schema_version: schema,
     data_version: 7,
-    generated_at: "2026-10-14T03:30:00Z",
+    generated_at: "2026-12-23T03:30:00Z",
     attribution: "Data from Steam",
   };
-  const summary = {
-    appid: 900001,
-    name: "Example Arena (sample data)",
-    genres: ["Action"],
-    first_date: "2026-10-12",
-    last_date: "2026-10-13",
-    latest: { days: 30, to: "2026-10-13", n: 4, share: 0.75 },
-    top_complaint_30d: null,
-  };
+  const game = { appid: 900001, name: "Example Arena (sample data)", genres: ["Action"] };
   const causal = { default_method: "its", effects_version: "e2", benchmark_report: null };
   writeFileSync(
     path.join(dir, "index.json"),
-    JSON.stringify({
-      ...header,
-      games: [summary],
-      aspect_model: null,
-      causal,
-      reports: 0,
-    }),
+    JSON.stringify({ ...header, games: [game], aspect_model: model, causal, reports: 0 }),
   );
   const post = {
     date: "2026-10-12",
@@ -50,16 +61,25 @@ function siteData(schema: number): string {
     path.join(dir, "games", "900001.json"),
     JSON.stringify({
       ...header,
-      appid: 900001,
-      name: summary.name,
-      genres: summary.genres,
-      series: [],
+      ...game,
+      series,
       patches: [{ ...post, effect: null, report: null }],
-      aspects: null,
+      aspects,
     }),
   );
   return dir;
 }
+
+async function renderGame(schema: number, data: Data) {
+  vi.stubEnv("SITE_DATA_DIR", siteData(schema, data));
+  vi.resetModules(); // the data folder is read when lib/data loads
+  const { default: GamePage } = await import("./page");
+  return render(await GamePage({ params: Promise.resolve({ appid: "900001" }) }));
+}
+
+const FELL = reviewDays(END, 500, (back, date) =>
+  date >= "2026-11-23" && date <= "2026-11-30" ? 95 : back < 30 ? 45 : 77,
+);
 
 describe("GamePage", () => {
   afterEach(() => {
@@ -67,19 +87,78 @@ describe("GamePage", () => {
     vi.unstubAllEnvs();
   });
 
-  it("game_page_renders_without_aspects", async () => {
+  it("the_title_names_the_game_and_its_level", async () => {
+    await renderGame(5, { series: FELL });
+    expect(screen.getByRole("heading", { level: 1 }).textContent).toBe(
+      "Example Arena (sample data): Far below its usual level",
+    );
+    expect(
+      screen.getByText(
+        "45% of the reviews recommend the game over the last 30 days. In a typical month it is " +
+          "77%. Steam Awards week made it look better: 57% with that week counted.",
+      ),
+    ).toBeTruthy();
+    expect(screen.getByRole("heading", { level: 2, name: "The last four months" })).toBeTruthy();
+  });
+
+  it("topics_stand_against_their_typical_month", async () => {
+    await renderGame(5, { series: FELL, aspects: topics([20, 56, 70]), model: MODEL });
+    const title = "Negative reviews often mention developer trust, about as much as in a typical month";
+    const section = screen.getByRole("heading", { level: 2, name: title }).closest("section");
+    if (!section) throw new Error("no topics section");
+    // Access and DRM is mentioned more, but the model finds it poorly.
+    expect(within(section).getAllByRole("listitem").map((li) => li.textContent)).toEqual([
+      "Developer trust 56% usually 56%",
+      "Performance 20% usually 20%",
+    ]);
+  });
+
+  it("renders_without_topics_or_reviews", async () => {
     for (const schema of [4, 5]) {
-      vi.stubEnv("SITE_DATA_DIR", siteData(schema));
-      vi.resetModules(); // the data folder is read when lib/data loads
-      const { default: GamePage } = await import("./page");
-
-      render(await GamePage({ params: Promise.resolve({ appid: "900001" }) }));
-
+      await renderGame(schema, {});
       expect(screen.getByRole("heading", { level: 1 }).textContent).toBe(
-        "Example Arena (sample data)",
+        "Example Arena (sample data): Too few reviews to tell",
       );
-      expect(screen.getByRole("heading", { level: 2, name: "Patches" })).toBeTruthy();
+      expect(screen.getByText("No reviews in the last 30 days.")).toBeTruthy();
+      expect(screen.queryByText(/Negative reviews mention/)).toBeNull();
+      expect(screen.getByRole("heading", { level: 2, name: "What the reviews did after each update" })).toBeTruthy();
       cleanup();
     }
+  });
+
+  it("the_proof_is_one_click_away", async () => {
+    await renderGame(5, { series: FELL, aspects: topics([20, 56, 70]), model: MODEL });
+    expect(screen.queryByText("The daily charts")).toBeNull(); // drawn only once it's opened
+    const summary = screen.getByText("See it day by day, with sales and every topic");
+    const details = summary.closest("details");
+    if (!details) throw new Error("no details element");
+    details.open = true;
+    fireEvent(details, new Event("toggle"));
+    expect(screen.getByText("The daily charts")).toBeTruthy();
+
+    const numbers = screen.getByText("Where do the numbers come from?").closest("details");
+    expect(numbers?.open).toBe(false);
+    // Reviews are collected from a first day on, not since every game's launch.
+    expect(numbers?.textContent).toMatch(/^Where.*every Steam review of the game since 11 Aug 2025,/);
+    expect(numbers?.textContent).toContain("macro-F1 0.70");
+    expect(numbers?.textContent).toContain(
+      "Fun and enjoyment is left out of the topics: it doesn't say what is wrong. " +
+        "So are the ones the model finds poorly (Access and DRM).",
+    );
+  });
+
+  it("nothing_above_the_patches_uses_a_method_word", async () => {
+    const { container } = await renderGame(5, {
+      series: FELL,
+      aspects: topics([20, 56, 70]),
+      model: MODEL,
+    });
+    const parts = [...container.querySelectorAll(".answer, .picture, .topics")];
+    expect(parts).toHaveLength(3);
+    const above = parts
+      .map((part) => part.textContent)
+      .join(" ");
+    expect(above).not.toMatch(/F1|90% range|estimate|interval|caus|patch/i);
+    expect(above.split(/\s+/).length).toBeLessThanOrEqual(150);
   });
 });

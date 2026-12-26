@@ -1,10 +1,9 @@
 """app.report, the agent's stored reports, and which reports are due (design D6 and D10, spec
 §10.8).
 
-One report per patch bundle and horizon: the 7-day one once its 7 days have ended, the 14-day one
-when Phase 4 allows and completes it. A horizon counts once Phase 4 has stored its estimate rows
-(the effects stage writes them only for allowed, complete horizons), so the report never runs
-ahead of its estimate.
+One report per patch bundle and horizon: the 7-day one once its 7 days have ended, and the 14-day
+one once its 14 have, when no other update came out in them. While reports may name a cause
+(`names_causes`), a horizon also waits for its estimate rows, so no report runs ahead of them.
 
 A report is redone only when its evidence changes, never to get new wording: its fingerprint
 covers the core tool results for its window (not the game overview, whose totals move every
@@ -25,10 +24,11 @@ from sqlalchemy import Connection, func, insert, select
 
 from patchpulse.agent.bundle import Bundle
 from patchpulse.agent.evidence import HORIZONS, bundle_scope, core_evidence
-from patchpulse.agent.gate import CLEAR_PTS, NO_ESTIMATE, PLACEBO_P
+from patchpulse.agent.gate import CLEAR_PTS, PLACEBO_P
 from patchpulse.agent.prompts import PROMPT_VERSION
 from patchpulse.agent.report import Report, public_copy
 from patchpulse.agent.rules import (
+    DATED_DAYS,
     H1_NULL_BAND_PTS,
     H2_NEW_PLAYERS_PTS,
     H3_RISE_PTS,
@@ -41,6 +41,7 @@ from patchpulse.agent.rules import (
 )
 from patchpulse.agent.tools import Tools, Trace
 from patchpulse.agent.verdict import VERDICT_VERSION, Verdict, decide_verdict
+from patchpulse.causal.bundles import LONG_HORIZON
 from patchpulse.causal.estimate import fingerprint as evidence_fingerprint
 from patchpulse.db import tables
 
@@ -56,6 +57,7 @@ _THRESHOLDS = (
     MIN_MENTION_REVIEWS,
     PLACEBO_P,
     CLEAR_PTS,
+    DATED_DAYS,
 )
 
 Key = tuple[str, int]
@@ -127,6 +129,7 @@ def report_inputs(
             bundle.causal.spike_causal_ok,
             bundle.causal.close_causal_ok,
             bundle.causal.awards_causal_ok,
+            bundle.causal.names_causes,
         ),
         thresholds=_THRESHOLDS,
         prompt_version=prompt_version,
@@ -147,34 +150,38 @@ def report_fingerprint(inputs: ReportInputs) -> str:
     )
 
 
-def bundle_verdicts(bundle: Bundle) -> dict[str, Verdict]:
+def bundle_verdicts(bundle: Bundle, *, only: str | None = None) -> dict[str, Verdict]:
     """Every update's verdict from tonight's data, at the horizon of the report the site shows
-    (`shown_reports`), whether that report is written, older or missing."""
+    (`shown_reports`), whether that report is written, older or missing. With `only`, that bundle's
+    alone."""
     tools = Tools(bundle, Trace(run="verdicts"))  # one for all: it sums a game's days once
     verdicts: dict[str, Verdict] = {}
-    longest_first = sorted(_candidates(bundle), key=lambda c: (c[0], -c[1]))
-    for bundle_id, horizon, _ in longest_first:
-        if bundle_id in verdicts and _has_estimate(verdicts[bundle_id]):
+    longest = {bundle_id: horizon for bundle_id, horizon, _ in sorted(_candidates(bundle))}
+    for bundle_id, horizon in longest.items():
+        if only is not None and bundle_id != only:
             continue
         scope = bundle_scope(bundle, bundle_id, horizon)
         evidence = core_evidence(tools, scope)
-        hypotheses = decide(evidence, bundle.causal)
-        found = decide_verdict(evidence, hypotheses, bundle.causal, scope)
-        if bundle_id not in verdicts or _has_estimate(found):
-            verdicts[bundle_id] = found
+        verdicts[bundle_id] = decide_verdict(evidence, decide(evidence, bundle.causal), scope)
         tools.trace.calls.clear()
     return verdicts
 
 
-def _has_estimate(verdict: Verdict | None) -> bool:
-    """Whether the verdict had an estimate to read; a report from before ADR-030 doesn't say, and
-    counts as having one."""
-    return verdict is None or NO_ESTIMATE not in verdict.doubts
+def horizons_of(start: date, others: Collection[date], last_day: date) -> list[int]:
+    """The horizons whose days are over, for an update group that starts on `start`: 14 days only
+    when none of the game's other groups starts in them (causal/bundles.py)."""
+    alone = not any(0 < (day - start).days < LONG_HORIZON for day in others)
+    return [
+        h
+        for h in HORIZONS
+        if start + timedelta(days=h - 1) <= last_day and (h < LONG_HORIZON or alone)
+    ]
 
 
 def _candidates(bundle: Bundle) -> list[tuple[str, int, date]]:
-    """(bundle id, horizon, the window's last day) for every horizon with estimate rows."""
+    """(bundle id, horizon, the window's last day) for every horizon a report is due at."""
     found: list[tuple[str, int, date]] = []
+    last_day = max((g.days[-1].date for g in bundle.games if g.days), default=date.min)
     for game in bundle.games:
         starts: dict[str, date] = {}
         for patch in game.patches:
@@ -183,8 +190,8 @@ def _candidates(bundle: Bundle) -> list[tuple[str, int, date]]:
                 starts[patch.bundle_id] = patch.day if known is None else min(known, patch.day)
         estimated = {(e.bundle_id, e.horizon) for e in game.estimates}
         for bundle_id, start in starts.items():
-            for horizon in HORIZONS:
-                if (bundle_id, horizon) in estimated:
+            for horizon in horizons_of(start, starts.values(), last_day):
+                if (bundle_id, horizon) in estimated or not bundle.causal.names_causes:
                     found.append((bundle_id, horizon, start + timedelta(days=horizon - 1)))
     return found
 
@@ -211,19 +218,14 @@ def shown_reports(
     stored: Mapping[Key, StoredReport], current: Collection[str] | None = None
 ) -> dict[str, StoredReport]:
     """The report the site and the API show for each bundle: the 14-day one once it exists, the
-    7-day one until then, and still the 7-day one when only its days could be estimated (both stay
-    stored). With `current`, only those bundles' (tonight's)."""
+    7-day one until then (both stay stored). With `current`, only those bundles' (tonight's)."""
     shown: dict[str, StoredReport] = {}
     for (bundle_id, _), row in sorted(stored.items()):
         if current is not None and bundle_id not in current:
             continue
-        if bundle_id not in shown or _rank(row) > _rank(shown[bundle_id]):
+        if bundle_id not in shown or row.horizon > shown[bundle_id].horizon:
             shown[bundle_id] = row
     return shown
-
-
-def _rank(row: StoredReport) -> tuple[bool, int]:
-    return _has_estimate(row.report.verdict), row.horizon
 
 
 def _latest(*where: Any) -> Any:

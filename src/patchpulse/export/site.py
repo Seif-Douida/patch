@@ -17,29 +17,33 @@ Files (paths relative to the site's data folder):
   report files there are.
 * `games/{appid}.json`: the same header fields plus `appid`, `name`, `genres`, `series` (one
   point per day: `date`, `n`, `pos`, `share`, `lo`, `hi`, `sale`, `discount`), `patches`
-  (`date`, `title`, `url`, `type`, `treatment`, `effect`, `report`, `verdict`) and `aspects`:
-  `codes` (the taxonomy, in order) and `days`, one per day with scored reviews: `date`, `scored`
-  ([negative, positive] reviews scored), `neg` and `pos` (per aspect, in `codes` order, how many
-  of them mention it) and `none` (schema 5: [negative, positive] scored reviews that mention no
-  aspect).
+  (`date`, `title`, `url`, `type`, `treatment`, `effect`, `bundle`, `report`, `verdict`) and
+  `aspects`: `codes` (the taxonomy, in order) and `days`, one per day with scored reviews: `date`,
+  `scored` ([negative, positive] reviews scored), `neg` and `pos` (per aspect, in `codes` order,
+  how many of them mention it) and `none` (schema 5: [negative, positive] scored reviews that
+  mention no aspect).
 * `reports/{bundle_id}.json` (schema 4): the same header fields plus `report`, the public copy of
   the bundle's report (agent/report.py `public_copy`: no quote spans, no review ids, withheld
   claims as counts per rule): the 14-day report once it exists, the 7-day one until then. Only
   reports a patch links to are written. `verdict` (schema 6) is tonight's verdict on the bundle
   (agent/verdict.py), which the page shows even when the stored report is older; null when
-  neither tonight's data nor the report has one. An older report's claims that the update caused
-  something are left out unless the verdict is "established".
+  neither tonight's data nor the report has one. An older report's claims about what the update
+  did are left out: reports name no cause.
 
-A patch's `effect` (schema 3) is null unless it's a treatment candidate. Otherwise it's its
-bundle's (patches within 7 days of the first are estimated together): `start`, the bundle's first
-day, and `horizons`, one per horizon (7 and 14 days): `days`, `ends` (the window's last day), the
+While no report may name a cause (`names_causes` in config/causal.yaml), every patch's `effect`
+and the index's `causal` are null. Otherwise a patch's `effect` (schema 3) is null unless it's a
+treatment candidate, and then its bundle's (patches within 7 days of the first are estimated
+together): `start`, the bundle's first day, and `horizons`, one per horizon (7 and 14 days):
+`days`, `ends` (the window's last day), the
 estimated effect on the positive share in percentage points (`effect`, `lo90`, `hi90`, `method`,
 `flags`) as estimate_patch_effect serves it (the default method, or the other one with the
 default's reason where the default has no range), and `reason` when there's no estimate:
 `window_not_complete`, `another_patch_within_14_days` (14 days only), `not_estimated_yet` (the
 effects stage hasn't reached it), or the estimator's own words.
 
-A patch's `report` (schema 4) is its bundle's id when that bundle has a report, else null.
+A patch's `bundle` (schema 6) is its bundle's id: patches with the same one are one update, and
+share a report and a verdict. Null for a post that isn't a treatment candidate. Its `report`
+(schema 4) is that id when the bundle has a report, else null.
 A patch's `verdict` (schema 6) is its bundle's `level`, `title`, `lede`, `before` and `after`, else
 null: the same as the report's file.
 
@@ -323,14 +327,12 @@ def _effect_blocks(
     return blocks
 
 
-def _shown_copy(report: Report, verdict: Verdict | None) -> dict[str, Any]:
-    """The report's public copy, under tonight's verdict. A stored report can be older than the
-    verdict (they are rewritten a few a night), so a claim that the update caused something shows
-    only under a verdict that says so."""
+def _shown_copy(report: Report) -> dict[str, Any]:
+    """The report's public copy without its claims about the update's effect. Reports name no cause
+    since December 2026, and they are rewritten a few a night, so a stored one can still hold some
+    (`reworded`: an effect stated with a doubt)."""
     copy = public_copy(report)
-    if verdict is None or verdict.level == "established":
-        return copy
-    claims = [c for c in copy["claims"] if c["claim_type"] != "causal" or c["reworded"]]
+    claims = [c for c in copy["claims"] if c["claim_type"] != "causal" and not c["reworded"]]
     kept = {c["claim_id"] for c in claims}
     findings = [
         {**f, "claim_ids": ids}
@@ -399,7 +401,7 @@ def shape_site_export(
             files[f"reports/{bundle_id}.json"] = _dump(
                 {
                     **header,
-                    "report": _shown_copy(available[bundle_id], verdict),
+                    "report": _shown_copy(available[bundle_id]),
                     "verdict": verdict.model_dump(mode="json") if verdict else None,
                 }
             )
@@ -447,6 +449,7 @@ def shape_site_export(
                         "type": p.patch_type,
                         "treatment": p.is_treatment_candidate,
                         "effect": blocks.get(p.patch_id),
+                        "bundle": bundle_of.get(p.patch_id),
                         "report": linked.get(p.patch_id),
                         "verdict": judged.get(p.patch_id),
                     }
@@ -522,9 +525,12 @@ def _aspect_days(connection: Connection) -> list[AspectDayRow]:
     ]
 
 
-def _effects(connection: Connection, config_path: Path) -> Effects:
-    """The stored positive-share estimates, served as estimate_patch_effect serves them."""
+def _effects(connection: Connection, config_path: Path) -> Effects | None:
+    """The stored positive-share estimates, served as estimate_patch_effect serves them; None while
+    no report may name a cause, since nothing refreshes them then."""
     config = read_causal_config(config_path)
+    if not config.names_causes:
+        return None
     stored = latest_estimates(
         connection,
         outcome=POSITIVE_SHARE,

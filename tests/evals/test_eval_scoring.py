@@ -75,26 +75,22 @@ def test_h5_supported_is_no_change_and_nothing_supported_is_undetermined() -> No
 
 
 @pytest.mark.parametrize(
-    ("level", "named", "expected"),
+    ("level", "marks", "expected"),
     [
-        ("established", (), "patch"),
-        ("likely", ("review_bomb",), "patch"),  # the title credits the update
-        ("clear", ("review_bomb", "sale"), "platform_policy"),
-        ("clear", ("awards_week", "who_reviewed", "sale"), "awards_week"),
-        ("clear", ("who_reviewed",), "audience_shift"),
-        ("clear", ("free_days", "who_reviewed"), "undetermined"),  # two causes in the title
-        ("clear", ("review_bomb", "new_price"), "platform_policy"),
-        ("clear", ("sale",), "undetermined"),  # said to run at the time, never to be the cause
-        ("clear", (), "undetermined"),
+        ("clear", ("review_bomb", "awards_week"), "platform_policy"),
+        ("clear", ("awards_week", "who_reviewed"), "awards_week"),
+        ("back", ("who_reviewed",), "audience_shift"),
+        ("clear", (), "undetermined"),  # an update came out close to it, and that is all we say
+        ("back", (), "undetermined"),
         ("none", (), "no_change"),
         ("no_data", (), "undetermined"),
     ],
 )
-def test_the_verdicts_title_names_the_cause(
-    level: Level, named: tuple[str, ...], expected: str
+def test_what_marks_a_change_is_its_category(
+    level: Level, marks: tuple[str, ...], expected: str
 ) -> None:
-    # Whatever the explanations say: H2 is supported here, and the title decides.
-    verdict = sample_verdict(level).model_copy(update={"named": list(named)})
+    # Whatever the explanations say: H2 is supported here, and the verdict decides.
+    verdict = sample_verdict(level).model_copy(update={"marks": list(marks)})
     result = report(hypotheses(("H2",))).model_copy(update={"verdict": verdict})
 
     assert predicted_category(result, Trace(calls=[aspects_call(6.0, 4.0)])) == expected
@@ -103,14 +99,14 @@ def test_the_verdicts_title_names_the_cause(
 def test_alarms_on_controls_read_the_verdict() -> None:
     control = incident("no_change", direction="none")
 
-    def alarms(level: Level, *named: str) -> tuple[bool, bool]:
-        verdict = sample_verdict(level).model_copy(update={"named": list(named)})
+    def alarms(level: Level, *marks: str) -> tuple[bool, bool]:
+        verdict = sample_verdict(level).model_copy(update={"marks": list(marks)})
         result = report(hypotheses(("H4",))).model_copy(update={"verdict": verdict})
         score = score_case(control, record(result))
         return score.cause_alarm, score.change_alarm
 
     assert alarms("none") == (False, False)  # H4 alone no longer blames anything
-    assert alarms("likely") == (True, True)
+    assert alarms("back") == (False, True)
     assert alarms("clear", "who_reviewed") == (True, True)
     assert alarms("clear") == (False, True)
 

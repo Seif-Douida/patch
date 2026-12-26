@@ -1,50 +1,70 @@
-"""The verdict a report opens with (ADR-030): one of four levels, set by fixed rules, in fixed
-words."""
+"""The verdict a report opens with: what changed, since when and what came out around then, set by
+fixed rules, in fixed words, with no cause named."""
 
 from __future__ import annotations
 
 import itertools
+import re
 from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta
 from typing import Any
 
 import pytest
 from agent_fixtures import make_bundle, sample_report
-from rule_fixtures import CONFIG, RISEN, mentions, period, row, shares, split
+from rule_fixtures import CONFIG, RISEN, mentions, period, shares, split, topic
 
-from patchpulse.agent.bundle import Bundle
+from patchpulse.agent import verdict as module
 from patchpulse.agent.evidence import Scope, bundle_scope, core_evidence
 from patchpulse.agent.gate import CLEAR_PTS
 from patchpulse.agent.rules import CoreEvidence, change_in, decide
 from patchpulse.agent.store import (
     StoredReport,
     bundle_verdicts,
+    horizons_of,
     report_fingerprint,
     report_inputs,
     shown_reports,
 )
 from patchpulse.agent.timing import Start
 from patchpulse.agent.tools import Tools, Trace
-from patchpulse.agent.verdict import Verdict, decide_verdict, verdict_text
+from patchpulse.agent.verdict import LIMIT, Verdict, decide_verdict, verdict_text
 from patchpulse.agent.verifier import CAUSAL_LEXICON
-from patchpulse.causal.config import CausalConfig
+from patchpulse.labeling.taxonomy import ASPECTS
 
 START = date(2026, 10, 20)
-UPDATE = Scope(
+BUNDLE = make_bundle()
+UPDATE = replace(
+    bundle_scope(BUNDLE, "p1", 7),
     appid=1,
     window=(START, date(2026, 10, 26)),
     baseline=(date(2026, 10, 6), date(2026, 10, 19)),
     start=START,
-    bundle_id="p1",
-    horizon=7,
-    patch=None,
 )
-QUESTION = replace(UPDATE, bundle_id=None, horizon=None)
-BURST = ("volume_spike",)
+UPDATE = replace(UPDATE, patch=replace(UPDATE.patch, day=START)) if UPDATE.patch else UPDATE
+QUESTION = replace(UPDATE, bundle_id=None, horizon=None, patch=None)
 
 
-def share(value: float | None, **counts: int) -> dict[str, Any]:
-    return period(200, 40, share=value, **counts)
+def share(value: float | None, reviews: int = 200, **counts: int) -> dict[str, Any]:
+    return period(reviews, 40, share=value, **counts)
+
+
+def start(first: int, last: int, best: int | None = None, *, up: bool = False) -> Start:
+    """A start on the update's day plus `best`, between two others."""
+    best = first if best is None else best
+    day = {n: START + timedelta(days=n) for n in (first, best, last)}
+    return Start(day[best], best, on_time=True, first=day[first], last=day[last], up=up)
+
+
+def around(*items: dict[str, Any], often: float | None = 30.0, days: int = 365) -> dict[str, Any]:
+    return {
+        "window": ["2026-10-17", "2026-10-21"],
+        "items": [item | {"kind": item["kind"], "day": item["day"]} for item in items],
+        "often_pct": often if items else None,
+        "often_days": days,
+    }
+
+
+NEW_UPDATE = {"kind": "update", "day": "2026-10-20", "title": "Patch 1.2", "gid": "1"}
 
 
 def moved(
@@ -52,18 +72,15 @@ def moved(
     after: float = 65.0,
     *,
     confirmed: bool | None = True,
-    effect: tuple[float, float] | None = (-25.0, -10.0),
-    flags: tuple[str, ...] = BURST,
+    usual: int | None = 84,
     weeks: int = 20,
     **changes: Any,
 ) -> CoreEvidence:
-    """An update whose share fell from 85% to 65% in a burst of reviews that mention it, with an
-    estimate that agrees."""
+    """An update whose share fell from 85% to 65% on its day."""
     total = after - before
     near = {True: (total - 2, total + 2), False: (-40.0, 40.0), None: (None, None)}[confirmed]
-    lo, hi = effect or (None, None)
     evidence = CoreEvidence(
-        estimate=None if effect is None else row(lo, hi, flags=flags),
+        estimate=None,
         window=share(after),
         baseline=share(before),
         near_start=period(150, 30),
@@ -73,527 +90,373 @@ def moved(
             "compared_with": {"weeks": weeks, "quiet": True},
         },
         mentions=mentions(8.0, 34.0),
+        start=start(0, 0, up=after > before),
+        usual={"level": usual, "months": 12},
+        around=around(NEW_UPDATE),
     )
     return replace(evidence, **changes)
 
 
-def verdict(
-    evidence: CoreEvidence, config: CausalConfig = CONFIG, scope: Scope = UPDATE
-) -> Verdict:
-    return decide_verdict(evidence, decide(evidence, config), config, scope)
+def verdict(evidence: CoreEvidence, scope: Scope = UPDATE) -> Verdict:
+    return decide_verdict(evidence, decide(evidence, CONFIG), scope)
 
 
-def test_a_clean_effect_on_a_clear_change_is_established() -> None:
+# The level.
+
+
+def test_a_clear_change_is_its_own_title() -> None:
     found = verdict(moved())
-    assert (found.level, found.doubts, found.named) == ("established", [], [])
-    assert (found.before, found.after) == (85, 65)
-    assert found.title == "Established: the update caused it"
-    assert found.lede.startswith(
-        "Positive reviews fell from 85% to 65% in the 7 days from the update of 20 October 2026"
+
+    assert (found.level, found.before, found.after, found.usual) == ("clear", 85, 65, 84)
+    assert found.title == "Positive reviews fell from 85% to 65%"
+    assert found.lede == (
+        "Positive reviews fell from 85% to 65% in the 7 days from the update of 20 October 2026."
     )
-    assert any("in a burst" in line for line in found.reasons)
-    assert "34% of negative reviews mention an update, against 8% before." in found.reasons
-    assert found.held_back == ["Other news of those days could have played a part."]
-
-
-@pytest.mark.parametrize(
-    ("counted", "words"),
-    [
-        (
-            mentions(18.0, 2.0),
-            "Negative reviews don't mention an update more than before: 2%, against 18%.",
-        ),
-        (
-            mentions(14.0, 22.0),
-            "More negative reviews mention an update than before, but not enough to be sure: "
-            "22%, against 14%.",
-        ),
-        (
-            mentions(0.0, 40.0, reviews=(200, 29)),
-            "There are too few negative reviews to check whether they mention the update.",
-        ),
-        (
-            {"error": "3 of the days compared have no count of mentions yet"},
-            "We haven't counted yet how many of these reviews mention an update.",
-        ),
-        (None, "We haven't counted yet how many of these reviews mention an update."),
-    ],
-    ids=["fewer", "a few more", "too few reviews", "not counted", "no counts at all"],
-)
-def test_established_also_needs_the_reviews_to_say_it(
-    counted: dict[str, Any] | None, words: str
-) -> None:
-    """ADR-030: of 7,358 dates without an update, the 10 wrongly called established all had
-    reviews that didn't mention an update more than before."""
-    found = verdict(moved(mentions=counted))
-    assert (found.level, found.title) == ("likely", "Likely the update")
-    assert found.doubts == ["not_mentioned"]
-    assert found.held_back == [words]
-
-
-def test_a_rise_is_judged_by_its_positive_reviews() -> None:
-    quiet, loud = mentions(8.0, 9.0)["negative"], mentions(8.0, 34.0)["positive"]
-    risen = moved(60.0, 80.0, effect=(8.0, 25.0), mentions={"negative": quiet, "positive": loud})
-    found = verdict(risen)
-    assert found.level == "established"
-    assert "34% of positive reviews mention an update, against 8% before." in found.reasons
-
-
-def test_reviews_that_mention_an_update_credit_nothing_by_themselves() -> None:
-    """Tested and dropped: it adds 3 real updates and 13 wrong dates."""
-    assert verdict(moved(flags=())).level == "clear"
-    assert verdict(moved(effect=(-25.0, 3.0))).level == "clear"
-    beside_a_sale = verdict(moved(window=share(65.0, sale=2)))
-    assert (beside_a_sale.level, beside_a_sale.doubts) == ("likely", ["sale"])
-
-
-def test_without_a_burst_the_estimate_is_only_a_hint() -> None:
-    """ADR-030: without a burst of reviews, a clear change with an estimated effect is as common
-    at dates without an update."""
-    found = verdict(moved(flags=()))
-    assert (found.level, found.title) == ("clear", "A clear change, cause unknown")
-    assert found.doubts == ["no_burst"]
-    assert found.held_back == [
-        "Our estimate points to the update, but no burst of reviews came with it, and such moves "
-        "happen without an update too."
+    assert found.reasons == [
+        "This game rarely moves that much by itself in weeks without an update.",
+        "Its usual level is 84%, so it is now 19 points below that.",
     ]
-    beside_a_sale = verdict(moved(flags=("confounded",), near_start=period(150, 30, sale=2)))
-    assert beside_a_sale.level == "clear"
+    assert found.limit == LIMIT
+    assert verdict(moved(60.0, 80.0, usual=62)).title == "Positive reviews rose from 60% to 80%"
 
 
 @pytest.mark.parametrize(
-    ("evidence", "doubt"),
+    ("before", "after", "usual", "level"),
     [
-        (moved(flags=("confounded", *BURST), near_start=period(150, 30, sale=2)), "sale"),
-        (moved(flags=("after_awards", *BURST)), "after_awards"),
-        (moved(aspects=shares(no_reason=RISEN)), "review_bomb"),
-        (moved(window=share(65.0, sale=2)), "sale"),
-        (moved(window=share(65.0, discount=1)), "sale"),
+        (56, 85, 87, "back"),  # up again after a review bomb
+        (89, 76, 78, "back"),  # down again after a good month
+        (56, 85, 91, "clear"),  # still 6 away
+        (56, 85, 90, "clear"),  # 5 away: the site calls that below its usual
+        (84, 78, 80, "clear"),  # it wasn't away before
+        (85, 65, 84, "clear"),
+        (56, 85, None, "clear"),  # too young a game to have a usual level
     ],
 )
-def test_an_effect_with_one_doubt_is_likely(evidence: CoreEvidence, doubt: str) -> None:
-    found = verdict(evidence)
-    assert (found.level, found.title) == ("likely", "Likely the update")
-    assert doubt in found.doubts
-    assert found.held_back
+def test_a_change_back_to_the_usual_level_is_said_as_that(
+    before: int, after: int, usual: int | None, level: str
+) -> None:
+    found = verdict(moved(before, after, usual=usual))
+
+    assert found.level == level
+    assert (found.title == "Back to its usual level") == (level == "back")
+
+
+def test_the_words_on_the_usual_level_fit_the_numbers() -> None:
+    back = verdict(moved(56.0, 85.0, usual=87))
+    assert back.reasons[1] == (
+        "Its usual level is 87%, and the days before were 31 points below it."
+    )
+    assert verdict(moved(92.0, 98.0, usual=95)).reasons[1] == "It is now close to its usual 95%."
+    assert len(verdict(moved(usual=None)).reasons) == 1
 
 
 def test_the_5_points_are_the_ones_on_the_page() -> None:
-    # 4.4 points before rounding, 5 as shown; then 5.4 before, 5 shown; then 4.6 before, 4 shown.
-    assert verdict(moved(89.8, 85.4)).level == "established"
-    assert verdict(moved(90.4, 85.0)).level == "established"
-    small = verdict(moved(89.4, 84.8))
-    assert (small.before, small.after, small.level) == (89, 85, "none")
+    # 84.6 to 80.4 reads "85% to 80%" on the page: 5 points, though the share moved by 4.2.
+    assert verdict(moved(84.6, 80.4)).level == "clear"
+    assert verdict(moved(85.4, 80.6)).level == "none"  # 85% to 81%
 
 
-def test_what_else_went_on_is_said_even_with_too_few_weeks() -> None:
-    # We can't tell whether the change is unusual for the game, but the marks of a review bomb
-    # and a sale have their own rules.
-    found = verdict(
-        moved(confirmed=None, weeks=4, aspects=shares(no_reason=RISEN), window=share(65.0, sale=2))
-    )
-    assert (found.level, found.title) == ("no_data", "Not enough data to tell")
-    assert found.named == ["review_bomb", "sale"]
-    assert found.also[0].startswith("It has the marks of a review bomb")
-    assert found.also[1].startswith("A Steam sale was running")
-    nothing = verdict(moved(85.0, 82.0, aspects=shares(no_reason=RISEN)))
-    assert (nothing.level, nothing.named, nothing.also) == ("none", [], [])  # nothing to explain
+def test_a_small_or_ordinary_change_isnt_clear() -> None:
+    small, ordinary = verdict(moved(85.0, 82.0)), verdict(moved(confirmed=False))
 
-
-def test_a_range_just_above_zero_never_reads_as_reaching_it() -> None:
-    near = verdict(moved(78.0, 84.0, effect=(0.2, 12.2))).reasons[1]
-    assert near.endswith("than we'd expect without the update (from under 1 to 12).")
-    assert "(from 10 to 25)" in verdict(moved()).reasons[1]
-
-
-def test_a_small_change_is_never_credited_even_when_the_estimate_clears_zero() -> None:
-    found = verdict(moved(85.0, 82.0, effect=(-4.0, -2.0)))
-    assert (found.level, found.title, found.named) == ("none", "No clear change", [])
-    assert "3 points" in found.reasons[0]
-
-
-def test_a_change_the_game_also_makes_by_itself_isnt_clear() -> None:
-    found = verdict(moved(85.0, 71.0, confirmed=False))
-    assert found.level == "none"
-    assert "14 points" in found.reasons[0]
-    assert "without an update" in found.reasons[0]
-
-
-@pytest.mark.parametrize(
-    ("evidence", "words"),
-    [
-        (moved(effect=None), "couldn't estimate"),
-        (moved(effect=(-25.0, 3.0)), "isn't sure"),
-        (moved(effect=(4.0, 9.0)), "other way"),
-        (replace(moved(), estimate=row(-25.0, -10.0, method="synth", p=0.4)), "own check"),
-    ],
-)
-def test_a_clear_change_without_a_clean_effect_has_no_known_cause(
-    evidence: CoreEvidence, words: str
-) -> None:
-    found = verdict(evidence)
-    assert (found.level, found.title) == ("clear", "A clear change, cause unknown")
-    assert any(words in line for line in found.held_back)
-
-
-def test_a_review_bomb_alone_isnt_the_update() -> None:
-    bomb = shares(no_reason=RISEN)
-    found = verdict(moved(aspects=bomb, flags=()))
-    assert (found.level, found.named) == ("clear", ["review_bomb"])
-    assert found.title == "A clear change, with the marks of a review bomb"
-    # With a burst the sign holds, so both are named.
-    both = verdict(moved(aspects=bomb))
-    assert (both.level, both.named) == ("likely", ["review_bomb"])
-    assert any("review bomb" in line for line in both.also)
-
-
-def test_awards_days_in_the_window_leave_the_cause_open() -> None:
-    found = verdict(moved(60.0, 80.0, effect=(8.0, 25.0), awards_days=4))
-    assert (found.level, found.named) == ("clear", ["awards_week"])
-    assert found.title == "A clear change, most likely Steam Awards week"
-    fall = verdict(moved(awards_days=4))
-    assert fall.title == "A clear change, cause unknown"
-
-
-def test_who_reviewed_takes_the_place_of_unknown() -> None:
-    mix = {**moved().decomposition, **split(-20.0, (-22.0, -18.0), -12.0, (-15.0, -9.0))}
-    found = verdict(moved(effect=None, decomposition=mix))
-    assert (found.level, found.named) == ("clear", ["who_reviewed"])
-    assert found.title == "A clear change, mostly from who reviewed"
-
-
-def test_a_sale_is_mentioned_never_the_reason() -> None:
-    mix = {
-        **moved().decomposition,
-        **split(-20.0, (-22.0, -18.0), -3.0, (-4.0, -1.0), 12.0, (8.0, 16.0)),
-    }
-    found = verdict(moved(effect=None, near_start=period(150, 30, sale=3), decomposition=mix))
-    assert (found.level, found.named) == ("clear", ["sale"])
-    assert found.title == "A clear change, cause unknown"
-    assert any("sale" in line for line in found.also)
-
-
-def event(kind: str, first: str, last: str | None = None) -> dict[str, Any]:
-    return {"kind": kind, "first": first, "last": last, "gid": "77"}
-
-
-WEEKEND = event("free_days", "2026-10-23", "2026-10-26")  # a Friday to a Monday
-
-
-@pytest.mark.parametrize(
-    ("other", "title", "line"),
-    [
-        (
-            event("free_days", "2026-10-20", "2026-10-25"),
-            "the free days that came with it",
-            "The game was free to play from 20 to 25 October 2026. That can bring in other "
-            "players, and we can't tell the two apart.",
-        ),
-        (
-            event("free_days", "2026-10-30", "2026-11-02"),
-            "the free weekend that came after it",
-            "The game was free to play from 30 October to 2 November 2026.",
-        ),
-        (
-            event("free_days", "2026-12-31", "2027-01-03"),
-            "the free weekend that came after it",
-            "The game was free to play from 31 December 2026 to 3 January 2027.",
-        ),
-        (
-            event("free_days", "2026-10-21"),
-            "the free days that came with it",
-            "The game was free to play for a few days from 21 October 2026.",
-        ),
-        (
-            event("free_to_play", "2026-10-20"),
-            "the game going free to play",
-            "The game went free to play on 20 October 2026. That can bring in other players, and "
-            "we can't tell the two apart.",
-        ),
-        (
-            event("new_price", "2026-10-19"),
-            "the new price that came with it",
-            "The game has had a new price since 19 October 2026. That can bring in other buyers, "
-            "and we can't tell the two apart.",
-        ),
-    ],
-)
-def test_beside_another_event_both_are_named(other: dict[str, Any], title: str, line: str) -> None:
-    """Seif, 25 December 2026: an update beside free days or a new price is a clear change with
-    both named, however strong its own signs are."""
-    found = verdict(moved(events=(other,)))
-    assert (found.level, found.doubts, found.named) == ("clear", [other["kind"]], [other["kind"]])
-    assert found.title == f"A clear change: the update, or {title}"
-    assert found.lede.endswith("We can't say the update did it.")
-    assert found.held_back[0].startswith(line)
-    assert found.also == []
-    assert [e.model_dump(mode="json") for e in found.events] == [other]
-
-
-def test_the_free_weekend_isnt_told_apart_from_the_update_it_met() -> None:
-    assert verdict(moved(events=(WEEKEND,))).title.endswith("the free weekend that came with it")
-
-
-def test_an_event_is_named_before_who_reviewed_and_after_a_review_bomb() -> None:
-    mix = {**moved().decomposition, **split(-20.0, (-22.0, -18.0), -12.0, (-15.0, -9.0))}
-    unsure = moved(effect=(-25.0, 3.0), decomposition=mix, events=(WEEKEND,))
-    found = verdict(unsure)
-    assert found.title == "A clear change: the update, or the free weekend that came with it"
-    assert found.named == ["free_days", "who_reviewed"]
-    assert found.also[0].endswith("That can bring in other players.")  # nothing to tell apart
-    bomb = verdict(moved(events=(WEEKEND,), aspects=shares(no_reason=RISEN)))
-    assert (bomb.level, bomb.title) == ("clear", "A clear change, with the marks of a review bomb")
-    assert any("free to play from 23 to 26 October" in line for line in bomb.held_back)
-
-
-@pytest.mark.parametrize(
-    "ruled_out",
-    [{"start": Start(date(2026, 10, 25), 5, on_time=False)}, {"effect": (4.0, 9.0)}],
-    ids=["started later", "points the other way"],
-)
-def test_an_update_our_own_data_speak_against_isnt_in_the_title(
-    ruled_out: dict[str, Any],
-) -> None:
-    found = verdict(moved(events=(WEEKEND,), **ruled_out))
-    assert (found.level, found.title) == ("clear", "A clear change, cause unknown")
-    assert found.also == [
-        "The game was free to play from 23 to 26 October 2026. That can bring in other players."
+    for found in (small, ordinary):
+        assert (found.level, found.title) == ("none", "No clear change")
+        assert (found.started, found.limit, found.around, found.complaints) == (None, None, [], [])
+    assert small.lede.startswith("Positive reviews went from 85% to 82%")
+    assert small.reasons == [
+        f"The share moved by 3 points. We call a change clear from {CLEAR_PTS}."
     ]
-
-
-def test_a_question_without_an_update_still_hears_of_the_event() -> None:
-    found = verdict(moved(effect=None, events=(WEEKEND,)), scope=QUESTION)
-    assert (found.title, found.named) == ("A clear change, cause unknown", ["free_days"])
-    assert found.also[0].startswith("The game was free to play from 23 to 26 October 2026.")
-
-
-def test_the_two_are_the_update_and_the_event_or_it_isnt_said() -> None:
-    """With a review bomb or the awards week too, there are more than two."""
-    for more in ({"aspects": shares(no_reason=RISEN)}, {"awards_days": 3}):
-        (told,) = [x for x in verdict(moved(events=(WEEKEND,), **more)).held_back if "free to" in x]
-        assert told.endswith("That can bring in other players.")
-
-
-def test_the_reason_in_the_title_is_told_first() -> None:
-    more = moved(flags=("after_awards", *BURST), window=share(65.0, sale=2), events=(WEEKEND,))
-    found = verdict(more)
-    assert "the free weekend" in found.title
-    assert len(found.held_back) == 3
-    assert "free to play" in found.held_back[0]
-
-
-def test_the_awards_week_is_told_once() -> None:
-    both = verdict(moved(flags=("after_awards", *BURST), awards_days=3))
-    assert {"after_awards", "awards_week"} <= set(both.doubts)
-    assert sum("Steam Awards" in line for line in both.held_back) == 1
-
-
-def test_two_events_are_both_told() -> None:
-    launch = event("free_to_play", "2026-10-20")
-    found = verdict(moved(events=(event("new_price", "2026-10-19"), launch)))
-    assert found.title == "A clear change: the update, or the game going free to play"
-    assert found.named == ["free_to_play", "new_price"]
-    assert len(found.held_back) == 2
-
-
-def test_nothing_is_named_when_there_is_nothing_to_explain() -> None:
-    quiet = moved(
-        85.0, 84.0, confirmed=False, aspects=shares(no_reason=RISEN), awards_days=3,
-        events=(WEEKEND,),
-    )  # fmt: skip
-    assert verdict(quiet).named == []
-    assert verdict(quiet).also == []
-    assert verdict(quiet).events == []
+    assert "isn't unusual for this game" in ordinary.reasons[0]
+    assert verdict(moved(85.0, 85.0)).lede.startswith("Positive reviews stayed at 85%")
 
 
 def test_too_little_data_is_a_missing_answer() -> None:
     young = verdict(moved(confirmed=None, weeks=3))
     assert (young.level, young.title) == ("no_data", "Not enough data to tell")
     assert "it has 3" in young.reasons[0]
-    empty = verdict(moved(decomposition={"error": "no reviews"}, window=share(None)))
-    assert (empty.level, empty.before, empty.after) == ("no_data", 85, None)
+    nothing = verdict(moved(window=share(None, 0), decomposition={"error": "an empty window"}))
+    assert (nothing.level, nothing.after) == ("no_data", None)
+    first = verdict(moved(baseline=share(None, 0), decomposition={"error": "an empty window"}))
+    assert (first.level, first.before) == ("no_data", None)
+    # A small change needs no history to be called small.
+    assert verdict(moved(85.0, 84.0, confirmed=None)).level == "none"
 
 
-def test_a_small_change_needs_no_history() -> None:
-    # Under 5 points the answer is the same whatever the game's past weeks say.
-    assert verdict(moved(85.0, 83.0, confirmed=None)).level == "none"
+def test_a_question_without_an_update_never_mentions_one() -> None:
+    found = verdict(moved(mentions=None), QUESTION)
+    assert found.lede == "Positive reviews fell from 85% to 65% between 20 and 26 October 2026."
+    assert found.started == "It started on 20 October 2026."
 
 
-def test_a_question_without_an_update_never_mentions_one_as_a_cause() -> None:
-    found = verdict(moved(effect=None), scope=QUESTION)
-    assert found.level == "clear"
-    assert "between 20 October 2026 and 26 October 2026" in found.lede
-    assert any("No update" in line for line in found.held_back)
-
-
-def test_a_missing_price_record_is_said() -> None:
-    found = verdict(moved(flags=("discounts_unknown", *BURST)))
-    assert found.level == "established"
-    assert any("price records" in line for line in found.held_back)
-
-
-def test_an_estimate_of_other_days_credits_nothing() -> None:
-    found = verdict(moved(same_days=False))
-    assert found.level == "clear"
-    assert found.held_back == [
-        "Our estimate covers the 7 days from the update, not the days asked about."
-    ]
+# Since when.
 
 
 @pytest.mark.parametrize(
-    ("offset", "line"),
+    ("first", "last", "best", "words"),
     [
-        (
-            5,
-            "The change started around 25 October 2026, 5 days after the update, "
-            "so the update doesn't explain it.",
-        ),
-        (
-            -4,
-            "The change started around 16 October 2026, before the update, "
-            "so the update doesn't explain it.",
-        ),
+        (0, 0, 0, "It started on 20 October 2026, the day of the update."),
+        (-1, 1, 0, "It started around 20 October 2026."),
+        (0, 2, 1, "It started around 21 October 2026."),  # it can still be the update's day
+        (3, 3, 3, "It started on 23 October 2026, 3 days after the update."),
+        (1, 1, 1, "It started on 21 October 2026, 1 day after the update."),
+        (-6, -4, -5, "It started around 15 October 2026, 5 days before the update."),
+        (-3, 3, 0, "It started between 17 and 23 October 2026."),
+        (-4, 3, 0, "We can't tell which day it started."),  # 8 days
     ],
 )
-def test_a_change_that_starts_on_other_days_isnt_the_updates(offset: int, line: str) -> None:
-    start = Start(START + timedelta(days=offset), offset, on_time=False)
+def test_the_start_is_a_day_a_few_days_or_unknown(
+    first: int, last: int, best: int, words: str
+) -> None:
+    found = verdict(moved(start=start(first, last, best)))
 
-    found = verdict(moved(start=start))
-
-    assert (found.level, found.doubts) == ("clear", ["other_start"])
-    assert found.held_back == [line]
-
-
-def test_a_late_review_bomb_takes_the_updates_place() -> None:
-    # Cities: Skylines II, 15 September 2026.
-    late = Start(date(2026, 10, 25), 5, on_time=False)
-    found = verdict(moved(flags=("volume_spike",), aspects=shares(no_reason=RISEN), start=late))
-
-    assert found.title == "A clear change, with the marks of a review bomb"
-    assert "5 days after the update" in verdict_text(found)
+    assert found.started == words
+    known = last - first < 7
+    assert (found.start_first is not None, found.start_last is not None) == (known, known)
 
 
-def test_a_start_the_data_dont_rule_out_changes_nothing() -> None:
-    early = Start(date(2026, 10, 18), -2, on_time=True)
-    assert verdict(moved(start=early)) == verdict(moved())
+def test_a_start_that_goes_the_other_way_isnt_the_changes() -> None:
+    found = verdict(moved(start=start(0, 0, up=True)))
+    assert (found.started, found.start_first) == ("We can't tell which day it started.", None)
+    assert verdict(moved(start=None)).start_first is None
 
 
-def test_a_rise_is_never_a_review_bomb() -> None:
-    rise = moved(60.0, 80.0, effect=(8.0, 25.0), aspects=shares(no_reason=RISEN), flags=())
-    found = verdict(rise)
-    assert (found.level, found.named) == ("clear", [])
-    assert found.doubts == ["no_burst", "review_bomb"]
-    assert found.held_back  # it says why, all the same
+def test_days_in_two_months_or_years_are_both_named() -> None:
+    late = replace(QUESTION, window=(date(2026, 12, 28), date(2027, 1, 3)))
+    assert "between 28 December 2026 and 3 January 2027" in verdict(moved(), late).lede
+    same_year = replace(QUESTION, window=(date(2026, 10, 28), date(2026, 11, 3)))
+    assert "between 28 October and 3 November 2026" in verdict(moved(), same_year).lede
 
 
-FLAGS = ("volume_spike", "confounded", "after_awards", "close_update", "discounts_unknown")
+# What came out around then.
 
 
-def test_every_combination_keeps_the_promises() -> None:
-    """Whatever the evidence: "caused" only at the top level, which H1 agrees with, and under it
-    only when a clear change is there."""
-    levels = set()
-    for flags in itertools.chain.from_iterable(
-        itertools.combinations(FLAGS, n) for n in range(len(FLAGS) + 1)
-    ):
-        for after, confirmed, bomb, awards, sale, effect, start, others in itertools.product(
-            (65.0, 83.0),
-            (True, False, None),
-            (True, False),
-            (0, 3),
-            (0, 2),
-            ((-25.0, -10.0), (-9.0, 3.0), (2.0, 8.0), None),
-            (None, Start(date(2026, 10, 25), 5, on_time=False)),
-            ((), (WEEKEND,)),
-        ):
-            evidence = moved(
-                85.0, after, confirmed=confirmed, effect=effect, flags=flags, awards_days=awards,
-                window=share(after, sale=sale),
-                aspects=shares(no_reason=RISEN) if bomb else shares(), start=start,
-                events=others,
-            )  # fmt: skip
-            hypotheses = decide(evidence, CONFIG)
-            found = decide_verdict(evidence, hypotheses, CONFIG, UPDATE)
-            levels.add(found.level)
-            words = f"{found.title}. {verdict_text(found)}".replace("cause unknown", "")
-            assert bool(CAUSAL_LEXICON.search(words)) == (found.level == "established")
-            assert (hypotheses[0].status == "supported") == (found.level == "established")
-            if found.level in ("established", "likely", "clear"):
-                assert change_in(evidence).clear
-            assert bool(found.held_back) or found.level not in ("likely", "clear")
-            assert len(verdict_text(found).split()) <= 120
-            assert not others or found.level not in ("established", "likely")
-            assert "H1" not in words
-    assert levels == {"established", "likely", "clear", "none", "no_data"}
+def test_what_came_out_comes_with_how_often_that_happens() -> None:
+    sale = {"kind": "sale", "day": "2026-10-21", "percent": 50}
+    found = verdict(moved(around=around(NEW_UPDATE, sale)))
 
-
-def test_an_event_only_ever_takes_the_credit_away() -> None:
-    """The same evidence with and without a free weekend: a credit becomes a clear change, and no
-    other level moves."""
-    credited = 0
-    for flags, after, confirmed, bomb, awards, effect in itertools.product(
-        (BURST, (), ("after_awards", *BURST), ("close_update", *BURST)),
-        (65.0, 83.0),
-        (True, False, None),
-        (True, False),
-        (0, 3),
-        ((-25.0, -10.0), (-9.0, 3.0), (2.0, 8.0), None),
-    ):
-        without, beside = (
-            verdict(
-                moved(
-                    85.0, after, confirmed=confirmed, effect=effect, flags=flags,
-                    awards_days=awards, events=events,
-                    aspects=shares(no_reason=RISEN) if bomb else shares(),
-                )
-            )
-            for events in ((), (WEEKEND,))
-        )  # fmt: skip
-        credit = without.level in ("established", "likely")
-        credited += credit
-        assert beside.level == ("clear" if credit else without.level)
-        assert beside.before == without.before
-        assert beside.after == without.after
-    assert credited > 0
-
-
-def test_every_update_with_estimates_gets_tonights_verdict() -> None:
-    # What the nightly export asks for: p1 has 7- and 14-day estimates, and the site shows 14.
-    bundle = make_bundle()
-
-    found = bundle_verdicts(bundle)
-
-    assert list(found) == ["p1"]
-    scope = bundle_scope(bundle, "p1", 14)
-    evidence = core_evidence(Tools(bundle, Trace(run="t")), scope)
-    assert found["p1"] == decide_verdict(
-        evidence, decide(evidence, bundle.causal), bundle.causal, scope
+    assert [(a.kind, a.day.isoformat()) for a in found.around] == [
+        ("update", "2026-10-20"),
+        ("sale", "2026-10-21"),
+    ]
+    assert found.around_note == (
+        "In the year before, 30% of all 5-day periods had something like it too, so being close "
+        "doesn't make it the cause."
     )
+    text = verdict_text(found)
+    assert "Close to it: an update on 20 October, a Steam sale (50% off) on 21 October." in text
+    assert "Patch 1.2" not in text  # the studio's own words stay out of ours
+
+
+@pytest.mark.parametrize(
+    ("often", "days", "words"),
+    [
+        (4.2, 365, "That is rare for this game: 4% of the 5-day periods in the year before"),
+        (0.0, 365, "That is rare for this game: under 1% of the 5-day periods"),
+        (34.0, 120, "In the 4 months before, 34% of all 5-day periods"),
+        (None, 40, "Being close to a change doesn't make something its cause."),
+    ],
+)
+def test_the_note_fits_how_often_it_happens(often: float | None, days: int, words: str) -> None:
+    found = verdict(moved(around=around(NEW_UPDATE, often=often, days=days)))
+    assert found.around_note is not None
+    assert found.around_note.startswith(words)
+    assert "prove" in found.around_note or "doesn't make" in found.around_note
+
+
+def test_when_nothing_came_out_the_page_says_what_we_follow() -> None:
+    found = verdict(moved(around=around()))
+    assert found.around == []
+    assert found.around_note is not None
+    assert found.around_note.endswith("None came close to it.")
+    # With no day to be close to, there is nothing to say.
+    assert verdict(moved(around=around(), start=None)).around_note is None
+
+
+def test_a_long_list_keeps_what_matters_in_order_of_day() -> None:
+    kinds = ("hotfix", "sale", "awards_week", "free_days", "content", "discount", "update")
+    items = [{"kind": k, "day": f"2026-10-{17 + n}", "percent": 20} for n, k in enumerate(kinds)]
+
+    found = verdict(moved(around=around(*items)))
+
+    assert [a.kind for a in found.around] == [
+        "sale",
+        "awards_week",
+        "free_days",
+        "content",
+        "update",
+    ]
+    assert found.around_more == 2
+
+
+def test_every_kind_has_its_words() -> None:
+    kinds = module.IMPORTANCE
+    items = [Around for Around in ({"kind": k, "day": "2026-10-20", "percent": 20} for k in kinds)]
+    for item in items:
+        text = verdict_text(verdict(moved(around=around(item))))
+        assert "on 20 October" in text
+    ending = {"kind": "awards_week", "day": "2026-10-20", "ends": True}
+    assert "the end of Steam Awards week" in verdict_text(verdict(moved(around=around(ending))))
+
+
+# What the reviews complain about.
+
+
+def talked(sides: dict[str, tuple[int, int]], **moved_signals: Any) -> dict[str, Any]:
+    """Of 100 negative reviews scored, how many mention each topic before and after."""
+    quiet = {"change": 0.0, "lo90": -3.0, "hi90": 3.0}
+    found = shares(**moved_signals)
+    aspects = {code: {"negative": quiet | topic(*sides.get(code, (0, 0)))} for code in ASPECTS}
+    for code, kept in found["aspects"].items():
+        aspects[code]["negative"] |= {k: kept["negative"][k] for k in ("change", "lo90", "hi90")}
+    return {**found, "aspects": aspects}
+
+
+BIG: dict[str, Any] = {"window": share(65.0, 2000), "baseline": share(85.0, 2000)}
+
+
+def test_the_complaints_that_grew_are_told_per_100_reviews() -> None:
+    topics = {"stability_bugs": (10, 50), "performance": (20, 30), "content": (30, 31)}
+    found = verdict(moved(aspects=talked(topics), **BIG))
+
+    # 10% of 15 negative reviews in 100, then 50% of 35.
+    assert [(c.aspect, c.before, c.after) for c in found.complaints] == [
+        ("stability_bugs", 1.5, 17.5),
+        ("performance", 3.0, 10.5),
+        ("content", 4.5, 10.8),  # as many of the negative ones, but there are more of those
+    ]
+    assert found.complaints_note is None
+    assert "Complaints per 100 reviews: stability and bugs from 1.5 to 17.5" in verdict_text(found)
+
+
+def test_a_rise_tells_the_complaints_that_shrank() -> None:
+    risen: dict[str, Any] = {"window": share(85.0, 2000), "baseline": share(65.0, 2000)}
+    found = verdict(moved(65.0, 85.0, aspects=talked({"stability_bugs": (50, 10)}), **risen))
+    assert [(c.aspect, c.before, c.after) for c in found.complaints] == [
+        ("stability_bugs", 17.5, 1.5)
+    ]
+
+
+def test_fun_and_a_topic_the_model_misreads_are_never_a_complaint() -> None:
+    topics = {"enjoyment": (0, 90), "access_drm": (0, 90)}
+    found = verdict(moved(aspects=talked(topics), **BIG))
+    assert (found.complaints, found.complaints_note) == (
+        [],
+        "No single complaint grew enough to stand out.",
+    )
+
+
+def test_a_few_reviews_are_not_enough_to_say_what_they_complain_about() -> None:
+    few: dict[str, Any] = {"window": share(65.0, 99), "baseline": share(85.0, 2000)}
+    found = verdict(moved(aspects=talked({"stability_bugs": (10, 50)}), **few))
+    assert found.complaints == []
+    assert found.complaints_note == (
+        "There are too few reviews to compare what they complain about."
+    )
+    # Enough reviews, but the same move could be chance.
+    small: dict[str, Any] = {"window": share(65.0, 110), "baseline": share(85.0, 110)}
+    noisy = verdict(moved(aspects=talked({"stability_bugs": (10, 20)}), **small))
+    assert noisy.complaints_note == "No single complaint grew enough to stand out."
+    assert "tonight" in str(verdict(moved(aspects={"error": "an earlier list"})).complaints_note)
+
+
+# What else marks it.
+
+
+def test_the_reviews_that_mention_an_update_are_counted_not_judged() -> None:
+    fell = verdict(moved())
+    assert fell.also == ["34% of negative reviews mention an update, against 8% before."]
+    rose = verdict(moved(60.0, 80.0, usual=62))
+    assert rose.also == ["34% of positive reviews mention an update, against 8% before."]
+    assert verdict(moved(mentions=mentions(8.0, 34.0, reviews=(200, 29)))).also == []
+    assert verdict(moved(mentions={"error": "not counted yet"})).also == []
+
+
+def test_the_marks_are_told_and_coded() -> None:
+    bomb = verdict(moved(aspects=shares(no_reason=RISEN)))
+    assert bomb.marks == ["review_bomb"]
+    assert "negative reviews that give no reason rose by 24 points" in bomb.also[-1]
+    awards = verdict(moved(awards_days=3))
+    assert awards.marks == ["awards_week"]
+    who = verdict(moved(decomposition=split(-20.0, (-22.0, -18.0), -12.0, (-14.0, -10.0))))
+    assert who.marks == ["who_reviewed"]
+    # A rise is never a review bomb.
+    assert verdict(moved(60.0, 80.0, aspects=shares(no_reason=RISEN))).marks == []
+
+
+# The words.
+
+# On top of the verifier's own list: words that say one thing made another.
+BLAME = re.compile(
+    r"\b(?:because|due to|thanks to|led to|leads to|result(?:s|ed)? (?:of|in|from)|owing to"
+    r"|responsible|explain\w*|impact\w*|effect\w*|blame\w*|credit\w*|made (?:it|the)|drov\w+"
+    r"|driv\w+|trigger\w*|respons\w+|likely|probably|cause\w*)\b",
+    re.IGNORECASE,
+)
+
+
+def test_no_sentence_ever_names_a_cause() -> None:
+    """Every combination of what a report can meet: levels, starts, lists, complaints and marks."""
+    whens = (start(0, 0), start(0, 0, up=True), start(3, 3), start(-3, 3), start(-9, 9), None)
+    kinds = [{"kind": k, "day": "2026-10-20", "percent": 20} for k in module.IMPORTANCE]
+    lists = (around(), around(*kinds), around(kinds[0], often=2.0), around(kinds[0], often=None))
+    topics = (shares(), talked({"stability_bugs": (10, 50)}), shares(no_reason=RISEN))
+    counts = (mentions(8.0, 34.0), mentions(34.0, 8.0), {"error": "none"}, None)
+    pairs = ((85.0, 65.0), (65.0, 85.0), (85.0, 83.0), (85.0, 85.0))
+    seen = 0
+    for (
+        before,
+        after,
+    ), confirmed, when, near, aspects, counted, awards, scope in itertools.product(
+        pairs, (True, False, None), whens, lists, topics, counts, (0, 2), (UPDATE, QUESTION)
+    ):
+        found = verdict(
+            moved(
+                before, after, confirmed=confirmed, start=when, around=near, aspects=aspects,
+                mentions=counted, awards_days=awards,
+                window=share(after, 2000), baseline=share(before, 2000),
+            ),
+            scope,
+        )  # fmt: skip
+        ours = verdict_text(found).replace(LIMIT, "")
+        for said in ("being close doesn't make it the cause", "make something its cause"):
+            ours = ours.replace(said, "")
+        assert not BLAME.search(ours), ours
+        assert not CAUSAL_LEXICON.search(ours), ours
+        assert (LIMIT in verdict_text(found)) == (found.level in ("clear", "back"))
+        assert found.level != "clear" or change_in(moved(before, after, confirmed=confirmed)).clear
+        seen += 1
+    assert seen == 4 * 3 * 6 * 4 * 3 * 4 * 2 * 2
+
+
+# Tonight's verdicts and the stored reports.
+
+
+def test_every_update_gets_tonights_verdict_at_its_longest_days() -> None:
+    # What the nightly export asks for, without an estimate: p0 has none, and p1's 14 days are over.
+    tonight = replace(BUNDLE, causal=replace(BUNDLE.causal, names_causes=False))
+    found = bundle_verdicts(tonight)
+
+    assert list(found) == ["p0", "p1"]
+    scope = bundle_scope(tonight, "p1", 14)
+    evidence = core_evidence(Tools(tonight, Trace(run="t")), scope)
+    assert found["p1"] == decide_verdict(evidence, decide(evidence, tonight.causal), scope)
     assert "14 days" in found["p1"].lede
-    (first, *rest) = bundle.games
-    seven = replace(first, estimates=tuple(e for e in first.estimates if e.horizon == 7))
-    assert "7 days" in bundle_verdicts(replace(bundle, games=(seven, *rest)))["p1"].lede
+    assert bundle_verdicts(tonight, only="p1") == {"p1": found["p1"]}
 
 
-def without_estimate(bundle: Bundle, *horizons: int) -> Bundle:
-    """The rows are there, as each night stores them, but nothing could be estimated."""
-    gone: dict[str, Any] = {"effect": None, "lo90": None, "hi90": None, "reason": "few_placebos"}
-    first, *rest = bundle.games
-    rows = tuple(replace(e, **gone) if e.horizon in horizons else e for e in first.estimates)
-    return replace(bundle, games=(replace(first, estimates=rows), *rest))
+def test_a_report_waits_for_its_days_and_the_long_one_for_a_quiet_fortnight() -> None:
+    day = date(2026, 10, 1)
+    other = [day, date(2026, 10, 14)]
+    assert horizons_of(day, [day], date(2026, 10, 6)) == []
+    assert horizons_of(day, [day], date(2026, 10, 7)) == [7]
+    assert horizons_of(day, [day], date(2026, 10, 14)) == [7, 14]
+    assert horizons_of(day, other, date(2026, 11, 30)) == [7]
+    assert horizons_of(day, [day, date(2026, 10, 15)], date(2026, 11, 30)) == [7, 14]
+    assert horizons_of(date(2026, 10, 14), other, date(2026, 11, 30)) == [7, 14]
 
 
-def test_without_a_14_day_estimate_the_7_day_one_is_judged() -> None:
-    """As in the patch list. The dates without an update were judged this way too (ADR-030)."""
-    bundle = make_bundle()
-
-    assert "7 days" in bundle_verdicts(without_estimate(bundle, 14))["p1"].lede
-    assert "14 days" in bundle_verdicts(without_estimate(bundle, 7))["p1"].lede
-    assert "14 days" in bundle_verdicts(without_estimate(bundle, 7, 14))["p1"].lede
-
-
-def stored_report(horizon: int, verdict: Verdict | None) -> StoredReport:
-    report = sample_report("p1", horizon).model_copy(update={"verdict": verdict})
+def stored_report(horizon: int) -> StoredReport:
+    report = sample_report("p1", horizon)
     return StoredReport(
         report_id=report.report_id,
         bundle_id="p1",
@@ -611,40 +474,15 @@ def stored_report(horizon: int, verdict: Verdict | None) -> StoredReport:
     )
 
 
-@pytest.mark.parametrize(
-    ("seven", "fourteen", "shown"),
-    [
-        (True, True, 14),
-        (True, False, 7),  # the 14-day estimate couldn't be computed
-        (False, True, 14),
-        (False, False, 14),
-        (None, None, 14),  # from before ADR-030: no verdict to read it from
-        (True, None, 14),
-        (None, False, 7),
-    ],
-)
-def test_the_report_shown_is_the_one_with_an_estimate(
-    seven: bool | None, fourteen: bool | None, shown: int
-) -> None:
-    known = {
-        True: verdict(moved()),
-        False: verdict(moved(effect=None)),
-        None: None,
-    }
-    stored = {
-        ("p1", 7): stored_report(7, known[seven]),
-        ("p1", 14): stored_report(14, known[fourteen]),
-    }
-
-    assert shown_reports(stored)["p1"].horizon == shown
-    assert shown_reports({("p1", 14): stored["p1", 14]})["p1"].horizon == 14
+def test_the_report_shown_is_the_longest() -> None:
+    stored = {("p1", 14): stored_report(14), ("p1", 7): stored_report(7)}
+    assert shown_reports(stored)["p1"].horizon == 14
+    assert shown_reports({("p1", 7): stored["p1", 7]})["p1"].horizon == 7
 
 
-def test_a_new_line_or_verdict_version_makes_every_report_due_again() -> None:
-    inputs = report_inputs(make_bundle(), "p1", 7)
-    before = report_fingerprint(inputs)
-
-    assert report_fingerprint(report_inputs(make_bundle(), "p1", 7)) == before
-    assert CLEAR_PTS in inputs.thresholds
-    assert report_fingerprint(replace(inputs, verdict_version="v0")) != before
-    assert report_fingerprint(replace(inputs, thresholds=(*inputs.thresholds[:-1], 8.0))) != before
+def test_a_new_verdict_version_or_the_switch_makes_every_report_due_again() -> None:
+    inputs = report_inputs(BUNDLE, "p1", 14)
+    again = replace(inputs, verdict_version="v0")
+    assert report_fingerprint(again) != report_fingerprint(inputs)
+    on = replace(BUNDLE, causal=replace(BUNDLE.causal, names_causes=not BUNDLE.causal.names_causes))
+    assert report_fingerprint(report_inputs(on, "p1", 14)) != report_fingerprint(inputs)

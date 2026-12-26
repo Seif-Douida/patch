@@ -1,8 +1,8 @@
 """The mentions stage (ADR-030): how many reviews mention an update, per tracked game and day.
 
-A verdict is "established" only when the reviews that moved the share mention an update much more
-than before (agent/rules.py). The words are those of labeling/update_words.py; the text stays here,
-and only counts are stored.
+A report says how many of the reviews that moved the share mention an update, before and after
+(agent/verdict.py). The words are those of labeling/update_words.py; the text stays here, and only
+counts are stored.
 
 One rule covers new days, a new game's history and a new list of words: count every complete day of
 a game's coverage that has no settled count, newest first, until the time budget runs out. A day

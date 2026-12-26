@@ -1,7 +1,9 @@
 """The causal gate (design D7, V4; Seif's option C, 25 Oct 2026): when an estimate may be stated
 as the patch's effect.
 
-All must hold, checked in this order; `blocked_by` names the first that fails:
+Nothing passes while no report may name a cause (`causes_off`; `names_causes` in
+config/causal.yaml, off since the rules failed on 30 games they had never seen). When one may, all
+must hold, checked in this order; `blocked_by` names the first that fails:
 1. an estimate with a 90% range (`no_estimate`);
 2. the range excludes 0; a range touching 0 includes it (`range_includes_zero`);
 3. the method's placebo check: synthetic control's placebo p-value at most PLACEBO_P; interrupted
@@ -49,6 +51,7 @@ PLACEBO_P = 0.10  # spec §9.2: the placebo-in-space test at the 10% level
 VALIDATED_SAMPLE = "all"  # the benchmark's trials: the positive share of all reviews
 CLEAR_PTS = 5  # a clear change, on the whole percentages a page shows (as the games list)
 
+CAUSES_OFF = "causes_off"
 NO_ESTIMATE = "no_estimate"
 RANGE_INCLUDES_ZERO = "range_includes_zero"
 PLACEBO_FAILED = "placebo_failed"
@@ -68,6 +71,7 @@ BUSY_WINDOW = "busy_window"
 OTHER_EVENT = "other_event"
 NOT_MENTIONED = "not_mentioned"
 BLOCKERS = (
+    CAUSES_OFF,
     NO_ESTIMATE,
     RANGE_INCLUDES_ZERO,
     PLACEBO_FAILED,
@@ -179,6 +183,8 @@ class Change:
 
 
 def _estimate_blocker(row: StoredEstimate, config: CausalConfig) -> str | None:
+    if not config.names_causes:
+        return CAUSES_OFF
     if row.effect is None or row.lo90 is None or row.hi90 is None:
         return NO_ESTIMATE
     if row.lo90 <= 0 <= row.hi90:

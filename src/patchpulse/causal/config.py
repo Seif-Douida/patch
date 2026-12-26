@@ -26,6 +26,10 @@ class CausalConfig:
     close_causal_ok: bool = False
     # And for a patch 1 to 28 days after a Steam Awards week (amendment 3).
     awards_causal_ok: bool = False
+    # Whether a report may name a cause at all. Off since the rules failed on 30 games they had
+    # never seen (reports/evals/new-games.md): reports then ask for no estimate, and no claim that
+    # an update caused something passes. Set by hand, after such a test; the benchmark keeps it.
+    names_causes: bool = False
 
     @property
     def benchmarked(self) -> bool:
@@ -46,6 +50,7 @@ def read_causal_config(path: Path = CAUSAL_CONFIG_PATH) -> CausalConfig:
         spike_causal_ok=bool(data.get("spike_causal_ok", False)),
         close_causal_ok=bool(data.get("close_causal_ok", False)),
         awards_causal_ok=bool(data.get("awards_causal_ok", False)),
+        names_causes=bool(data.get("names_causes", False)),
     )
 
 
@@ -62,6 +67,7 @@ def write_causal_config(config: CausalConfig, path: Path = CAUSAL_CONFIG_PATH) -
                 "spike_causal_ok": config.spike_causal_ok,
                 "close_causal_ok": config.close_causal_ok,
                 "awards_causal_ok": config.awards_causal_ok,
+                "names_causes": config.names_causes,
             },
             sort_keys=False,
         ),

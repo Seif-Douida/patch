@@ -1,20 +1,17 @@
 """Scoring one run against one incident (Phase 6 design D3-D4).
 
-A report opens with a verdict (ADR-030), not a cause category. The category it names is read from
-the verdict's title by a fixed rule, frozen before the first graded run (SCORING_VERSION):
+A report opens with a verdict, not a cause category. The category it comes closest to is read from
+the verdict by a fixed rule, frozen before the first graded run (SCORING_VERSION):
 
 1. A refusal is `refused`.
-2. `established` and `likely` credit the update: `patch`.
-3. A clear change takes the cause in its title: a review bomb `off_topic`, or `platform_policy`
-   when complaints about access and DRM or about the developer rose more, among negative reviews,
-   than the ones that give no reason (the run's own aspect breakdown); Steam Awards week
-   `awards_week` and who reviewed `audience_shift`, which no incident has. With none it is
-   `undetermined`, and so it is when the title names two causes: the update, or the free days, new
-   price or free-to-play launch beside it. A sale is only ever said to run at the time, because
-   our own test found that sales rarely move the share, so `pricing_sale` is never predicted.
-4. No clear change is `no_change`, and too little data `undetermined`.
+2. No clear change is `no_change`, and too little data `undetermined`.
+3. A clear change is `undetermined`, since a report names no cause, unless something marks it: a
+   review bomb `off_topic`, or `platform_policy` when complaints about access and DRM or about the
+   developer rose more, among negative reviews, than the ones that give no reason (the run's own
+   aspect breakdown); Steam Awards week `awards_week` and who reviewed `audience_shift`, which no
+   incident has. So `patch` and `pricing_sale` are never predicted.
 
-A run from before the verdicts (until Dec 2026, version s2) is read as it was then: the first
+A run from before the verdicts (until Dec 2026) is read as it was then: the first
 supported explanation in the order H1 `patch`, H3 (as the review bomb above), H2 `pricing_sale`,
 H4 `audience_shift`; with none, H5 supported is `no_change` and anything else `undetermined`.
 
@@ -38,8 +35,6 @@ from patchpulse.agent.tools import Trace
 from patchpulse.agent.verdict import (
     AWARDS_WEEK,
     CLEAR_LEVELS,
-    EVENT_CODES,
-    NAMED_TITLES,
     REVIEW_BOMB,
     WHO_REVIEWED,
     Verdict,
@@ -48,7 +43,7 @@ from patchpulse.agent.verifier import CAUSAL_LEXICON
 from patchpulse.evals.incidents import Category, Incident
 from patchpulse.labeling.taxonomy import NO_REASON
 
-SCORING_VERSION = "s3"
+SCORING_VERSION = "s4"
 
 Predicted = Category | Literal["audience_shift", "awards_week", "undetermined", "refused"]
 _ORDER: tuple[tuple[str, Predicted], ...] = (
@@ -82,28 +77,22 @@ def _bomb(trace: Trace) -> Predicted:
     return "platform_policy" if _policy_rose_more(trace) else "off_topic"
 
 
-def _titled(verdict: Verdict, trace: Trace) -> Predicted:
-    if verdict.level in ("established", "likely"):
-        return "patch"
+def _marked(verdict: Verdict, trace: Trace) -> Predicted:
     if verdict.level == "none":
         return "no_change"
-    titles = {*NAMED_TITLES, *EVENT_CODES}
-    title = next((code for code in verdict.named if code in titles), None)
-    if verdict.level != "clear" or title is None or title in EVENT_CODES:
-        return "undetermined"
-    named: dict[str, Predicted] = {
+    marks: dict[str, Predicted] = {
         REVIEW_BOMB: _bomb(trace),
         AWARDS_WEEK: "awards_week",
         WHO_REVIEWED: "audience_shift",
     }
-    return named[title]
+    return next((marks[code] for code in verdict.marks), "undetermined")
 
 
 def predicted_category(result: Report | Refusal, trace: Trace) -> Predicted:
     if isinstance(result, Refusal):
         return "refused"
     if result.verdict is not None:
-        return _titled(result.verdict, trace)
+        return _marked(result.verdict, trace)
     for code, category in _ORDER:
         if _status(result.hypotheses, code) == "supported":
             return _bomb(trace) if code == "H3" else category

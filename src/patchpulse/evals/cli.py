@@ -24,7 +24,6 @@
 - `gate --pr JSON [--base JSON] [--thresholds YAML] --comment MD`: compare with main's baseline
   by main's tolerances (--thresholds; default the checkout's); exits 1 on a breach, after
   writing the comment.
-- `new-games STEP`: the verdict rules on games they have never seen, once (evals/new_games_cli.py).
 - `verdict-dates --out JSON --comment MD [--main DIR]`: the verdict rules on the frozen dates
   (evals/dates/, ADR-031), most of them without an update; no model, database or key. DIR holds
   main's thresholds.yaml and frozen.sha256: main's marks judge a PR. Exits 1 past a mark.
@@ -62,7 +61,6 @@ from patchpulse.agent.search import ReviewSearch, open_pinned_search
 from patchpulse.api.bundle_source import http_fetch
 from patchpulse.api.settings import AGENT_DATA_URL
 from patchpulse.config import get_lab_settings
-from patchpulse.evals import new_games_cli
 from patchpulse.evals.arms import ARMS, Arm
 from patchpulse.evals.bundle import (
     THRESHOLDS_PATH,
@@ -648,9 +646,6 @@ def main(argv: Sequence[str] | None = None) -> int:
                        help="a folder with main's thresholds.yaml and frozen.sha256")  # fmt: skip
     dates.add_argument("--workers", type=int, default=min(4, os.cpu_count() or 1),
                        help="processes (default: one a core, 4 at most)")  # fmt: skip
-    new_games_cli.add_arguments(
-        commands.add_parser("new-games", help="the test on games the rules have never seen")
-    )
     decision = commands.add_parser(
         "decision-judge", help="ADR-025's test: Decision 1 against Gemma as judge (Seif runs it)"
     )
@@ -682,8 +677,6 @@ def main(argv: Sequence[str] | None = None) -> int:
             return _gate(args.pr, args.base, args.comment, args.thresholds)
         if args.command == "verdict-dates":
             return _verdict_dates(args.out, args.comment, args.main, args.workers)
-        if args.command == "new-games":
-            return new_games_cli.run(args)
         if args.command == "decision-judge":
             return _decision_judge(check=args.check)
         if args.command == "label-sample":

@@ -6,11 +6,12 @@ report's evidence (design D10) without importing the graph.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date, timedelta
 
+from patchpulse.agent.around import AFTER_DAYS, BEFORE_DAYS
 from patchpulse.agent.bundle import Bundle, PatchRow
-from patchpulse.agent.rules import CoreEvidence
+from patchpulse.agent.rules import CoreEvidence, dated_start
 from patchpulse.agent.timing import Start, change_start
 from patchpulse.agent.tools import Tools
 from patchpulse.causal.awards import first_day_before, is_awards_day, ordinary_days
@@ -68,8 +69,6 @@ def _covers(bundle: Bundle, row: StoredEstimate, window: tuple[date, date]) -> b
 
 def _start(bundle: Bundle, scope: Scope) -> Start | None:
     """When the change started, from the days the report compares."""
-    if scope.bundle_id is None:
-        return None
     (first, last_before), (first_after, last) = scope.baseline, scope.window
     game = next(g for g in bundle.games if g.appid == scope.appid)
     days = [
@@ -83,8 +82,8 @@ def _start(bundle: Bundle, scope: Scope) -> Start | None:
 
 def core_evidence(tools: Tools, scope: Scope, *, causal_tool: bool = True) -> CoreEvidence:
     """The core tool calls, recorded in the tools' trace, and what the rules read from them.
-    `causal_tool=False` leaves out estimate_patch_effect (Phase 6's ablation A3), so H1 has no
-    estimate."""
+    estimate_patch_effect is left out while no report may name a cause (`names_causes`,
+    config/causal.yaml) and with `causal_tool=False` (Phase 6's ablation A3): H1 has no estimate."""
     appid, window, baseline = scope.appid, scope.window, scope.baseline
     ids: dict[str, str] = {}
 
@@ -108,19 +107,19 @@ def core_evidence(tools: Tools, scope: Scope, *, causal_tool: bool = True) -> Co
     last("aspects")
     split = tools.decompose_change(appid, window, baseline)
     last("decomposition")
-    mentions = None
-    if scope.bundle_id is not None:
-        mentions = tools.update_mentions(appid, window, baseline)
-        last("mentions")
+    mentions = tools.update_mentions(appid, window, baseline)
+    last("mentions")
     row = None
-    if scope.bundle_id is not None and causal_tool:
+    if scope.bundle_id is not None and causal_tool and tools.bundle.causal.names_causes:
         tools.estimate_patch_effect(scope.bundle_id)
         last("estimate")
         served = tools.estimate_rows(tools.trace.calls[-1])
         row = next((r for r in served if r.horizon == scope.horizon), None)
     others = tools.other_events(appid, (near[0], window[1]))
     last("events")
-    return CoreEvidence(
+    usual = tools.usual_level(appid, window[0])
+    last("usual")
+    evidence = CoreEvidence(
         estimate=row,
         awards_days=days_in(window) - ordinary_days(*window),
         same_days=row is None or _covers(tools.bundle, row, window),
@@ -132,5 +131,14 @@ def core_evidence(tools: Tools, scope: Scope, *, causal_tool: bool = True) -> Co
         decomposition=split,
         mentions=mentions,
         events=tuple(others["events"]),
+        usual=usual,
         call_ids=ids,
     )
+    days = (near[0], window[1])
+    start = dated_start(evidence)
+    if start is not None:
+        after = min(start.last + timedelta(days=AFTER_DAYS), window[1])
+        days = (start.first - timedelta(days=BEFORE_DAYS), after)
+    around = tools.came_out(appid, days)
+    last("around")
+    return replace(evidence, around=around)

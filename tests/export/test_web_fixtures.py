@@ -44,25 +44,11 @@ def test_sample_data_is_invented_not_steam_data() -> None:
         assert b"store.steampowered" not in content
 
 
-def test_sample_shows_each_kind_of_estimate() -> None:
-    # Schema 3: the site's patch line has a case for each of these (Phase 4 Task 15).
+def test_the_sample_like_the_site_holds_no_estimate() -> None:
     files = sample_files()
-    assert json.loads(files["index.json"])["causal"]["default_method"] == "synth"
-    horizons = [
-        h
-        for name, content in files.items()
-        if name.startswith("games/")
-        for p in json.loads(content)["patches"]
-        if p["effect"] is not None
-        for h in p["effect"]["horizons"]
-    ]
-    assert any(h["effect"] is not None and not h["flags"] for h in horizons)
-    assert any(h["effect"] is not None and "confounded" in h["flags"] for h in horizons)
-    assert any(
-        h["effect"] is None and (h["reason"] or "").startswith("too few comparison games")
-        for h in horizons
-    )
-    assert any(h["reason"] == "window_not_complete" for h in horizons)
+    assert json.loads(files["index.json"])["causal"] is None
+    games = [json.loads(c) for name, c in files.items() if name.startswith("games/")]
+    assert {p["effect"] for game in games for p in game["patches"]} == {None}
 
 
 def test_sample_shows_each_kind_of_report() -> None:
@@ -74,14 +60,11 @@ def test_sample_shows_each_kind_of_report() -> None:
         if name.startswith("reports/")
     }
     assert json.loads(files["index.json"])["reports"] == len(reports) == 3
-    verified = [
-        r
-        for r in reports.values()
-        if not r["basic"] and any(c["claim_type"] == "causal" and not c["reworded"]
-                                  for c in r["claims"])
-    ]  # fmt: skip
-    assert verified
-    assert any(any(c["reworded"] for c in r["claims"]) and r["withheld"] for r in reports.values())
+    # No claim says what the update did, not even in a report written when they could.
+    claims = [c for r in reports.values() for c in r["claims"]]
+    assert claims
+    assert not [c for c in claims if c["claim_type"] == "causal" or c["reworded"]]
+    assert any(r["withheld"] for r in reports.values())
     assert any(r["basic"] and r["model_ids"] == {} for r in reports.values())
     linked = {
         p["report"]
@@ -93,8 +76,13 @@ def test_sample_shows_each_kind_of_report() -> None:
     assert {f"reports/{bundle}.json" for bundle in linked} == set(reports)
     # Schema 6: every report's page has a verdict, also a report written before there were any.
     documents = {name: json.loads(files[name]) for name in reports}
-    assert {d["verdict"]["level"] for d in documents.values()} == {"established", "none"}
+    assert {d["verdict"]["level"] for d in documents.values()} == {"clear", "none"}
     assert any("verdict" not in d["report"] for d in documents.values())
+    (clear,) = [d["verdict"] for d in documents.values() if d["verdict"]["level"] == "clear"]
+    assert clear["started"]
+    assert clear["around"][0]["title"] == "Update 2.0: new progression system"
+    assert [c["aspect"] for c in clear["complaints"]] == ["balance_difficulty", "content"]
+    assert clear["limit"]
     # Invented quote spans and review ids stay out, as the real ones do.
     for content in (files[name] for name in reports):
         assert b"progression grind" not in content

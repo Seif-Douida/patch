@@ -40,4 +40,4 @@ aa26d702f5297b4fb1d036de851ae96be2b0a0b9ff145cd68d61c6b1ac89d13f  evals/dates/me
 aaf8fa0a4d409947a59a46c6fab5ee78aa004d0d1db5f158238641fb9ef69b8e  evals/dates/playtime.parquet
 034f786d7ac493e4e3d83c1067452ce542730bb9bfb202cd2f5dee9201d93b4b  evals/dates/topics.parquet
 2b53e10e341609998d29b77a3ee67a597dfe918344553d780b1fe6cdc271ef7a  evals/dates/updates.csv
-s3  scoring_version
+s4  scoring_version

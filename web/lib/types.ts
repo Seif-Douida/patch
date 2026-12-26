@@ -2,8 +2,9 @@
 // Schema 2 added the aspect fields (null on a night without a model); schema 3 the patch estimates
 // (`causal` in the index, `effect` on each patch); schema 4 the reports (`reports` in the index,
 // `report` on each patch, and reports/{bundle_id}.json); schema 5 the reviews that mention no
-// aspect; schema 6 adds the verdicts (`verdict` on each patch and beside each report), absent in
-// schema 5, so they are optional.
+// aspect; schema 6 adds the verdicts (`verdict` on each patch and beside each report) and `bundle` on
+// each patch, absent in schema 5, so they are optional. In schema 6 the estimates are null: reports
+// name no cause, and the site shows none.
 
 export type Header = {
   schema_version: number;
@@ -45,20 +46,9 @@ export type AspectModel = {
   aspect_f1?: Record<string, number>;
 };
 
-export type CausalMethod = "its" | "synth"; // interrupted time series, synthetic control
-
-// How the patch estimates were made: the default method (chosen by the benchmark) and its report.
-export type CausalInfo = {
-  default_method: CausalMethod;
-  effects_version: string;
-  benchmark_report: string | null; // its path in the repository; null until the benchmark ran
-  validated: boolean; // a method met the benchmark's rule (ADR-007); false until it ran
-};
-
 export type SiteIndex = Header & {
   games: GameSummary[];
   aspect_model?: AspectModel | null; // schema 2
-  causal?: CausalInfo | null; // schema 3
   reports?: number; // schema 4: how many report files there are
 };
 
@@ -75,40 +65,16 @@ export type DayPoint = {
 
 export type PatchType = "major_update" | "patch" | "hotfix" | "event" | "marketing" | "other";
 
-// Why a horizon has no estimate when no stored estimate says (otherwise `reason` is the
-// estimator's own words, such as "too few comparison games without their own patch (3 of 5
-// needed)").
-export type EffectReasonCode =
-  | "window_not_complete"
-  | "another_patch_within_14_days" // 14 days only
-  | "not_estimated_yet"; // the nightly effects stage hasn't reached it
-
-// One horizon of a patch's estimated effect on the positive share.
-export type HorizonEffect = {
-  days: number; // 7 or 14
-  ends: string; // the window's last day
-  effect: number | null; // percentage points
-  lo90: number | null; // the 90% range
-  hi90: number | null;
-  method: CausalMethod | null;
-  // "confounded", "discounts_unknown", "volume_spike", "close_update", "after_awards", "binned"
-  flags: string[];
-  reason: string | null; // an EffectReasonCode, or the estimator's words; null with an effect
-};
-
-// A treatment patch's estimate is its bundle's: patches within 7 days of the first share one.
-export type PatchEffect = {
-  start: string; // the bundle's first day
-  horizons: HorizonEffect[]; // 7 days, then 14
-};
-
 export type Patch = {
   date: string;
   title: string;
   url: string;
   type: PatchType;
   treatment: boolean; // a major update or a patch: the posts the analysis tests
-  effect?: PatchEffect | null; // schema 3: null unless a treatment candidate
+  // Schema 5: its estimated effect, of which the site uses the group's first day only. Reports name
+  // no cause since schema 6, and it is null there.
+  effect?: { start: string } | null;
+  bundle?: string | null; // schema 6: patches within 7 days of the first share one, and a report
   report?: string | null; // schema 4: its bundle's report (the bundle id), null without one
   verdict?: PatchVerdict | null; // schema 6: its bundle's, null until its days are over
 };
@@ -139,9 +105,10 @@ export type GameData = Header & {
 // Schema 4: a patch bundle's report, as its public copy (src/patchpulse/agent/report.py
 // `public_copy`): the verified claims with how many reviews support each, never the reviews
 // themselves; withheld claims only as counts per verifier rule.
-// The verdict a report opens with (src/patchpulse/agent/verdict.py): was it the update, and how
-// sure are we? Fixed rules set the level and fixed words the sentences, never a model.
-export type VerdictLevel = "established" | "likely" | "clear" | "none" | "no_data";
+// The verdict a report opens with (src/patchpulse/agent/verdict.py): what changed, since when, and
+// what came out around then. It names no cause. Fixed rules set the level and fixed words the
+// sentences, never a model.
+export type VerdictLevel = "clear" | "back" | "none" | "no_data";
 
 // What a patch carries of it on its game's page.
 export type PatchVerdict = {
@@ -154,21 +121,45 @@ export type PatchVerdict = {
 
 export type Verdict = PatchVerdict & {
   version: string;
-  reasons: string[]; // why this level
-  held_back: string[]; // why not a surer one, or what still can't be ruled out
-  also: string[]; // what else was going on
-  doubts: string[]; // codes
-  named: string[]; // codes: the other causes it names
-  events: OtherEvent[]; // of those, what the studio announced
+  usual: number | null; // the game's usual level, in whole percent
+  reasons: string[]; // why this level: how much the game moves by itself, then its usual level
+  // The rest is for a clear change only.
+  started: string | null; // since when, in words
+  start_first: string | null; // the days it can have started on; null when we can't tell
+  start_last: string | null;
+  around: Around[]; // what came out close to it
+  around_more: number; // further ones, not listed
+  around_note: string | null; // what being on the list is worth
+  complaints: Complaint[]; // the topics that moved with it
+  complaints_note: string | null; // why there are none
+  also: string[];
+  marks: string[]; // codes
+  limit: string | null; // what the report can't tell
 };
 
-// Free days, going free to play or a new price beside the update, from the studio's own Steam post.
-export type OtherEvent = {
-  kind: "free_days" | "free_to_play" | "new_price";
-  first: string; // ISO dates
-  last: string | null; // null when the studio gave none
-  gid: string; // Steam's id of the post
+export type AroundKind =
+  | "update"
+  | "hotfix"
+  | "content"
+  | "sale"
+  | "discount"
+  | "free_days"
+  | "free_to_play"
+  | "new_price"
+  | "awards_week";
+
+export type Around = {
+  kind: AroundKind;
+  day: string;
+  ends: boolean; // an awards week that ends that day
+  last: string | null;
+  title: string | null; // a release's post
+  gid: string | null; // Steam's id of the post that tells of it
+  percent: number | null; // a discount's
 };
+
+// Reviews that complain about a topic, per 100 reviews.
+export type Complaint = { aspect: string; before: number; after: number };
 
 export type HypothesisCode = "H1" | "H2" | "H3" | "H4" | "H5";
 

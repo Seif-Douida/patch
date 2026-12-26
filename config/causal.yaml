@@ -6,3 +6,4 @@ validated: true
 spike_causal_ok: false
 close_causal_ok: true
 awards_causal_ok: false
+names_causes: false

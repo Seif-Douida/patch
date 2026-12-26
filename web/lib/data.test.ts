@@ -28,7 +28,7 @@ function siteData(schema: number): string {
     JSON.stringify({
       ...header,
       report: { report_id: "5001-14d", bundle_id: "5001", horizon: 14 },
-      ...(schema >= 6 ? { verdict: { level: "likely" } } : {}),
+      ...(schema >= 6 ? { verdict: { level: "clear" } } : {}),
     }),
   );
   return dir;
@@ -45,7 +45,7 @@ describe("site data", () => {
     expect(loadReport("5001", siteData(5)).report.report_id).toBe("5001-14d");
     // Schema 6 adds the verdicts; the live data has them from the first night after the deploy.
     expect(loadReport("5001", siteData(5)).verdict).toBeUndefined();
-    expect(loadReport("5001", siteData(6)).verdict?.level).toBe("likely");
+    expect(loadReport("5001", siteData(6)).verdict?.level).toBe("clear");
     // Schema 3 predates the reports; the live data has been at 4 since Phase 5.
     const old = siteData(3);
     expect(() => loadIndex(old)).toThrow("site data has schema 3; this site reads 4 or 5 or 6");

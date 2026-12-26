@@ -1,8 +1,9 @@
 """The verdict check's marks (ADR-031): what the frozen dates must give, and the PR comment.
 
-The marks are fixed numbers in evals/thresholds.yaml, not a comparison with main's last run: on a
-date without an update every credit is wrong, whatever main does. The two that ask for credited
-updates are there because rules that never credit anything would make no mistake at all.
+The marks are fixed numbers in evals/thresholds.yaml, not a comparison with main's last run. A clear
+change on a date without an update can be real, but it must stay rare: the line is what the game
+does in its quiet weeks. The mark on real updates is there because rules that never call a change
+clear would pass all the others.
 """
 
 from __future__ import annotations
@@ -13,26 +14,24 @@ from pathlib import Path
 
 import yaml
 
+from patchpulse.agent.verdict import CLEAR_LEVELS
 from patchpulse.evals.bundle import THRESHOLDS_PATH
 from patchpulse.evals.verdict_dates import NO_UPDATE, Group, Outcome
 
 KEY = "verdict_dates"
-CREDITS = ("established", "likely")
 GROUP_NAMES: dict[Group, str] = {
     "update": "real updates",
     "quiet": "days without an update",
     "awards": "weeks around Steam Awards",
     "late": "days before a hidden update",
 }
-LISTED = 40  # wrong credits and failed dates named in the comment
+LISTED = 40  # failed dates named in the comment
 
 
 @dataclass(frozen=True)
 class Marks:
-    wrong_established: Mapping[Group, int]  # at most, by group without an update
-    wrong_likely: Mapping[Group, int]
-    credited: int  # at least: real updates given either level
-    established: int  # at least
+    clear: Mapping[Group, int]  # clear changes, at most, by group without an update
+    clear_updates: int  # at least, around real updates
 
 
 @dataclass(frozen=True)
@@ -52,7 +51,7 @@ class MarkRow:
 @dataclass(frozen=True)
 class MarkResult:
     rows: tuple[MarkRow, ...]
-    wrong: tuple[Outcome, ...]  # an update blamed that wasn't there, or a date that failed
+    failed: tuple[Outcome, ...]  # dates without a verdict
 
     @property
     def breaches(self) -> tuple[str, ...]:
@@ -71,9 +70,8 @@ def read_marks(path: Path = THRESHOLDS_PATH) -> Marks | None:
     names = {f.name for f in fields(Marks)}
     if not isinstance(given, dict) or set(given) != names:
         raise ValueError(f"{path}: {KEY} must hold {', '.join(sorted(names))}")
-    for name in ("wrong_established", "wrong_likely"):
-        if not isinstance(given[name], dict) or set(given[name]) != set(NO_UPDATE):
-            raise ValueError(f"{path}: {KEY}.{name} must hold {', '.join(NO_UPDATE)}")
+    if not isinstance(given["clear"], dict) or set(given["clear"]) != set(NO_UPDATE):
+        raise ValueError(f"{path}: {KEY}.clear must hold {', '.join(NO_UPDATE)}")
     return Marks(**given)
 
 
@@ -82,37 +80,30 @@ def changed_marks(pr: Marks, main: Marks) -> tuple[str, ...]:
 
 
 def check(outcomes: Sequence[Outcome], marks: Marks) -> MarkResult:
-    def among(group: Group, *levels: str) -> int:
-        return sum(o.case.group == group and o.level in levels for o in outcomes)
-
     total = {group: sum(o.case.group == group for o in outcomes) for group in GROUP_NAMES}
+    clear = {
+        group: sum(o.case.group == group and o.level in CLEAR_LEVELS for o in outcomes)
+        for group in GROUP_NAMES
+    }
+    failed = tuple(o for o in outcomes if o.level is None)
     rows = [
         MarkRow(
-            f"wrong_{level}.{group}",
-            f"Wrongly {level}, {GROUP_NAMES[group]}",
+            f"clear.{group}",
+            f"Clear change, {GROUP_NAMES[group]}",
             total[group],
-            among(group, level),
-            limits[group],
+            clear[group],
+            marks.clear[group],
             at_least=False,
-        )
-        for level, limits in zip(
-            CREDITS, (marks.wrong_established, marks.wrong_likely), strict=True
         )
         for group in NO_UPDATE
     ]
-    updates = total["update"]
     rows += [
-        MarkRow("credited", "Real updates credited", updates, among("update", *CREDITS),
-                marks.credited, at_least=True),
-        MarkRow("established", "Real updates established", updates, among("update", "established"),
-                marks.established, at_least=True),
-        MarkRow("no_verdict", "Dates without a verdict", len(outcomes),
-                sum(o.level is None for o in outcomes), 0, at_least=False),
+        MarkRow("clear_updates", f"Clear change, {GROUP_NAMES['update']}", total["update"],
+                clear["update"], marks.clear_updates, at_least=True),
+        MarkRow("no_verdict", "Dates without a verdict", len(outcomes), len(failed), 0,
+                at_least=False),
     ]  # fmt: skip
-    wrong = [
-        o for o in outcomes if o.level is None or (o.case.group in NO_UPDATE and o.level in CREDITS)
-    ]
-    return MarkResult(tuple(rows), tuple(wrong))
+    return MarkResult(tuple(rows), failed)
 
 
 def render_verdict_comment(
@@ -129,8 +120,8 @@ def render_verdict_comment(
     lines = [
         f"## Verdict check: {verdict}",
         "",
-        "Every date goes through this PR's rules. On a day without an update, a verdict that "
-        "credits one is wrong.",
+        "Every date goes through this PR's rules. On a day without an update, a clear change "
+        "should be rare.",
         "",
         "| Check | Dates | Found | Allowed | |",
         "|---|---|---|---|---|",
@@ -147,20 +138,15 @@ def render_verdict_comment(
     if changed_dates:
         lines += ["", "This PR changes the dates themselves (evals/dates/), so its numbers don't "
                   "compare with main's. Merge it only on purpose."]  # fmt: skip
-    if result.wrong:
-        worst = sorted(
-            result.wrong,
-            key=lambda o: (o.level is not None, o.level != "established", o.case.appid,
-                           o.case.start),
-        )  # fmt: skip
-        lines += ["", "<details><summary>Wrong credits and failed dates</summary>", ""]
+    if result.failed:
+        lines += ["", "<details><summary>Dates without a verdict</summary>", ""]
         lines += [
             f"- {games.get(o.case.appid, str(o.case.appid))}, {o.case.start.day} "
-            f"{o.case.start:%B %Y} ({GROUP_NAMES[o.case.group]}): {o.level or o.error}"
-            for o in worst[:LISTED]
+            f"{o.case.start:%B %Y} ({GROUP_NAMES[o.case.group]}): {o.error}"
+            for o in result.failed[:LISTED]
         ]
-        if len(worst) > LISTED:
-            lines.append(f"\nand {len(worst) - LISTED} more in the run's file")
+        if len(result.failed) > LISTED:
+            lines.append(f"\nand {len(result.failed) - LISTED} more in the run's file")
         lines += ["", "</details>"]
     lines += ["", f"This PR: commit {commit}. It catches rules that got worse; it doesn't prove "
               "them right, since these dates helped to choose them."]  # fmt: skip

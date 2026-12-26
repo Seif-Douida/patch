@@ -360,7 +360,7 @@ class _Nodes:
     def rules(self, state: _State) -> dict[str, Any]:
         evidence, config = state["evidence"], self.deps.bundle.causal
         hypotheses = decide(evidence, config)
-        verdict = decide_verdict(evidence, hypotheses, config, state["scope"])
+        verdict = decide_verdict(evidence, hypotheses, state["scope"])
         return {"hypotheses": hypotheses, "verdict": verdict}
 
     def gather(self, state: _State) -> dict[str, Any]:
@@ -408,7 +408,6 @@ class _Nodes:
             self.deps.bundle.causal,
             review_bomb=is_supported(state["hypotheses"], "H3"),
             change=change_in(evidence),
-            established=state["verdict"].level == "established",
         )
         if basic:
             return {"verified": verified, "findings": _basic_findings(evidence, verified)}

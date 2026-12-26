@@ -174,7 +174,7 @@ def make_bundle(*games: GameData, default_method: str = "synth") -> Bundle:
     return Bundle(
         data_version=DATA_VERSION,
         built_on=LAST + timedelta(days=1),
-        causal=CausalConfig(default_method, "e2", "ab" * 32, validated=True),
+        causal=CausalConfig(default_method, "e2", "ab" * 32, validated=True, names_causes=True),
         games=games or (game_data(), other_game()),
     )
 
@@ -182,18 +182,17 @@ def make_bundle(*games: GameData, default_method: str = "synth") -> Bundle:
 SAMPLE_QUOTE = "the frame rate halves in every city map since the update"  # invented
 
 
-def sample_verdict(level: Level = "likely", title: str = "Likely the update") -> Verdict:
+def sample_verdict(
+    level: Level = "clear", title: str = "Positive reviews fell from 85% to 65%"
+) -> Verdict:
     return Verdict(
         level=level,
         title=title,
         lede="Positive reviews fell from 85% to 65% in the 7 days from the update.",
         before=85,
         after=65,
-        reasons=["That is more than this game moves by itself."],
-        held_back=["A Steam sale was running."],
-        also=[],
-        doubts=["sale"],
-        named=["sale"],
+        usual=84,
+        reasons=["This game rarely moves that much by itself."],
     )
 
 

@@ -240,6 +240,51 @@ def test_other_events_are_those_that_meet_the_days_asked() -> None:
     assert Tools(make_bundle(tiny_game()), Trace()).other_events(GAME, (D1, D3))["events"] == []
 
 
+def quiet_days(last: date, count: int) -> tuple[DayRow, ...]:
+    """That many days up to `last`, 80 of 100 reviews positive, never on sale."""
+    first = last - timedelta(days=count - 1)
+    return tuple(
+        DayRow(first + timedelta(days=i), 80, 100, sale=False, discount=0) for i in range(count)
+    )
+
+
+def test_what_came_out_says_how_often_that_happens() -> None:
+    events = (
+        GameEvent(EventKind.FREE_DAYS, date(2026, 8, 1), date(2026, 8, 1), "0801"),
+        GameEvent(EventKind.FREE_DAYS, D2, D2, "1002"),
+    )
+    # 200 days before 1 October: 198 periods of 3 days, 3 of which hold 1 August.
+    tools = Tools(make_bundle(tiny_game(days=quiet_days(D3, 203), events=events)), Trace())
+
+    result = tools.came_out(GAME, (D1, D3))
+
+    assert result["window"] == ["2026-10-01", "2026-10-03"]
+    assert [(i["kind"], i["day"], i["gid"]) for i in result["items"]] == [
+        ("free_days", "2026-10-02", "1002")
+    ]
+    assert (result["often_pct"], result["often_days"]) == (round(100 * 3 / 198, 1), 200)
+    json_able(result)
+    assert tools.rerun(tools.trace.calls[-1]) == result
+
+    young = Tools(make_bundle(tiny_game(days=quiet_days(D3, 60), events=events)), Trace())
+    assert young.came_out(GAME, (D1, D3))["often_pct"] is None  # too little to say how often
+    empty = tools.came_out(GAME, (date(2026, 9, 1), date(2026, 9, 3)))
+    assert (empty["items"], empty["often_pct"]) == ([], None)
+
+
+def test_the_usual_level_is_the_typical_month_before_that_day() -> None:
+    fell = tuple(DayRow(d, 10, 100, sale=False, discount=0) for d in (D1, D2, D3))
+    days = quiet_days(date(2026, 9, 30), 200) + fell
+    tools = Tools(make_bundle(tiny_game(days=days)), Trace())
+
+    result = tools.usual_level(GAME, D1)
+
+    # Six months of 30 days, and 20 days of a seventh with reviews enough.
+    assert result == {"appid": GAME, "before": "2026-10-01", "level": 80, "months": 7}
+    json_able(result)
+    assert Tools(make_bundle(tiny_game()), Trace()).usual_level(GAME, D1)["level"] is None
+
+
 def test_estimate_patch_effect_serves_like_the_store() -> None:
     bundle = make_bundle()
     rows = game_data().estimates

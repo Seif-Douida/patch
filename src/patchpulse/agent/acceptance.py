@@ -34,7 +34,6 @@ from patchpulse.agent.tracing import Observer, Tracer
 from patchpulse.agent.verifier import (
     HYPOTHESIS_TITLES,
     NO_ESTIMATE_CITED,
-    NOT_ESTABLISHED,
     CausalCheck,
 )
 from patchpulse.causal.its import POSITIVE_SHARE
@@ -57,7 +56,7 @@ RULE_COUNTS = {
     "V5": "claims withheld: a cause implied without an estimate",
     "V7": "claims withheld: a review's own words repeated",
 }
-CAUSES = (*BLOCKERS, NOT_ESTABLISHED, NO_ESTIMATE_CITED)
+CAUSES = (*BLOCKERS, NO_ESTIMATE_CITED)
 
 
 @dataclass(frozen=True)
