@@ -40,7 +40,7 @@ from patchpulse.models.artifact import record_metrics
 from patchpulse.models.s0 import save_s0, train_s0
 from patchpulse.pipeline import runner
 from patchpulse.pipeline.dbt import DbtResult
-from patchpulse.pipeline.effects import EffectsOutcome
+from patchpulse.pipeline.effects import EffectsOutcome, run_effects
 from patchpulse.pipeline.indexing import IndexOutcome, run_index
 from patchpulse.pipeline.reports import ReportsOutcome, run_reports
 from patchpulse.pipeline.runner import (
@@ -205,7 +205,8 @@ def env(new_database: Callable[[], Settings], tmp_path: Path) -> Env:
 
 
 def test_nightly_end_to_end_with_mocked_steam(env: Env) -> None:
-    result = env.run()
+    # The real estimates too, though config/causal.yaml turns them off (the test below).
+    result = env.run(effects=run_effects)
 
     assert result.status == "succeeded"
     ((files, version),) = env.publisher.calls
@@ -1103,6 +1104,16 @@ def test_failing_mentions_are_a_warning_and_the_night_publishes(
         "SELECT severity FROM ops.data_quality_result WHERE check_name = 'mentions_skipped'"
     )
     assert finding.severity == "warn"
+
+
+def test_no_estimate_is_made_while_no_report_may_name_a_cause(env: Env) -> None:
+    result = env.run(dbt=ok_dbt, export=stub_export)
+
+    assert result.status == "succeeded"
+    assert result.stages["effects"]["skipped"].startswith("reports name no cause")
+    assert not env.rows(
+        "SELECT * FROM ops.data_quality_result WHERE check_name = 'effects_skipped'"
+    )  # a choice, not a fault
 
 
 def test_effects_failure_is_a_warning_and_the_night_publishes(env: Env) -> None:
