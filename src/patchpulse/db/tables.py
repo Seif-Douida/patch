@@ -1,6 +1,6 @@
 """SQLAlchemy Core definitions of the tables Alembic owns, for the loaders.
 
-They mirror migrations 0001 to 0010; `test_table_definitions_match_the_migrated_schema` keeps
+They mirror migrations 0001 to 0011; `test_table_definitions_match_the_migrated_schema` keeps
 them in step. Datetime columns hold naive UTC (DATETIME2 has no time zone).
 """
 
@@ -112,6 +112,17 @@ news_classification = Table(
     Column("ambiguous", Boolean, nullable=False),
     Column("run_id", BigInteger, nullable=False),
     Column("release_day", Date),  # null: it shipped on the day of its post
+    schema="raw",
+)
+
+# What else happened (migration 0011, ADR-030): the events the finder read in a post, as JSON.
+news_event = Table(
+    "news_event",
+    metadata,
+    Column("gid", Unicode(32), primary_key=True),
+    Column("finder_version", Unicode(32), primary_key=True),
+    Column("events", UnicodeText, nullable=False),
+    Column("run_id", BigInteger, nullable=False),
     schema="raw",
 )
 

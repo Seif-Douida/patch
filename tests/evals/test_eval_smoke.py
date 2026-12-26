@@ -32,6 +32,7 @@ from patchpulse.evals.retrieval_suite import RetrievalScores
 from patchpulse.evals.runner import Case, make_router, run_arm
 from patchpulse.evals.scoring import score_case
 from patchpulse.evals.smoke import SmokeMetrics, run_smoke, verifier_decisions
+from patchpulse.ingest.events import EventKind, GameEvent
 
 START = datetime(2026, 11, 15, 10, 0, tzinfo=UTC)
 KEY = base64.b64encode(b"k" * 32).decode()  # a low-entropy test key
@@ -170,6 +171,30 @@ def test_an_established_report_replays_as_it_ran(tmp_path: Path) -> None:
 
     assert decisions == recorded_decisions(stored)
     assert decisions["c2"] == "shipped"
+
+
+def test_a_report_beside_free_days_replays_as_it_ran(tmp_path: Path) -> None:
+    """The same update as above, with a free weekend beside it: no longer credited, and the claim
+    that says "caused" is reworded, in the run and in the replay."""
+    world = World(tmp_path / "world", Scripted())
+    data = game_data(date(2025, 9, 1))
+    day = next(p.day for p in data.patches if p.bundle_id == "p1")
+    weekend = GameEvent(EventKind.FREE_DAYS, day, None, "77")
+    data = replace(data, days=tuple(replace(d, discount=0) for d in data.days), events=(weekend,))
+    bundle = make_bundle(data, other_game())
+    run = run_recorded(ReportRequest.for_bundle("p1", 7), replace(world.deps, bundle=bundle))
+    stored = StoredCase.from_record(
+        run, case="p1", arm="main", data_version=1, misses=[], indexed_reviews=None
+    )
+    assert stored.report is not None
+    assert stored.report.verdict is not None
+    assert stored.report.verdict.level == "clear"
+    assert [event.gid for event in stored.report.verdict.events] == ["77"]
+
+    decisions = verifier_decisions(stored, bundle)
+
+    assert decisions == recorded_decisions(stored)
+    assert decisions["c2"] == "reworded"
 
 
 def test_a_loosened_verifier_shows_regressions(

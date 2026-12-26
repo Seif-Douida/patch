@@ -25,6 +25,8 @@ from patchpulse.causal import bundles as patch_bundles
 from patchpulse.causal.config import CAUSAL_CONFIG_PATH, CausalConfig, read_causal_config
 from patchpulse.causal.its import POSITIVE_SHARE, VOLUME, aspect_outcome
 from patchpulse.causal.store import StoredEstimate, all_latest_estimates
+from patchpulse.ingest.events import EventKind, GameEvent
+from patchpulse.ingest.load import stored_events
 from patchpulse.ingest.prices import fill_one_day_gaps
 from patchpulse.labeling.taxonomy import ASPECTS, NO_REASON
 from patchpulse.labeling.update_words import WORDS_VERSION
@@ -109,6 +111,7 @@ class GameData:
     patches: tuple[PatchRow, ...]
     estimates: tuple[StoredEstimate, ...]
     mentions: tuple[MentionRow, ...] = ()  # none in a bundle built before they were counted
+    events: tuple[GameEvent, ...] = ()  # what else happened, from the studio's own posts
 
 
 @dataclass(frozen=True)
@@ -139,6 +142,7 @@ ALLOWED_FIELDS = _names(
     MentionRow,
     PatchRow,
     StoredEstimate,
+    GameEvent,
 ) | {"schema"}
 
 
@@ -205,6 +209,15 @@ def _game(g: dict[str, Any]) -> GameData:
         mentions=tuple(
             MentionRow(**{**m, "date": date.fromisoformat(m["date"])})
             for m in g.get("mentions", [])
+        ),
+        events=tuple(
+            GameEvent(
+                kind=EventKind(e["kind"]),
+                first=date.fromisoformat(e["first"]),
+                last=None if e["last"] is None else date.fromisoformat(e["last"]),
+                gid=e["gid"],
+            )
+            for e in g.get("events", [])
         ),
     )
 
@@ -361,6 +374,7 @@ def build_bundle(
                 bundle_id=bundle_of.get(str(r.patch_id)),
             )
         )
+    events = stored_events(connection)
     estimates: dict[int, list[StoredEstimate]] = {a: [] for a in games}
     outcomes = {POSITIVE_SHARE, VOLUME, *map(aspect_outcome, ASPECTS)}
     for e in all_latest_estimates(connection):
@@ -386,6 +400,7 @@ def build_bundle(
                     )
                 ),
                 mentions=tuple(sorted(mentions[appid], key=lambda m: m.date)),
+                events=events.get(appid, ()),
             )
             for appid, (name, genres) in sorted(games.items())
         ),

@@ -29,6 +29,7 @@ from patchpulse.agent.timing import Start
 from patchpulse.agent.tools import Tools, Trace
 from patchpulse.causal.decompose import Decomposition, decompose
 from patchpulse.causal.placebos import Change, spread_of
+from patchpulse.ingest.events import EventKind, GameEvent
 
 FIRST, LAST = date(2025, 7, 1), date(2025, 12, 31)
 AWARDS_WEEK = (date(2025, 11, 24), date(2025, 12, 1))
@@ -187,6 +188,24 @@ def test_the_evidence_counts_the_mentions_of_the_days_compared() -> None:
     assert found.call_ids["mentions"]
     assert uncounted.mentions is not None
     assert "error" in uncounted.mentions
+
+
+def test_the_evidence_holds_what_else_happened_around_the_update() -> None:
+    """From three days before the update, as for a sale, to the last day compared."""
+    game = autumn()
+
+    def on(offset: int, kind: EventKind = EventKind.NEW_PRICE) -> GameEvent:
+        return GameEvent(kind, UPDATE + timedelta(days=offset), None, str(offset))
+
+    scope, found = evidence(replace(game, events=tuple(map(on, (-4, -3, 0, 6, 7)))))
+
+    assert (scope.window[1] - UPDATE).days == 6
+    assert [e["gid"] for e in found.events] == ["-3", "0", "6"]
+    assert change_in(found).other_event
+    assert found.call_ids["events"]
+    _, quiet = evidence(game)
+    assert quiet.events == ()
+    assert not change_in(quiet).other_event
 
 
 def test_a_question_without_an_update_has_no_start_to_judge() -> None:

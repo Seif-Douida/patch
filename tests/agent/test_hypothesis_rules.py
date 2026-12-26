@@ -148,6 +148,17 @@ def test_h2_a_price_change_or_sale() -> None:
     )
 
 
+@pytest.mark.parametrize("kind", ["free_days", "free_to_play", "new_price"])
+def test_h2_isnt_ruled_out_beside_free_days_or_a_new_price(kind: str) -> None:
+    beside = replace(QUIET, events=({"kind": kind, "first": "2026-10-20", "last": None},))
+    assert status(beside, "H2") == ("inconclusive", "H2.other_event")
+    # A sale keeps its own rules.
+    sale = replace(
+        beside, near_start=period(150, 30, sale=1), decomposition=split(*FELL, -0.5, (-1.5, 0.5))
+    )
+    assert status(sale, "H2") == ("inconclusive", "H2.mix_steady")
+
+
 def test_h2_needs_a_change_to_explain() -> None:
     sale = replace(QUIET, near_start=period(150, 30, discount=3))
     newcomers = replace(sale, decomposition=split(*STEADY, -2.0, (-3.0, -1.0), 30.0, (22.0, 38.0)))

@@ -20,7 +20,7 @@ HORIZONS = (7, 14)
 # The days before the window it's compared with, Steam Awards weeks left out (ADR-029 amendment 1).
 # Two weeks, as the site's topic table: with four, a crash long over still bent the comparison.
 BASELINE_DAYS = 14
-NEAR_START_DAYS = 3  # a sale or discount within 3 days of the start (Phase 4's flags)
+NEAR_START_DAYS = 3  # a sale, a discount or an event this close to the start (Phase 4's flags)
 DAILY_UP_TO_DAYS = 14  # a window up to two weeks is shown by day, a longer one by week
 
 
@@ -118,6 +118,8 @@ def core_evidence(tools: Tools, scope: Scope, *, causal_tool: bool = True) -> Co
         last("estimate")
         served = tools.estimate_rows(tools.trace.calls[-1])
         row = next((r for r in served if r.horizon == scope.horizon), None)
+    others = tools.other_events(appid, (near[0], window[1]))
+    last("events")
     return CoreEvidence(
         estimate=row,
         awards_days=days_in(window) - ordinary_days(*window),
@@ -129,5 +131,6 @@ def core_evidence(tools: Tools, scope: Scope, *, causal_tool: bool = True) -> Co
         aspects=aspects,
         decomposition=split,
         mentions=mentions,
+        events=tuple(others["events"]),
         call_ids=ids,
     )

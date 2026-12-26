@@ -30,9 +30,11 @@ from patchpulse.db import tables
 from patchpulse.db.engine import make_engine
 from patchpulse.db.migrate import upgrade_to_head
 from patchpulse.db.provision import WRITER_USER, provision_writer
+from patchpulse.ingest.events import Event, EventKind
 from patchpulse.ingest.games import Game, Role
 from patchpulse.ingest.load import (
     upsert_classifications,
+    upsert_events,
     upsert_games,
     upsert_news,
     upsert_prices,
@@ -257,6 +259,11 @@ def built(new_database: Callable[[], Settings], tmp_path_factory: pytest.TempPat
                 for appid, day, words, counts in counted
             ],
         )  # fmt: skip
+        gid: str = connection.execute(
+            text("SELECT MIN(gid) FROM raw.steam_news WHERE appid = :a"), {"a": GAME_A}
+        ).scalar_one()
+        free = Event(EventKind.FREE_DAYS, DAY1.date(), DAY3.date())
+        upsert_events(connection, {gid: (free,)}, run_id=2)
         bundle = build_bundle(
             connection, run_id=2, today=TODAY.date(), causal_config_path=config_path
         )
@@ -281,6 +288,14 @@ def test_the_bundle_holds_tonights_count_of_mentions(built: Built) -> None:
         MentionRow(DAY3.date(), 1, 1, 0, 0),
     )
     assert other.mentions == ()
+
+
+def test_the_bundle_holds_what_else_happened(built: Built) -> None:
+    game, other = built.bundle.games
+    (event,) = game.events
+    assert (event.kind, event.first, event.last) == ("free_days", DAY1.date(), DAY3.date())
+    assert event.gid in {p.gid for p in game.patches}
+    assert other.events == ()
 
 
 def test_bundle_matches_the_marts(built: Built) -> None:

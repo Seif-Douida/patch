@@ -27,6 +27,7 @@ EXPECTED_TABLES = {
     "raw.steam_review",
     "raw.steam_news",
     "raw.news_classification",
+    "raw.news_event",
     "raw.steam_price",
     "raw.review_aspect_score",
     "ops.pipeline_run",
