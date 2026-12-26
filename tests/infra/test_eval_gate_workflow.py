@@ -96,7 +96,7 @@ def test_no_model_azure_or_cluster_secrets() -> None:
 
 def test_pinned_like_ci() -> None:
     ci = load("ci.yml")
-    ci_steps = ci["jobs"]["integration"]["steps"]
+    ci_steps = ci["jobs"]["integration-group"]["steps"]
     ci_checkout = next(s for s in ci_steps if s.get("uses", "").startswith("actions/checkout"))
     ci_uv = next(s for s in ci_steps if s.get("uses", "").startswith("astral-sh/setup-uv"))
 
