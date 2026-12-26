@@ -11,9 +11,9 @@
 failed and the two new ones, and prompt d3 for them and for the pilot's 500. `--third` is the last
 try for `enjoyment` and `community`: prompt d4, for 200 new reviews and the second round's 300.
 
-`ask` uses the project's key and Seif's two extra ones (KEY_PROJECT1 and KEY_PROJECT2 in .env, never
-in Azure). Limits are per Google project, so each key has its own limiter and its own day count, and
-each stops at `use_fraction` of the daily limit. Everything printed is counts and scores.
+`ask` uses the project's key and Seif's extra ones (labeling/google_keys.py). Each has its own
+limiter and its own day count, and stops at `use_fraction` of the daily limit. Everything printed is
+counts and scores.
 """
 
 from __future__ import annotations

@@ -65,7 +65,9 @@ candidates:
   # 22 Dec 2026). Google says its probabilities differ from Decision 1's, so its yes/no cut-offs
   # were chosen in the pilot (labeling/topics_v2.py). Bulk labelling leaves a tenth of a project's
   # quota to its other work, and sends at an even pace: Google refused every burst of requests that
-  # differ only by their review (22 Dec 2026).
+  # differ only by their review (22 Dec 2026). It counts those over every key at once, and publishes
+  # no number: 48 a minute held for 13 hours, and anything faster was refused within 5 minutes
+  # (26 Dec 2026, 60,000 answers).
   gemini-decision-2:
     provider: decisions
     id: gemini-decision-2
@@ -76,6 +78,7 @@ candidates:
     system_instruction: false
     use_fraction: 0.9
     even_pace: true
+    similar_per_minute: 50
 
 # The bake-off winner was gemma-4-31b (plan Task 9, 2026-10-12, reports/aspects/teacher-bakeoff.md).
 # Google's free tier kept failing it, so the silver set is labeled by the same model self-hosted.

@@ -8,8 +8,9 @@ and resets at midnight in Los Angeles, when Google resets the free quota. Both c
 
 A model with `even_pace` also gets its requests spread over the minute: each waits until the one
 before it has used its share of the minute's tokens (or requests). Google refuses a burst of
-near-identical requests (the same questions about another review) long before a per-minute limit,
-and that costs a whole minute's wait. Its pages give no number for that limit (22 Dec 2026).
+near-identical requests (the same questions about another review) long before a per-minute limit.
+Its pages give no number for that limit; `similar_per_minute` is the rate it accepted here, over
+every key at once (google_keys.py shares it out).
 """
 
 from __future__ import annotations
@@ -67,6 +68,8 @@ class RequestLimiter:
     ) -> None:
         self.model = limits.id
         self.requests_per_minute = limits.share(limits.rpm)
+        if limits.similar_per_minute is not None:
+            self.requests_per_minute = min(self.requests_per_minute, limits.similar_per_minute)
         self.tokens_per_minute = limits.share(limits.tpm)
         self.requests_per_day = limits.share(limits.rpd)
         self.even_pace = limits.even_pace

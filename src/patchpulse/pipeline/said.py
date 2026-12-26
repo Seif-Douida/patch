@@ -1,6 +1,6 @@
 """The nightly step that writes "What players say" (agent/said.py): a few counted sentences for each
 update whose report shows a clear fall, until the runner's deadline (PP_SAID_BUDGET_MINUTES, within
-the night). It has its own step because a fall takes up to 10 minutes to count at Google's pace,
+the night). It has its own step because a fall takes up to 21 minutes to count at Google's pace,
 and the reports have 3.
 
 - The latest falls first. One that wouldn't finish in the time left isn't started, and the smaller
@@ -63,7 +63,7 @@ from patchpulse.retrieval.qdrant import make_client
 log = logging.getLogger("patchpulse.pipeline.said")
 
 COUNTER = "gemini-decision-2"  # config/models.yaml's candidate
-SECONDS_AN_ANSWER = 0.6  # the free tier's 50,000 tokens a minute, at an even pace
+SECONDS_AN_ANSWER = 1.2  # config/models.yaml's similar_per_minute: 50
 START_S = 30.0  # reading the reviews and writing the sentences
 
 Section = Callable[[Fall], Found | None]

@@ -54,7 +54,7 @@ class Settings(BaseSettings):
     # with, and the stage's time budget. No key means the stage is skipped; 0 turns it off.
     gemini_api_key: SecretStr | None = None
     reports_budget_minutes: int = 3
-    # "What players say" (pipeline/said.py): the step's time budget; a long fall takes about 10
+    # "What players say" (pipeline/said.py): the step's time budget; a long fall takes about 21
     # minutes to count. 0 keeps the step and the section off the site: it stays 0 until the
     # section passes its test (evals/said/marks.yaml).
     said_budget_minutes: int = 0
@@ -96,10 +96,12 @@ class LabSettings(BaseSettings):
     # Review ids, splits and labels only: committed (spec C4).
     gold_dir: Path = Path("data/gold")
     gemini_api_key: SecretStr | None = None
-    # Topics v2: the free-tier keys of Seif's two other Google projects, for bulk labelling only.
+    # The free-tier keys of Seif's four other Google projects, for bulk work on this machine only.
     # They live in the local .env under these names and never reach Azure or GitHub.
     key_project1: SecretStr | None = Field(default=None, validation_alias="KEY_PROJECT1")
     key_project2: SecretStr | None = Field(default=None, validation_alias="KEY_PROJECT2")
+    key_project3: SecretStr | None = Field(default=None, validation_alias="KEY_PROJECT3")
+    key_project4: SecretStr | None = Field(default=None, validation_alias="KEY_PROJECT4")
     # A self-hosted, OpenAI-style teacher server (ADR-020): its /v1 address and key, not committed.
     llm_server_url: str | None = None
     llm_server_key: SecretStr | None = None

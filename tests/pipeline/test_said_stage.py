@@ -15,6 +15,7 @@ from sqlalchemy import Engine, select
 
 from patchpulse.agent.bundle import Bundle
 from patchpulse.agent.said import (
+    COUNT,
     MIN_REVIEWS,
     SAID_VERSION,
     Counted,
@@ -31,7 +32,16 @@ from patchpulse.config import Settings
 from patchpulse.db import tables
 from patchpulse.labeling.decision_scores import ScoreStore
 from patchpulse.labeling.decisions import DecisionAnswer
-from patchpulse.pipeline.said import SaidOutcome, make_section, seconds_for, write_sections
+from patchpulse.labeling.teachers import load_model_config
+from patchpulse.pipeline.said import (
+    COUNTER,
+    SECONDS_AN_ANSWER,
+    START_S,
+    SaidOutcome,
+    make_section,
+    seconds_for,
+    write_sections,
+)
 
 CRASH = "The game crashes when a mission starts."
 FALLS = {"p0": sample_verdict(), "p1": sample_verdict()}
@@ -238,4 +248,12 @@ def test_a_section_stops_when_the_time_is_up(tmp_path: Path) -> None:
 def test_the_time_a_fall_needs_comes_from_its_negative_reviews() -> None:
     small, big = one_fall(2 * MIN_REVIEWS), one_fall(100_000)
 
-    assert seconds_for(small) < seconds_for(big) < 12 * 60
+    assert seconds_for(small) < seconds_for(big)
+    assert seconds_for(big) == START_S + SECONDS_AN_ANSWER * COUNT  # none are negative before
+
+
+def test_the_time_a_fall_needs_follows_the_pace_google_accepts() -> None:
+    pace = load_model_config().candidates[COUNTER].similar_per_minute
+
+    assert pace is not None
+    assert pytest.approx(60 / pace) == SECONDS_AN_ANSWER

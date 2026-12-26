@@ -431,3 +431,10 @@ def test_sentences_for_the_reader_start_with_the_shown_ones() -> None:
     first, second = draw_sentences(RESULTS, answers)
     assert (first[1], len(first[2])) == (CRASH, BEHIND)
     assert second[1] == "Rare."
+
+
+def test_more_keys_are_no_faster_than_the_limit_they_share() -> None:
+    assert said_cli.minutes_for(750, keys=1, together=120) == 10
+    assert said_cli.minutes_for(1_200, keys=2, together=120) == 10
+    assert said_cli.minutes_for(1_200, keys=5, together=120) == 10
+    assert said_cli.minutes_for(1_500, keys=2, together=None) == 10

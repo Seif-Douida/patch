@@ -65,7 +65,7 @@ REVIEWS_FILE = "reviews.parquet"
 CACHE_FILE = "answers.sqlite"  # the writer's
 SCORES_FILE = "counts.sqlite"
 PAIR_FILES = 6
-ANSWERS_A_MINUTE = 100  # a key's, about
+ANSWERS_A_MINUTE = 75  # one key's, about: its tokens a minute
 
 
 def register(commands: Any) -> None:
@@ -159,15 +159,23 @@ def _counter(settings: LabSettings, folder: Path, *, keys: int | None = None) ->
     return counter(clients[:keys], ScoreStore(folder / SCORES_FILE), MODEL)
 
 
+def minutes_for(needed: int, *, keys: int, together: int | None) -> float:
+    """How long `needed` answers take: the keys share one limit on similar requests."""
+    pace = keys * ANSWERS_A_MINUTE
+    return needed / (pace if together is None else min(pace, together))
+
+
 def _run(settings: LabSettings, part: str, *, check: bool) -> int:
     periods = read_periods(PERIODS_FILE, part)
     reviews = LocalReviews.read(settings.data_dir / REVIEWS_FILE, periods)
     planted = read_planted() if part == "test" else []
     keys = len(google_keys(settings))
     needed = _needed(periods, reviews)
+    together = load_model_config().candidates[MODEL].similar_per_minute
     print(
         f"{part}: {len(periods)} periods, at most {needed:,} reviews to count with {keys} keys, "
-        f"about {needed / keys / ANSWERS_A_MINUTE:.0f} minutes. Method {SAID_VERSION}."
+        f"about {minutes_for(needed, keys=keys, together=together):.0f} minutes. "
+        f"Method {SAID_VERSION}."
     )
     if check:
         return 0

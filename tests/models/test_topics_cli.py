@@ -54,6 +54,7 @@ def lab(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> list[httpx2.Request]
     (tmp_path / "config").mkdir()
     models = (REPO / "config" / "models.yaml").read_text("utf-8")
     fast = models.replace("rpm: 200\n", "rpm: 200000\n").replace("tpm: 50000\n", "tpm: 90000000\n")
+    fast = fast.replace("similar_per_minute: 50\n", "similar_per_minute: 200000\n")
     (tmp_path / "config" / "models.yaml").write_text(fast, encoding="utf-8")  # no waiting
     gold = tmp_path / "data" / "gold"
     gold.mkdir(parents=True)
@@ -86,7 +87,7 @@ def pilot_dir(tmp_path: Path) -> Path:
 
 
 def test_the_extra_keys_never_reach_azures_settings() -> None:
-    assert {"key_project1", "key_project2"} <= set(LabSettings.model_fields)
+    assert {f"key_project{n}" for n in (1, 2, 3, 4)} <= set(LabSettings.model_fields)
     assert not [name for name in Settings.model_fields if name.startswith("key_")]
 
 
