@@ -51,10 +51,11 @@ def texty_case(case: str, arm: str = "main") -> StoredCase:
     result = result.model_copy(update={"summary": f"{SENTINEL} summary"})
     trace = Trace(calls=[aspects_call(1.0, 2.0)], retrieved={101: f"{SENTINEL} review"})
     draft = Draft(findings=[], claims=[*shipped, withheld[0].claim])
-    record = RunRecord(result, WINDOW, result.hypotheses, draft, f"{SENTINEL} raw", trace, False)
-    return StoredCase.from_record(
+    record = RunRecord(result, WINDOW, result.hypotheses, draft, trace, False)
+    stored = StoredCase.from_record(
         record, case=case, arm=arm, data_version=60, misses=[], indexed_reviews=0
     )
+    return stored.model_copy(update={"raw_summary": f"{SENTINEL} raw"})
 
 
 def results() -> object:

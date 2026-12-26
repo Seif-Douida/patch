@@ -13,17 +13,21 @@ from sqlalchemy import Engine, insert, inspect, text
 from patchpulse.db import tables
 from patchpulse.ingest.coverage import Coverage
 from patchpulse.ingest.day_counts import DayCounts
+from patchpulse.ingest.events import Event, EventKind, GameEvent
 from patchpulse.ingest.games import Game, Role
 from patchpulse.ingest.load import (
     last_count_days,
+    news_without_events,
     oldest_official_post,
     purge_raw_pages,
     read_coverage,
     record_dq,
     record_page,
     store_day_counts,
+    stored_events,
     stored_news_without,
     upsert_classifications,
+    upsert_events,
     upsert_games,
     upsert_news,
     upsert_prices,
@@ -337,6 +341,9 @@ def test_oldest_official_post_ignores_press(migrated_engine: Engine) -> None:
         assert oldest_official_post(connection, 949230) is None
 
 
+FREE = Event(EventKind.FREE_DAYS, date(2026, 5, 1), date(2026, 5, 5))
+
+
 def classified(gid: str, version: str) -> dict[str, Any]:
     return {
         "gid": gid,
@@ -372,6 +379,52 @@ def test_stored_news_without_a_version_lists_only_unclassified(migrated_engine: 
         ("1", "Patch 1.2.3", ["patchnotes"], OFFICIAL_FEED, datetime(2025, 5, 1, 12, tzinfo=UTC)),
     ]
     assert all(i.contents == "" and i.appid == 553850 for i in found)
+
+
+def test_events_are_read_once_a_version_from_tracked_games_official_posts(
+    migrated_engine: Engine,
+) -> None:
+    body = "Helldivers 2 is free from May 1 to May 5."  # invented
+    posts = [
+        post("1", 553850, datetime(2026, 4, 28, 12, tzinfo=UTC)).model_copy(
+            update={"contents": body}
+        ),
+        post("2", 553850, datetime(2026, 4, 29, 12, tzinfo=UTC)),
+        post("3", 553850, datetime(2026, 4, 30, 12, tzinfo=UTC), "PC Gamer"),
+        post("4", 949230, datetime(2026, 4, 30, 12, tzinfo=UTC)),
+        post("5", 255710, datetime(2026, 4, 30, 12, tzinfo=UTC)),  # a comparison game
+    ]
+    tracked = [553850, 949230]
+    with migrated_engine.begin() as connection:
+        upsert_news(connection, posts, run_id=1)
+        unread = news_without_events(connection, tracked)
+        assert [(p.gid, p.contents) for p in unread] == [("1", body), ("2", ""), ("4", "")]
+        upsert_events(connection, {"1": (FREE,), "2": ()}, run_id=1)
+        assert [p.gid for p in news_without_events(connection, tracked)] == ["4"]
+        connection.execute(text("UPDATE raw.news_event SET finder_version = 'events-v0'"))
+        assert [p.gid for p in news_without_events(connection, tracked)] == ["1", "2", "4"]
+
+
+def test_stored_events_are_joined_per_game(migrated_engine: Engine) -> None:
+    longer = Event(EventKind.FREE_DAYS, None, date(2026, 5, 6), titled=True)
+    price = Event(EventKind.NEW_PRICE, date(2026, 6, 2), None)
+    with migrated_engine.begin() as connection:
+        upsert_news(
+            connection,
+            [
+                post("1", 553850, datetime(2026, 4, 28, 12, tzinfo=UTC)),
+                post("2", 553850, datetime(2026, 5, 4, 12, tzinfo=UTC)),
+                post("4", 949230, datetime(2026, 6, 1, 12, tzinfo=UTC)),
+            ],
+            run_id=1,
+        )
+        upsert_events(connection, {"1": (FREE,), "2": (longer,), "4": ()}, run_id=1)
+        upsert_events(connection, {"4": (price,)}, run_id=2)  # the studio edited its post
+
+        assert stored_events(connection) == {
+            553850: (GameEvent(EventKind.FREE_DAYS, date(2026, 5, 1), date(2026, 5, 6), "2"),),
+            949230: (GameEvent(EventKind.NEW_PRICE, date(2026, 6, 2), None, "4"),),
+        }
 
 
 def test_stored_news_keeps_the_body_of_games_whose_release_day_is_read(

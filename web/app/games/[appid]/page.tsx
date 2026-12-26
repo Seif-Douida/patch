@@ -4,7 +4,7 @@ import { GameCharts } from "@/components/GameCharts";
 import { WatchedTitle } from "@/components/HeaderTitle";
 import { LazyDetails } from "@/components/LazyDetails";
 import { LevelBar } from "@/components/LevelBar";
-import { EstimateNote, MethodNote } from "@/components/MethodNote";
+import { MethodNote } from "@/components/MethodNote";
 import { PatchList } from "@/components/PatchList";
 import { SharePicture } from "@/components/SharePicture";
 import { aspectLabel, weakAspects } from "@/lib/aspects";
@@ -30,7 +30,6 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
 
 // The page answers "where does this game stand?" first: its level in words, four months in one
 // picture, and what negative reviews mention. The proof is one click away (site design, 24 Dec).
-// The patch list keeps its shape until the verdicts exist.
 export default async function GamePage({ params }: Props) {
   const { appid } = await params;
   const game = loadGame(Number(appid));
@@ -42,8 +41,6 @@ export default async function GamePage({ params }: Props) {
   const weak = weakAspects(index.aspect_model);
   const topics = negativeTopics(aspects, lastReviewDay(game.series) ?? "", weak);
   const leftOut = (aspects?.codes ?? []).filter((code) => weak.has(code));
-  // The first day with a price snapshot: discounts before it aren't known.
-  const discountsFrom = game.series.find((day) => day.discount !== null)?.date ?? null;
 
   return (
     <div className="answer-page">
@@ -91,14 +88,7 @@ export default async function GamePage({ params }: Props) {
         </section>
       )}
 
-      <PatchList
-        appid={game.appid}
-        patches={game.patches}
-        aspects={aspects}
-        model={index.aspect_model ?? null}
-        causal={index.causal ?? null}
-        discountsFrom={discountsFrom}
-      />
+      <PatchList appid={game.appid} patches={game.patches} />
 
       <section className="proof" aria-labelledby="proof-title">
         <h2 id="proof-title">How we know</h2>
@@ -134,7 +124,6 @@ export default async function GamePage({ params }: Props) {
                   ` So are the ones the model finds poorly (${leftOut.map(aspectLabel).join("; ")}).`}
               </p>
             )}
-            {aspects && <EstimateNote causal={index.causal} />}
           </div>
         </details>
       </section>

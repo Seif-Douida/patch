@@ -1,11 +1,12 @@
 """A small data bundle for the agent's tests (Phase 5), built in code.
 
 One tracked game with 71 days around a patch bundle (p1 and p2, three days apart) and an event
-post, plus a second game with a single day. Reviews turn more negative after the patch; the mix
-shifts towards new players; a discount runs over the patch days. Estimates for bundle p1 cover the
-positive share (both methods, synthetic control without a 14-day estimate), the established
-sample, volume and one aspect. `sample_report` is an invented bundle report with a quote span,
-review ids and a withheld claim, as the store keeps it.
+post, plus a second game with a single day. Reviews turn more negative after the patch, and half of
+the negative ones then mention an update; the mix shifts towards new players; a discount runs over
+the patch days. Estimates for bundle p1 cover the positive share (both methods, synthetic control
+without a 14-day estimate), the established sample, volume and one aspect. `sample_report` is an
+invented bundle report with a quote span, review ids and a withheld claim, as the store keeps it;
+`sample_verdict` an invented verdict.
 """
 
 from __future__ import annotations
@@ -19,10 +20,12 @@ from patchpulse.agent.bundle import (
     Bundle,
     DayRow,
     GameData,
+    MentionRow,
     PatchRow,
 )
 from patchpulse.agent.prompts import PROMPT_VERSION
 from patchpulse.agent.report import Report
+from patchpulse.agent.verdict import Level, Verdict
 from patchpulse.causal.config import CausalConfig
 from patchpulse.causal.store import StoredEstimate
 from patchpulse.labeling.taxonomy import ASPECTS, NO_REASON
@@ -37,8 +40,8 @@ NO_SYNTH_14 = "the comparison games are checked over the 14 days after the patch
 TOO_FEW = "too few comparison games without their own patch (3 of 5 needed)"
 
 
-def _days() -> Iterable[date]:
-    day = FIRST
+def _days(first: date) -> Iterable[date]:
+    day = first
     while day <= LAST:
         yield day
         day += timedelta(days=1)
@@ -100,9 +103,10 @@ ESTIMATES = (
 )
 
 
-def game_data() -> GameData:
-    days, buckets, aspects = [], [], []
-    for day in _days():
+def game_data(first: date = FIRST) -> GameData:
+    """From `first`: 71 days hold too few past weeks to judge a change by, a year holds enough."""
+    days, buckets, aspects, mentions = [], [], [], []
+    for day in _days(first):
         positives, totals, new = _counts(day)
         discount = (
             None if day < date(2026, 9, 1) else 25 if PATCH_DAY <= day < date(2026, 9, 15) else 0
@@ -115,6 +119,8 @@ def game_data() -> GameData:
             BucketRow(day, "unknown", 1, 2),
         ]
         negatives = totals - positives
+        named = negatives // 2 if day >= PATCH_DAY else 1
+        mentions.append(MentionRow(day, negatives, named, positives, positive_mentions=1))
         for k, code in enumerate([*ASPECTS, NO_REASON]):
             after = 2 if day >= PATCH_DAY and code == "performance" else 1
             aspects.append(
@@ -146,6 +152,7 @@ def game_data() -> GameData:
         buckets=tuple(buckets),
         patches=patches,
         estimates=ESTIMATES,
+        mentions=tuple(mentions),
     )
 
 
@@ -167,12 +174,26 @@ def make_bundle(*games: GameData, default_method: str = "synth") -> Bundle:
     return Bundle(
         data_version=DATA_VERSION,
         built_on=LAST + timedelta(days=1),
-        causal=CausalConfig(default_method, "e2", "ab" * 32, validated=True),
+        causal=CausalConfig(default_method, "e2", "ab" * 32, validated=True, names_causes=True),
         games=games or (game_data(), other_game()),
     )
 
 
 SAMPLE_QUOTE = "the frame rate halves in every city map since the update"  # invented
+
+
+def sample_verdict(
+    level: Level = "clear", title: str = "Positive reviews fell from 85% to 65%"
+) -> Verdict:
+    return Verdict(
+        level=level,
+        title=title,
+        lede="Positive reviews fell from 85% to 65% in the 7 days from the update.",
+        before=85,
+        after=65,
+        usual=84,
+        reasons=["This game rarely moves that much by itself."],
+    )
 
 
 def sample_report(bundle_id: str = "p1", horizon: int = 7, *, basic: bool = False) -> Report:

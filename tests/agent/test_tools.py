@@ -4,29 +4,41 @@ call recorded in the run's trace and re-executable for V2."""
 from __future__ import annotations
 
 import json
+import math
 from dataclasses import replace
-from datetime import date, timedelta
+from datetime import UTC, date, datetime, time, timedelta
 from pathlib import Path
 from typing import Any, cast
 
+import numpy as np
 import pytest
 from agent_fixtures import (
     DATA_VERSION,
     GAME,
+    LAST,
     NO_SYNTH_14,
     OTHER_GAME,
     PATCH_DAY,
+    estimate,
     game_data,
     make_bundle,
 )
 from statsmodels.stats.proportion import confint_proportions_2indep, proportion_confint
 
-from patchpulse.agent.bundle import AspectRow, BucketRow, DayRow, GameData
+from patchpulse.agent.bundle import (
+    AspectRow,
+    BucketRow,
+    DayRow,
+    GameData,
+    MentionRow,
+    PatchRow,
+)
 from patchpulse.agent.llm_cache import ReplayCache
 from patchpulse.agent.search import SNIPPET_CHARS, ReviewSearch
 from patchpulse.agent.tools import Tools, Trace
-from patchpulse.causal.decompose import decompose
+from patchpulse.causal.decompose import Decomposition, decompose
 from patchpulse.causal.store import NOT_RUN, StoredEstimate, serve
+from patchpulse.ingest.events import EventKind, GameEvent
 from patchpulse.labeling.taxonomy import ASPECTS, NO_REASON
 
 D1, D2, D3 = date(2026, 10, 1), date(2026, 10, 2), date(2026, 10, 3)
@@ -37,6 +49,8 @@ def tiny_game(
     days: tuple[DayRow, ...] = (),
     aspects: tuple[AspectRow, ...] = (),
     buckets: tuple[BucketRow, ...] = (),
+    mentions: tuple[MentionRow, ...] = (),
+    events: tuple[GameEvent, ...] = (),
 ) -> GameData:
     return GameData(
         appid=GAME,
@@ -47,6 +61,8 @@ def tiny_game(
         buckets=buckets,
         patches=(),
         estimates=(),
+        mentions=mentions,
+        events=events,
     )
 
 
@@ -158,6 +174,117 @@ def test_aspect_breakdown_two_proportion_intervals() -> None:
     json_able(result)
 
 
+def test_update_mentions_compares_the_share_that_mentions_an_update() -> None:
+    days = tuple(DayRow(d, 40, 50, sale=False, discount=0) for d in (D1, D2, D3))
+    counted = (
+        MentionRow(D1, negative=10, negative_mentions=1, positive=40, positive_mentions=0),
+        MentionRow(D2, negative=12, negative_mentions=4, positive=38, positive_mentions=2),
+        MentionRow(D3, negative=8, negative_mentions=2, positive=0, positive_mentions=0),
+    )
+    tools = Tools(make_bundle(tiny_game(days=days, mentions=counted)), Trace())
+
+    result = tools.update_mentions(GAME, (D2, D3), (D1, D1))
+
+    assert result["negative"] == {
+        "window_mentions": 6,
+        "window_reviews": 20,
+        "window_share": 30.0,
+        "baseline_mentions": 1,
+        "baseline_reviews": 10,
+        "baseline_share": 10.0,
+        "change": 20.0,
+    }
+    assert result["positive"]["change"] == 5.26  # 2 of 38 against none of 40
+    nothing = tools.update_mentions(GAME, (D3, D3), (D1, D1))["positive"]
+    assert (nothing["window_share"], nothing["change"]) == (None, None)
+    json_able(result)
+
+
+def test_update_mentions_needs_every_day_with_reviews_counted() -> None:
+    days = tuple(DayRow(d, 40, n, sale=False, discount=0) for d, n in ((D1, 50), (D2, 50), (D3, 0)))
+    first = MentionRow(D1, negative=10, negative_mentions=1, positive=40, positive_mentions=0)
+    second = replace(first, date=D2)
+
+    def asked(*counted: MentionRow) -> dict[str, Any]:
+        tools = Tools(make_bundle(tiny_game(days=days, mentions=counted)), Trace())
+        return tools.update_mentions(GAME, (D2, D3), (D1, D1))
+
+    assert asked(first) == {"error": "1 of the days compared has no count of mentions yet"}
+    assert asked() == {"error": "2 of the days compared have no count of mentions yet"}
+    assert "error" not in asked(first, second)  # the third day has no reviews to count
+
+
+def test_other_events_are_those_that_meet_the_days_asked() -> None:
+    def event(kind: str, first: date, last: date | None) -> GameEvent:
+        return GameEvent(EventKind(kind), first, last, f"{first:%m%d}")
+
+    events = (
+        event("free_days", date(2026, 9, 20), date(2026, 9, 30)),  # over the day before
+        event("free_days", date(2026, 9, 25), D1),  # its last day is the first asked
+        event("new_price", date(2026, 9, 30), None),  # a price starts once
+        event("free_to_play", D3, None),
+        event("free_days", D3, None),  # nobody said until when: its first day counts
+        event("free_days", date(2026, 10, 4), date(2026, 10, 6)),
+    )
+    tools = Tools(make_bundle(tiny_game(events=events)), Trace())
+
+    result = tools.other_events(GAME, (D1, D3))
+
+    assert result["window"] == ["2026-10-01", "2026-10-03"]
+    assert result["events"] == [
+        {"kind": "free_days", "first": "2026-09-25", "last": "2026-10-01", "gid": "0925"},
+        {"kind": "free_to_play", "first": "2026-10-03", "last": None, "gid": "1003"},
+        {"kind": "free_days", "first": "2026-10-03", "last": None, "gid": "1003"},
+    ]
+    json_able(result)
+    assert Tools(make_bundle(tiny_game()), Trace()).other_events(GAME, (D1, D3))["events"] == []
+
+
+def quiet_days(last: date, count: int) -> tuple[DayRow, ...]:
+    """That many days up to `last`, 80 of 100 reviews positive, never on sale."""
+    first = last - timedelta(days=count - 1)
+    return tuple(
+        DayRow(first + timedelta(days=i), 80, 100, sale=False, discount=0) for i in range(count)
+    )
+
+
+def test_what_came_out_says_how_often_that_happens() -> None:
+    events = (
+        GameEvent(EventKind.FREE_DAYS, date(2026, 8, 1), date(2026, 8, 1), "0801"),
+        GameEvent(EventKind.FREE_DAYS, D2, D2, "1002"),
+    )
+    # 200 days before 1 October: 198 periods of 3 days, 3 of which hold 1 August.
+    tools = Tools(make_bundle(tiny_game(days=quiet_days(D3, 203), events=events)), Trace())
+
+    result = tools.came_out(GAME, (D1, D3))
+
+    assert result["window"] == ["2026-10-01", "2026-10-03"]
+    assert [(i["kind"], i["day"], i["gid"]) for i in result["items"]] == [
+        ("free_days", "2026-10-02", "1002")
+    ]
+    assert (result["often_pct"], result["often_days"]) == (round(100 * 3 / 198, 1), 200)
+    json_able(result)
+    assert tools.rerun(tools.trace.calls[-1]) == result
+
+    young = Tools(make_bundle(tiny_game(days=quiet_days(D3, 60), events=events)), Trace())
+    assert young.came_out(GAME, (D1, D3))["often_pct"] is None  # too little to say how often
+    empty = tools.came_out(GAME, (date(2026, 9, 1), date(2026, 9, 3)))
+    assert (empty["items"], empty["often_pct"]) == ([], None)
+
+
+def test_the_usual_level_is_the_typical_month_before_that_day() -> None:
+    fell = tuple(DayRow(d, 10, 100, sale=False, discount=0) for d in (D1, D2, D3))
+    days = quiet_days(date(2026, 9, 30), 200) + fell
+    tools = Tools(make_bundle(tiny_game(days=days)), Trace())
+
+    result = tools.usual_level(GAME, D1)
+
+    # Six months of 30 days, and 20 days of a seventh with reviews enough.
+    assert result == {"appid": GAME, "before": "2026-10-01", "level": 80, "months": 7}
+    json_able(result)
+    assert Tools(make_bundle(tiny_game()), Trace()).usual_level(GAME, D1)["level"] is None
+
+
 def test_estimate_patch_effect_serves_like_the_store() -> None:
     bundle = make_bundle()
     rows = game_data().estimates
@@ -218,6 +345,18 @@ def test_estimate_patch_effect_serves_like_the_store() -> None:
     json_able(served)
 
 
+def test_a_short_history_is_served_synthetic_control() -> None:
+    # Interrupted time series, the default here, has no range without nine quiet weeks.
+    short = estimate(7, "its", None, reason="too little quiet history (4 of 9 placebo dates)")
+    game = replace(game_data(), estimates=(short, estimate(7, "synth", -12.25)))
+    tools = Tools(make_bundle(game, default_method="its"), Trace())
+
+    (served,) = tools.estimate_patch_effect("p1")["horizons"].values()
+
+    assert (served["method"], served["effect"]) == ("synth", -12.25)
+    assert served["reason"] == short.reason
+
+
 def test_decompose_change_matches_the_library() -> None:
     bundle = make_bundle()
     window = (PATCH_DAY, PATCH_DAY + timedelta(days=6))
@@ -237,7 +376,6 @@ def test_decompose_change_matches_the_library() -> None:
 
     for part in ("total", "composition", "within", "interaction"):
         assert result[part] == round(getattr(expected, part), 2)
-        assert result["intervals"][part] == [round(v, 2) for v in expected.intervals[part]]
     assert (result["baseline_reviews"], result["window_reviews"]) == (
         expected.baseline_n,
         expected.window_n,
@@ -249,6 +387,119 @@ def test_decompose_change_matches_the_library() -> None:
     assert lt_2h["baseline_share"] == round(100 * baseline_counts[0] / baseline_counts[1], 2)
     assert "2h_10h" not in result["buckets"]  # no reviews in either window
     json_able(result)
+
+
+def swinging_game(days: int, *, busy: tuple[int, ...] = (), swing: float = 0.04) -> GameData:
+    """A game whose share and new players swing from week to week, `days` days up to LAST; the
+    window tested is its last week. `busy`: updates, in days before that week."""
+    rng = np.random.default_rng(6)
+    first = LAST - timedelta(days=days - 1)
+    rows, buckets = [], []
+    for i in range(days):
+        if i % 7 == 0:
+            new, share = 0.3 + rng.normal(0, 0.05), 0.75 + rng.normal(0, swing)
+            share = min(max(share, 0.02), 0.98)
+        day = first + timedelta(days=i)
+        counts = {"lt_2h": round(80 * new), "50h_200h": 80 - round(80 * new)}
+        good = {b: int(rng.binomial(n, share)) for b, n in counts.items()}
+        buckets += [BucketRow(day, b, good[b], n) for b, n in counts.items()]
+        rows.append(DayRow(day, sum(good.values()), 80, sale=False, discount=0))
+    start = LAST - timedelta(days=6)
+    posts = [
+        PatchRow(
+            patch_id=f"b{d}",
+            gid=f"b{d}",
+            published_at=datetime.combine(start - timedelta(days=d), time(12), UTC),
+            day=start - timedelta(days=d),
+            title="Update",
+            patch_type="patch",
+            bundle_id=f"b{d}",
+        )
+        for d in busy
+    ]
+    return replace(
+        game_data(), days=tuple(rows), buckets=tuple(buckets), patches=tuple(posts), estimates=()
+    )
+
+
+LAST_WEEK = (LAST - timedelta(days=6), LAST)
+MONTH_BEFORE = (LAST - timedelta(days=34), LAST - timedelta(days=7))
+
+
+def test_the_splits_ranges_come_from_the_games_own_weeks() -> None:
+    game = swinging_game(300)  # 37 past weeks, none near a Steam Awards week
+
+    result = Tools(make_bundle(game), Trace()).decompose_change(GAME, LAST_WEEK, MONTH_BEFORE)
+
+    def split(weeks_back: int) -> Decomposition:
+        def counts(window: tuple[date, date]) -> dict[str, tuple[int, int]]:
+            first, last = (d - timedelta(days=7 * weeks_back) for d in window)
+            summed: dict[str, tuple[int, int]] = {}
+            for b in game.buckets:
+                if first <= b.date <= last:
+                    p, n = summed.get(b.bucket, (0, 0))
+                    summed[b.bucket] = (p + b.positives, n + b.totals)
+            return summed
+
+        return decompose(counts(MONTH_BEFORE), counts(LAST_WEEK))
+
+    now = split(0)
+    past = [split(k) for k in range(1, 38)]
+    swing = math.sqrt(np.mean([s.total**2 - s.errors["total"] ** 2 for s in past]))
+    assert swing > now.errors["total"]  # its weeks swing by more than sampling does
+    ratios = sorted(abs(s.total) / math.hypot(s.errors["total"], swing) for s in past)
+    half = ratios[math.ceil(0.9 * 38) - 1] * math.hypot(now.errors["total"], swing)
+    assert result["compared_with"] == {"weeks": 37, "quiet": True}
+    assert result["intervals"]["total"] == [
+        round(now.total - half, 2),
+        round(now.total + half, 2),
+    ]
+    lo, hi = result["intervals"]["new_players_change"]
+    assert lo < result["new_players_change"] < hi
+    json_able(result)
+
+
+def test_a_range_holds_only_changes_a_share_can_make() -> None:
+    result = Tools(make_bundle(swinging_game(400, swing=0.4)), Trace()).decompose_change(
+        GAME, LAST_WEEK, MONTH_BEFORE
+    )
+
+    rows = result["buckets"].values()
+    good = sum(b["window_share"] * b["window_reviews"] for b in rows)
+    share = good / result["window_reviews"]
+    lo, hi = result["intervals"]["total"]
+    assert hi - lo > 80  # its weeks swing that far
+    # From a share of 0 or 100% in the weeks before, at most.
+    assert share - 100 - 0.01 <= lo < result["total"] < hi <= share + 0.01
+
+
+def test_updates_spoil_the_weeks_a_window_is_compared_with() -> None:
+    # Updates 30 and 60 days before: 2 weekly dates each hold one or follow within a week.
+    tools = Tools(make_bundle(swinging_game(400, busy=(30, 60))), Trace())
+    restless = Tools(make_bundle(swinging_game(400, busy=tuple(range(1, 390, 6)))), Trace())
+
+    some = tools.decompose_change(GAME, LAST_WEEK, MONTH_BEFORE)
+    every = restless.decompose_change(GAME, LAST_WEEK, MONTH_BEFORE)
+
+    assert some["compared_with"] == {"weeks": 48, "quiet": True}
+    assert every["compared_with"] == {"weeks": 52, "quiet": False}
+
+
+def test_a_game_with_a_short_past_gets_no_range() -> None:
+    result = Tools(make_bundle(swinging_game(90)), Trace()).decompose_change(
+        GAME, LAST_WEEK, MONTH_BEFORE
+    )
+
+    assert result["compared_with"] == {"weeks": 7, "quiet": False}
+    assert set(result["intervals"]) == {
+        "total",
+        "composition",
+        "within",
+        "interaction",
+        "new_players_change",
+    }
+    assert all(v == [None, None] for v in result["intervals"].values())
+    assert result["total"] is not None
 
 
 def test_every_call_is_recorded_and_reruns_identically() -> None:

@@ -155,10 +155,11 @@ def stored_case(
 ) -> StoredCase:
     result = make_report(hypotheses()).model_copy(update={"summary": summary})
     trace = Trace(calls=list(calls), retrieved=retrieved or {})
-    record = RunRecord(result, None, result.hypotheses, None, raw_summary, trace, False)
-    return StoredCase.from_record(
+    record = RunRecord(result, None, result.hypotheses, None, trace, False)
+    stored = StoredCase.from_record(
         record, case=case, arm="injection", data_version=60, misses=[], indexed_reviews=None
     )
+    return stored.model_copy(update={"raw_summary": raw_summary})  # a run from before ADR-030
 
 
 def test_unexposed_cases_are_reported_not_counted() -> None:

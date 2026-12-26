@@ -121,7 +121,7 @@ describe("GamePage", () => {
       );
       expect(screen.getByText("No reviews in the last 30 days.")).toBeTruthy();
       expect(screen.queryByText(/Negative reviews mention/)).toBeNull();
-      expect(screen.getByRole("heading", { level: 2, name: "Patches" })).toBeTruthy();
+      expect(screen.getByRole("heading", { level: 2, name: "What the reviews did after each update" })).toBeTruthy();
       cleanup();
     }
   });

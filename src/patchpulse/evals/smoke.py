@@ -126,6 +126,8 @@ def verifier_decisions(stored: StoredCase, bundle: Bundle) -> dict[str, str]:
     ]
     tools = Tools(bundle, Trace(run=record.trace.run))  # V2's re-runs, never recorded
     bomb = any(h.code == "H3" and h.status == "supported" for h in record.hypotheses)
+    # The gate isn't given the change: a report doesn't hold all it reads of it. Nothing depends on
+    # that while no report may name a cause (`names_causes`), since the gate blocks every claim.
     verified = verify_claims(claims, record.trace, tools, bundle.causal, review_bomb=bomb)
     decisions = {c.claim_id: "reworded" if c.reworded else "shipped" for c in verified.claims}
     decisions |= {w.claim.claim_id: f"withheld:{w.rule}" for w in verified.withheld}

@@ -101,7 +101,10 @@ def step_output(name: str, update: Mapping[str, Any]) -> dict[str, Any]:
             "horizon": scope.horizon,
         }
     if name == "rules":
-        return {"hypotheses": {h.code: f"{h.status} ({h.rule})" for h in update["hypotheses"]}}
+        return {
+            "hypotheses": {h.code: f"{h.status} ({h.rule})" for h in update["hypotheses"]},
+            "verdict": update["verdict"].level,
+        }
     if name == "draft":
         draft = update["draft"]
         return {"findings": len(draft.findings), "claims": len(draft.claims)}
@@ -116,8 +119,6 @@ def step_output(name: str, update: Mapping[str, Any]) -> dict[str, Any]:
             "findings": len(update["findings"]),
             "pass_rates": dict(sorted(verified.pass_rates.items())),
         }
-    if name == "summarize":
-        return {"summary_passed": update["summary_passed"]}
     if name == "finalize":
         report = update["report"]
         return {"confidence": report.confidence, "basic": report.basic}

@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { askableGames } from "@/lib/ask";
 import type { GameSummary, PublicReport, SiteIndex } from "@/lib/types";
+import { quietVerdict } from "@/lib/verdict.fixture";
 
 import { AskForm } from "./AskForm";
 
@@ -46,6 +47,7 @@ const REPORT: PublicReport = {
   ],
   withheld: {},
   rule_pass_rates: {},
+  verdict: quietVerdict(),
 };
 
 function json(status: number, body: unknown, headers: Record<string, string> = {}): Response {
@@ -170,7 +172,7 @@ describe("AskForm", () => {
     ask("Did the latest patch help?");
 
     const answer = await screen.findByRole("region", { name: "Answer" });
-    expect(within(answer).getByRole("list", { name: "Explanations checked" })).toBeTruthy();
+    expect(within(answer).getByRole("heading", { name: "No clear change" })).toBeTruthy();
     expect(within(answer).getByText(/doubled during the sale/)).toBeTruthy();
     expect(screen.getByText("2 of 3 questions left this hour")).toBeTruthy();
     const post = calls.find((call) => call.url === `${API}/ask`);

@@ -71,6 +71,28 @@ def test_exact_blend_recovers_its_weights() -> None:
     assert fit.fit_ok
 
 
+def test_the_weights_are_the_best_blend() -> None:
+    # The optimum's own conditions: every game in the blend has the same slope, and no game left
+    # out would lower the error. Daily volumes swing far more than shares do, which an iterative
+    # optimiser with one tolerance for both didn't always follow to the end.
+    for seed in range(60):
+        rng = np.random.default_rng(seed)
+        size = 10 ** rng.uniform(-2, 1)
+        pool = np.cumsum(rng.normal(0, size, (28, 40)), axis=0)
+        target = np.cumsum(rng.normal(0, size, 28))
+
+        weights = fit_weights(target, pool)
+
+        assert weights.min() >= 0
+        assert weights.sum() == pytest.approx(1.0)
+        centred = pool - pool.mean(axis=0)
+        slope = centred.T @ (centred @ weights - (target - target.mean()))
+        scale = float(np.abs(centred.T @ centred).max())
+        used = weights > 1e-9
+        assert np.ptp(slope[used]) <= 1e-6 * scale, seed
+        assert slope[~used].min() >= slope[used].max() - 1e-6 * scale, seed
+
+
 def test_recovers_a_planted_effect() -> None:
     fits = [synth_effect(*panel(seed), START, 14, "share") for seed in range(200)]
     assert all(isinstance(fit, SynthFit) for fit in fits)
@@ -179,3 +201,42 @@ def test_a_game_under_ten_reviews_a_day_gets_no_estimate() -> None:
             "too few reviews (median under 10 a day)"
         )
         assert isinstance(synth_effect(enough, donors, START, 14, kind), SynthFit)
+
+
+@pytest.mark.parametrize("start", [date(2025, 11, 20), date(2025, 12, 5)])
+def test_an_awards_week_changes_no_estimate(start: date) -> None:
+    first, days = date(2025, 10, 1), 80
+    rng = np.random.default_rng(8)
+    common = np.cumsum(rng.normal(0, 0.006, days))
+
+    def game(appid: int, level: float, *, lift: float) -> DailySeries:
+        noise = np.random.default_rng(appid)
+        totals = np.full(days, 100, dtype=np.int64)
+        positives = noise.binomial(totals, level + common).astype(np.int64)
+        for i in range(days):
+            if date(2025, 11, 24) <= first + timedelta(days=i) <= date(2025, 12, 1):
+                totals[i] = 100 + round(5000 * lift)
+                positives[i] = round(totals[i] * (level + lift))
+        return DailySeries(appid, first, positives, totals, np.ones(days, dtype=bool))
+
+    def estimate(lifts: list[float]) -> tuple[object, object]:
+        treated = game(1, 0.75, lift=lifts[0])
+        donors = {10 + j: game(10 + j, 0.7 + j / 50, lift=x) for j, x in enumerate(lifts[1:])}
+        fit = synth_effect(treated, donors, start, 7, "share")
+        assert isinstance(fit, SynthFit)
+        return (
+            (fit.effect, fit.pre_rmse, tuple(sorted(fit.weights.items()))),
+            conformal_interval(treated, donors, start, 7, "share"),
+        )
+
+    assert estimate([0.15, 0.02, 0.1, 0.05, 0.0, 0.08]) == estimate([0.0] * 6)
+
+
+def test_no_estimate_when_the_awards_week_covers_most_of_the_horizon() -> None:
+    first = date(2025, 10, 1)
+    totals = np.full(80, 100, dtype=np.int64)
+    pool = {a: DailySeries(a, first, totals // 2, totals, np.ones(80, bool)) for a in (1, 2, 3)}
+
+    fit = synth_effect(pool[1], {2: pool[2], 3: pool[3]}, date(2025, 11, 21), 7, "share")
+
+    assert fit == NoEstimate("the Steam Awards week covers most of the days after the patch")

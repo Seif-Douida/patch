@@ -13,6 +13,7 @@ from patchpulse.causal.rules import (
     MIN_DONORS,
     POST_DAYS,
     GenreGroup,
+    donor_span,
     eligible_donors,
     genre_group,
     own_fit_window_clear,
@@ -92,3 +93,12 @@ def test_patch_free_donors_skips_the_data_checks() -> None:
     free = patch_free_donors(bundle(), GenreGroup.ACTION_RPG, groups, patch_days)
 
     assert free == [2, 6, 7, 8, 9, 10]
+
+
+def test_the_fit_window_reaches_past_an_awards_week() -> None:
+    # The week from 24 November to 1 December 2025 isn't fitted, so 8 earlier days are.
+    after = bundle(date(2025, 12, 12))
+
+    assert donor_span(after) == (date(2025, 11, 6), date(2025, 12, 25))
+    assert not own_fit_window_clear(after, [bundle(date(2025, 11, 6), "early"), after])
+    assert own_fit_window_clear(after, [bundle(date(2025, 11, 5), "earlier"), after])

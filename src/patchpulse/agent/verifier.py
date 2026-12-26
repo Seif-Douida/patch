@@ -13,13 +13,14 @@ it can't allow when there's an estimate to state.
 - V3 quotes hold: every cited review was returned by search_reviews in this run, and every quote
   is part of its text once whitespace is normalised.
 - V4 the causal gate: a claim typed causal, or using causal words, needs an estimate_patch_effect
-  row the gate allows (its caveat is appended), given whether the rules support a review bomb
-  (H3); otherwise it's reworded by a fixed hedge when the row has an estimate, and withheld when
-  it hasn't.
+  row the gate allows (its caveat is appended), given the change the page shows and whether the
+  rules support a review bomb (H3); otherwise it's reworded by a fixed hedge when the row has an
+  estimate, and withheld when it hasn't. While no report may name a cause (`names_causes`), no
+  report asks for an estimate, so every such claim is withheld.
 - V5 type consistency: a descriptive or comparative claim using causal words is withheld.
 - V7 no review text: a claim whose text or unit repeats LEAK_WORDS words in a row from a review
   retrieved in this run is withheld (casefolded, punctuation and spacing ignored).
-V6 checks the summary, written after verification, in `verify_summary`.
+V6 checked the summary while a model wrote it; the verdict's fixed sentences replaced it (ADR-030).
 
 A claim that passes and cites a tool result records how many reviews its figure was computed
 from (`review_basis`), whatever the draft said; the site shows it as "from N reviews".
@@ -28,23 +29,37 @@ from (`review_basis`), whatever the draft said; the site shows it as "from N rev
 from __future__ import annotations
 
 import re
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any, Literal
 
 from patchpulse.agent.gate import (
+    AFTER_AWARDS,
+    BUSY_WINDOW,
+    CAUSES_OFF,
+    CLEAR_PTS,
+    CLOSE_UPDATE,
     CONFOUNDED,
+    NO_BURST,
+    NOT_CONFIRMED,
+    NOT_MENTIONED,
     NOT_VALIDATED,
+    OPPOSITE,
+    OTHER_DAYS,
+    OTHER_EVENT,
+    OTHER_START,
     PLACEBO_FAILED,
     RANGE_INCLUDES_ZERO,
     REVIEW_BOMB,
+    SMALL_CHANGE,
     VOLUME_SPIKE,
+    Change,
     Gate,
     causal_gate,
 )
 from patchpulse.agent.report import Claim, Finding, WithheldClaim
-from patchpulse.agent.rules import CoreEvidence, HypothesisResult
-from patchpulse.agent.tools import ToolCall, Tools, Trace
+from patchpulse.agent.rules import CoreEvidence
+from patchpulse.agent.tools import NEW_PLAYERS_CHANGE, ToolCall, Tools, Trace
 from patchpulse.causal.config import CausalConfig
 from patchpulse.causal.decompose import PARTS
 from patchpulse.causal.its import POSITIVE_SHARE, VOLUME
@@ -52,7 +67,6 @@ from patchpulse.causal.store import StoredEstimate
 from patchpulse.labeling.taxonomy import ASPECT_NAMES
 
 LEAK_WORDS = 8
-SUMMARY_MAX_WORDS = 120  # spec §10.4
 NETWORK_TOOLS = frozenset({"search_reviews", "get_patch_notes"})  # V2 reads their recorded result
 
 # Spec §10.5's causal words and their common forms.
@@ -92,18 +106,34 @@ ASPECT_WORDS = {
 METHOD_WORDS = {"its": "interrupted time series", "synth": "synthetic control"}
 # Why a hedged claim stops short of crediting the patch, by the gate's blocker.
 HEDGE_REASONS = {
+    CAUSES_OFF: "our rule for crediting one wasn't reliable enough on games it had never seen",
     RANGE_INCLUDES_ZERO: "its 90% range includes no change at all",
     PLACEBO_FAILED: "the method's placebo check didn't pass",
     NOT_VALIDATED: "the method's benchmark doesn't cover this estimate",
     CONFOUNDED: "a sale or discount ran within 3 days of the patch",
     VOLUME_SPIKE: "reviews came in a burst that the method can't tell apart from the patch",
+    NO_BURST: "no burst of reviews came with it, and without one such an effect is as common on "
+    "dates without an update",
+    CLOSE_UPDATE: "another update came out less than 14 days before, which the method can't tell "
+    "apart from this one",
+    AFTER_AWARDS: "the Steam Awards week fell in the 28 days before, and after it the method "
+    "raises too many false alarms",
     REVIEW_BOMB: "a review bomb hit in the same days, which the method can't tell apart from the "
     "patch",
+    OTHER_DAYS: "it covers other days than the ones asked about",
+    SMALL_CHANGE: f"the share itself moved by under {CLEAR_PTS} points",
+    NOT_CONFIRMED: "the game's share moves as much in weeks without an update",
+    OPPOSITE: "the share itself moved the other way",
+    OTHER_START: "the change started on other days than the update",
+    BUSY_WINDOW: "a sale, a discount or the Steam Awards week ran on those days",
+    OTHER_EVENT: "free days or a new price came with it, which the method can't tell apart from "
+    "the patch",
+    NOT_MENTIONED: "nothing shows that the reviews mention an update much more than before",
 }
 
 _ISO_DATE = re.compile(r"\b\d{4}-\d{2}-\d{2}\b")
-# A number in words escapes V6's check of the summary's numbers (night 46 spelled them all out),
-# so the summary states numbers in digits; "one" counts only before a unit ("no one" is fine).
+# A number in words escapes V2's check, so a claim states numbers in digits; "one" counts only
+# before a unit ("no one" is fine).
 _NUMBER_WORDS = re.compile(
     r"\b(?:zero|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen"
     r"|fifteen|sixteen|seventeen|eighteen|nineteen|twenty|thirty|forty|fifty|sixty|seventy"
@@ -146,7 +176,7 @@ _RISE = re.compile(
     re.IGNORECASE,
 )
 # Result fields holding a signed change; the rest are levels, which a fall can't make negative.
-CHANGE_FIELDS = frozenset({"change", "effect", "total", "composition", "within", "interaction"})
+CHANGE_FIELDS = frozenset({"change", "effect", *PARTS, NEW_PLAYERS_CHANGE})
 
 NO_ESTIMATE_CITED = "no_estimate_cited"  # V4's cause when a causal claim cites no estimate row
 
@@ -326,12 +356,13 @@ def _direction_holds(claim: Claim, call: ToolCall | None) -> bool:
     of the positive share, the decomposition): their share moves the other way."""
     if claim.value is None or claim.value == 0 or claim.evidence is None or call is None:
         return True
-    if _segments(claim.evidence.json_path)[-1] not in CHANGE_FIELDS:
+    leaf = _segments(claim.evidence.json_path)[-1]
+    if leaf not in CHANGE_FIELDS:
         return True
     falls, rises = bool(_FALL.search(claim.text)), bool(_RISE.search(claim.text))
     if falls == rises:  # no direction stated, or both
         return True
-    positive_share = call.tool == "decompose_change" or (
+    positive_share = (call.tool == "decompose_change" and leaf in PARTS) or (
         call.tool == "estimate_patch_effect"
         and call.args.get("outcome", POSITIVE_SHARE) == POSITIVE_SHARE
     )
@@ -369,11 +400,10 @@ def _verify(
     claim: Claim,
     trace: Trace,
     tools: Tools,
-    config: CausalConfig,
     runs: set[tuple[str, ...]],
     tally: _Tally,
     checks: list[CausalCheck],
-    review_bomb: bool,
+    gate_of: Callable[[StoredEstimate], Gate],
 ) -> tuple[Claim | None, str | None]:
     call = None if claim.evidence is None else trace.find(claim.evidence.call_id)
     v1 = call is not None if claim.evidence is not None else (
@@ -392,7 +422,7 @@ def _verify(
         return None, "V3"
     if _is_causal(claim):
         row = _cited_row(claim, call, tools)
-        gate = None if row is None else causal_gate(row, config, review_bomb=review_bomb)
+        gate = None if row is None else gate_of(row)
         tally.check("V4", gate is not None and gate.allowed)
         if row is None or gate is None:
             checks.append(CausalCheck(claim.claim_id, "withheld", NO_ESTIMATE_CITED))
@@ -429,16 +459,22 @@ def verify_claims(
     config: CausalConfig,
     *,
     review_bomb: bool = False,
+    change: Change | None = None,
 ) -> Verified:
     """Every claim through V1-V5 and V7, in order; the stored claim as drafted when withheld.
-    `review_bomb`: the rules support H3 for this window, which blocks V4's gate."""
+    What V4's gate reads: `review_bomb`, the rules support H3 for this window; `change`, what the
+    page shows of the change."""
+
+    def gate_of(row: StoredEstimate) -> Gate:
+        return causal_gate(row, config, review_bomb=review_bomb, change=change)
+
     runs = retrieved_runs(trace.retrieved.values())
     tally = _Tally()
     kept: list[Claim] = []
     withheld: list[WithheldClaim] = []
     checks: list[CausalCheck] = []
     for claim in claims:
-        verified, rule = _verify(claim, trace, tools, config, runs, tally, checks, review_bomb)
+        verified, rule = _verify(claim, trace, tools, runs, tally, checks, gate_of)
         if verified is not None:
             kept.append(verified)
         else:
@@ -477,6 +513,15 @@ _ASPECT_FIGURES = {
     "lo90": "both",
     "hi90": "both",
 }
+_MENTION_FIGURES = {
+    "window_mentions": "window",
+    "window_share": "window",
+    "window_reviews": "window",
+    "baseline_mentions": "baseline",
+    "baseline_share": "baseline",
+    "baseline_reviews": "baseline",
+    "change": "both",
+}
 _BUCKET_FIGURES = {
     "window_share": "window",
     "window_reviews": "window",
@@ -494,9 +539,10 @@ def _periods(counts: Mapping[str, Any], which: str, count: str) -> int:
 def review_basis(tool: str, result: Any, json_path: str) -> int | None:
     """How many reviews the figure at `json_path` in a core tool's result was computed from: a
     period's reviews for its share and counts, an aspect's scored reviews of that polarity (both
-    periods' for its change and the change's interval), the who-reviewed split's reviews (both
-    periods' for its parts). None where no review count stands behind the figure: an estimate, a
-    price field, a patch list, the model's network tools, an error."""
+    periods' for its change and the change's interval), the negative or positive reviews read for
+    mentions of an update, the who-reviewed split's reviews (both periods' for its parts). None
+    where no review count stands behind the figure: an estimate, a price field, a patch list, the
+    model's network tools, an error."""
     try:
         parts = _segments(json_path)
         leaf = parts[-1]
@@ -506,8 +552,11 @@ def review_basis(tool: str, result: Any, json_path: str) -> int | None:
         if tool == "aspect_breakdown" and leaf in _ASPECT_FIGURES:
             side = extract(result, ".".join(parts[:-1]))  # an aspect's, or no_reason's
             return _periods(side, _ASPECT_FIGURES[leaf], "scored")
+        if tool == "update_mentions" and leaf in _MENTION_FIGURES:
+            side = extract(result, ".".join(parts[:-1]))
+            return _periods(side, _MENTION_FIGURES[leaf], "reviews")
         if tool == "decompose_change":
-            if parts[0] in PARTS or (parts[0] == "intervals" and parts[1] in PARTS):
+            if (parts[1] if parts[0] == "intervals" else parts[0]) in (*PARTS, NEW_PLAYERS_CHANGE):
                 return _periods(result, "both", "reviews")
             if len(parts) == 1 and leaf in ("window_reviews", "baseline_reviews"):
                 return int(result[leaf])
@@ -540,51 +589,6 @@ def _stated(text: str) -> list[tuple[float, int]]:
 def _as_rounded(stated: float, decimals: int, actual: float) -> bool:
     """`stated` is `actual` (unsigned) rounded to the places it shows."""
     return abs(stated - abs(actual)) <= 0.5 * 10.0**-decimals + 1e-9
-
-
-def verify_summary(
-    summary: str, verified: Sequence[Claim], retrieved: Mapping[int, str]
-) -> str | None:
-    """V6 and V7 on the summary: at most 120 words; every number in it, in digits (a number in
-    words fails), is a verified claim's value within that claim's tolerance (sign stated in
-    words); causal words only with a verified causal claim; no run of review text. None means
-    "use the template"."""
-    if len(summary.split()) > SUMMARY_MAX_WORDS or _NUMBER_WORDS.search(summary):
-        return None
-    if leaks(summary, retrieved_runs(retrieved.values())):
-        return None
-    if CAUSAL_LEXICON.search(summary) and not any(
-        c.claim_type == "causal" and not c.reworded for c in verified
-    ):
-        return None
-    valued = [c for c in verified if c.value is not None]
-    claimed = [value for c in verified for value, _ in _stated(c.text)]
-    for number, decimals in _stated(summary):
-        if any(c.tolerance.accepts(number, abs(c.value or 0.0)) for c in valued):
-            continue
-        if not any(_as_rounded(number, decimals, x) for x in claimed):
-            return None
-    return summary
-
-
-def template_summary(verified: Sequence[Claim], hypotheses: Sequence[HypothesisResult]) -> str:
-    """The fixed summary used when the model's fails V6 or V7, or there's no model."""
-    groups: dict[str, list[str]] = {"supported": [], "rejected": [], "inconclusive": []}
-    for h in hypotheses:
-        groups[h.status].append(HYPOTHESIS_TITLES[h.code].lower())
-    sentences = [
-        f"{label}: {', '.join(groups[status])}."
-        for status, label in (
-            ("supported", "Supported"),
-            ("rejected", "Ruled out"),
-            ("inconclusive", "Inconclusive"),
-        )
-        if groups[status]
-    ]
-    sentences.append(
-        "The claims below passed the verifier." if verified else "No claim passed the verifier."
-    )
-    return " ".join(sentences)
 
 
 def basic_claims(evidence: CoreEvidence) -> list[Claim]:

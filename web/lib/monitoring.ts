@@ -272,7 +272,7 @@ export const WITHHELD_WORDS: Record<string, string> = {
   V1: "Cited data it hadn't fetched",
   V2: "A number didn't match the data",
   V3: "A quote didn't match the review",
-  V4: 'Said "caused" without an estimate to back it',
+  V4: "Named a cause",
   V5: "Used causal words in a descriptive claim",
   V6: "The summary didn't match the checked claims",
   V7: "Repeated a review's words",

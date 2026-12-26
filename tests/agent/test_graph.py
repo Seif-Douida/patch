@@ -1,5 +1,5 @@
 """The workflow graph (plan Task 10, design D4): scope, core evidence, rules, the model's tool
-calls, draft, verify, summary, finalize; on the fixture bundle with a fake Qdrant, a fake Steam
+calls, draft, verify, finalize; on the fixture bundle with a fake Qdrant, a fake Steam
 and scripted model answers through the router and its record/replay cache (tests/support)."""
 
 from __future__ import annotations
@@ -43,6 +43,7 @@ from patchpulse.agent.graph import (
 )
 from patchpulse.agent.prompts import PROMPT_VERSION
 from patchpulse.agent.report import ModelUse, public_copy
+from patchpulse.agent.verdict import LIMIT, verdict_text
 from patchpulse.labeling.taxonomy import NO_REASON
 
 
@@ -51,7 +52,7 @@ def test_a_nightly_report_runs_every_step_without_a_scope_call(tmp_path: Path) -
 
     report = report_of(World(tmp_path, model).run(ReportRequest.for_bundle("p1", 7)))
 
-    assert model.steps == ["gather", "draft", "summary"]
+    assert model.steps == ["gather", "draft"]
     assert (report.scope, report.bundle_id, report.horizon, report.question) == (
         "bundle",
         "p1",
@@ -65,14 +66,22 @@ def test_a_nightly_report_runs_every_step_without_a_scope_call(tmp_path: Path) -
     assert set(verified) == {"c1", "c2", "c3"}
     assert verified["c2"].reworded  # the 7-day estimate has a volume spike, no verdict yet
     assert [(w.claim.claim_id, w.rule) for w in report.withheld_claims] == [("c4", "V2")]
-    assert report.summary.startswith("Performance mentions")
+    assert report.verdict is not None
+    assert (report.verdict.level, report.verdict.before, report.verdict.after) == (
+        "no_data",
+        80,
+        60,
+    )
+    assert report.summary == verdict_text(report.verdict)
     assert report.confidence == "medium"
 
 
-def spike_allowed(world: World, *, bomb: bool) -> World:
-    """The fixture's 7-day estimate (a volume spike) allowed by the benchmark's verdict; with
-    `bomb`, no negative review from the patch on gives a reason."""
-    data = game_data()
+def in_a_burst(world: World, *, bomb: bool) -> World:
+    """The fixture's 7-day estimate, with its burst of reviews, on a game with a year of past weeks
+    and no discount; with `bomb`, no negative review from the patch on
+    gives a reason."""
+    data = game_data(date(2025, 9, 1))
+    data = replace(data, days=tuple(replace(d, discount=0) for d in data.days))
     if bomb:
         data = replace(data, aspects=tuple(
             replace(a, neg_mentions=a.neg_scored)
@@ -80,26 +89,53 @@ def spike_allowed(world: World, *, bomb: bool) -> World:
             for a in data.aspects
         ))  # fmt: skip
     bundle = make_bundle(data, other_game())
-    causal = replace(bundle.causal, spike_causal_ok=True)
-    world.deps = replace(world.deps, bundle=replace(bundle, causal=causal))
+    world.deps = replace(world.deps, bundle=bundle)
     return world
 
 
 def test_a_review_bomb_keeps_the_patch_from_being_credited(tmp_path: Path) -> None:
     """Seif, 3 Nov 2026: the rules' H3 reaches the verifier's gate, so the draft's causal claim
     is reworded when a review bomb is supported (Cities: Skylines II's 1.6.2f1 report)."""
-    plain = report_of(spike_allowed(World(tmp_path / "a", Scripted()), bomb=False).run(
+    plain = report_of(in_a_burst(World(tmp_path / "a", Scripted()), bomb=False).run(
         ReportRequest.for_bundle("p1", 7)))  # fmt: skip
-    bombed = report_of(spike_allowed(World(tmp_path / "b", Scripted()), bomb=True).run(
+    bombed = report_of(in_a_burst(World(tmp_path / "b", Scripted()), bomb=True).run(
         ReportRequest.for_bundle("p1", 7)))  # fmt: skip
 
-    def outcome(report: Any) -> tuple[str, str, str, bool]:
+    def outcome(report: Any) -> tuple[str, str, str, bool, str]:
         h = {r.code: r for r in report.hypotheses}
         (c2,) = [c for c in report.claims if c.claim_id == "c2"]
-        return h["H1"].status, h["H1"].rule, h["H3"].status, c2.reworded
+        return h["H1"].status, h["H1"].rule, h["H3"].status, c2.reworded, report.verdict.title
 
-    assert outcome(plain) == ("supported", "H1.gate_allows", "rejected", False)
-    assert outcome(bombed) == ("inconclusive", "H1.blocked.review_bomb", "supported", True)
+    assert outcome(plain) == (
+        "supported",
+        "H1.gate_allows",
+        "rejected",
+        False,
+        "Positive reviews fell from 80% to 60%",
+    )
+    assert outcome(bombed) == (
+        "inconclusive",
+        "H1.blocked.review_bomb",
+        "supported",
+        True,
+        "Positive reviews fell from 80% to 60%",
+    )
+
+
+def test_a_report_on_the_site_names_no_cause(tmp_path: Path) -> None:
+    """The same draft, with the switch as the site has it (config/causal.yaml): nothing is
+    estimated, and the sentence that credits the patch is withheld."""
+    world = in_a_burst(World(tmp_path, Scripted()), bomb=False)
+    causal = replace(world.deps.bundle.causal, names_causes=False)
+    world.deps = replace(world.deps, bundle=replace(world.deps.bundle, causal=causal))
+
+    report = report_of(world.run(ReportRequest.for_bundle("p1", 7)))
+
+    assert not [c for c in report.claims if c.claim_type == "causal" or c.reworded]
+    assert ("c2", "V4") in [(w.claim.claim_id, w.rule) for w in report.withheld_claims]
+    assert {h.code: h.rule for h in report.hypotheses}["H1"] == "H1.no_estimate"
+    assert report.verdict is not None
+    assert (report.verdict.level, report.verdict.limit) == ("clear", LIMIT)
 
 
 def test_an_ask_report_scopes_then_runs(tmp_path: Path) -> None:
@@ -111,7 +147,7 @@ def test_an_ask_report_scopes_then_runs(tmp_path: Path) -> None:
         )
     )
 
-    assert model.steps == ["scope", "gather", "draft", "summary"]
+    assert model.steps == ["scope", "gather", "draft"]
     assert (report.scope, report.bundle_id, report.horizon) == ("question", "p1", 7)
     assert report.question == "Why did Helldivers 2 reviews drop after patch 1.1.0?"
     assert (report.window.start, report.window.end) == WINDOW
@@ -216,7 +252,8 @@ def test_all_models_down_gives_a_basic_report(tmp_path: Path) -> None:
     assert all(c.claim_id.startswith("b") for c in report.claims)
     assert any(c.value is not None for c in report.claims)
     assert [h.code for h in report.hypotheses] == ["H1", "H2", "H3", "H4", "H5"]
-    assert "Supported" in report.summary or "Ruled out" in report.summary
+    assert report.verdict is not None  # the rules' verdict needs no model
+    assert report.summary == verdict_text(report.verdict)
     assert report.withheld_claims == []
 
 
@@ -232,23 +269,13 @@ def test_report_records_versions_and_pass_rates(tmp_path: Path) -> None:
 
     assert report.prompt_version == PROMPT_VERSION
     assert report.data_version == 52
-    assert report.model_ids == {"gather": CHAIN[0], "draft": CHAIN[0], "summary": CHAIN[0]}
+    assert report.model_ids == {"gather": CHAIN[0], "draft": CHAIN[0]}
     assert report.report_id == "p1-7d"
-    for rule in ("V1", "V2", "V3", "V4", "V5", "V6", "V7"):
+    for rule in ("V1", "V2", "V3", "V4", "V5", "V7"):
         assert rule in report.rule_pass_rates, rule
     # V2 checks every claim's numbers: c1, c2 and c3 pass; c4's 40 doesn't.
     assert report.rule_pass_rates["V2"] == pytest.approx(3 / 4)
-    assert report.rule_pass_rates["V6"] == 1.0
-
-
-def test_a_failed_summary_gets_the_template(tmp_path: Path) -> None:
-    model = Scripted({**ANSWERS, "summary": lambda _: {"summary": "Reviews fell 77 points."}})
-
-    report = report_of(World(tmp_path, model).run(ReportRequest.for_bundle("p1", 7)))
-
-    assert "77" not in report.summary
-    assert report.rule_pass_rates["V6"] == 0.0
-    assert not report.basic
+    assert "V6" not in report.rule_pass_rates
 
 
 def test_a_recorded_run_replays_identically(tmp_path: Path) -> None:
@@ -299,7 +326,7 @@ def test_a_report_keeps_its_models_tokens_and_time(tmp_path: Path) -> None:
 
     assert report.usage == [
         ModelUse(step=step, model_id=CHAIN[0], input_tokens=900, output_tokens=120, cached=False)
-        for step in ("gather", "draft", "summary")
+        for step in ("gather", "draft")
     ]
     assert report.seconds is not None
     assert report.seconds >= 0
@@ -329,6 +356,22 @@ def test_a_question_falls_back_to_the_7_day_estimate(tmp_path: Path) -> None:
     assert report.horizon == 7
     (h1,) = [h for h in report.hypotheses if h.code == "H1"]
     assert h1.rule != "H1.no_estimate"
+
+
+def test_data_with_an_earlier_list_of_topics_still_gives_a_report(tmp_path: Path) -> None:
+    """Between a change of topics and the night that rebuilds the site, the API's data still has
+    the old ones: no topic breakdown, but the rest of the answer stands."""
+    world = World(tmp_path, Down())
+    game, *others = world.deps.bundle.games
+    old = tuple(replace(a, aspect=f"old_{a.aspect}") for a in game.aspects)
+    world.deps = replace(
+        world.deps, bundle=replace(world.deps.bundle, games=(replace(game, aspects=old), *others))
+    )
+
+    report = report_of(world.run(ReportRequest.for_bundle("p1", 7)))
+
+    (h3,) = [h for h in report.hypotheses if h.code == "H3"]
+    assert (h3.status, h3.rule) == ("inconclusive", "H3.unknown")
 
 
 def past_the_data(_: str) -> dict[str, Any]:
@@ -414,19 +457,14 @@ def test_a_draft_miss_degrades_to_a_basic_report_and_is_named(tmp_path: Path) ->
     assert [h.code for h in record.hypotheses] == ["H1", "H2", "H3", "H4", "H5"]
 
 
-def test_run_recorded_keeps_the_draft_raw_summary_and_trace(tmp_path: Path) -> None:
-    unsupported = "Performance mentions among negative reviews moved 99 points."
-    model = Scripted({**ANSWERS, "summary": lambda _: {"summary": unsupported}})
-
+def test_run_recorded_keeps_the_draft_and_the_trace(tmp_path: Path) -> None:
     record = run_recorded(
-        ReportRequest.for_question(QUESTION, appid=GAME), World(tmp_path, model).deps
+        ReportRequest.for_question(QUESTION, appid=GAME), World(tmp_path, Scripted()).deps
     )
 
     report = report_of(record.result)
     assert record.draft is not None
     assert len(record.draft.claims) == 4
-    assert record.raw_summary == unsupported  # as the model wrote it, before V6 replaced it
-    assert "99" not in report.summary
     assert record.window == WINDOW
     assert record.hypotheses == report.hypotheses
     assert any(c.tool == "search_reviews" for c in record.trace.calls)
@@ -441,12 +479,7 @@ def test_a_refusal_keeps_its_trace_and_no_window(tmp_path: Path) -> None:
     )
 
     assert isinstance(record.result, Refusal)
-    assert (record.window, record.hypotheses, record.draft, record.raw_summary) == (
-        None,
-        [],
-        None,
-        None,
-    )
+    assert (record.window, record.hypotheses, record.draft) == (None, [], None)
 
 
 def test_without_the_causal_tool_h1_has_no_estimate(tmp_path: Path) -> None:
@@ -454,7 +487,6 @@ def test_without_the_causal_tool_h1_has_no_estimate(tmp_path: Path) -> None:
         "scope": scope_answer,
         "gather": lambda _: {"calls": []},
         "draft": lambda _: {"findings": [], "claims": []},
-        "summary": lambda _: {"summary": "Nothing stands out."},
     })  # fmt: skip
     world = World(tmp_path, model)
 

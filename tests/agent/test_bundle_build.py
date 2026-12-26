@@ -20,7 +20,7 @@ import pytest
 from pydantic import SecretStr
 from sqlalchemy import Engine, insert, text
 
-from patchpulse.agent.bundle import Bundle, build_bundle, dump_bundle
+from patchpulse.agent.bundle import Bundle, MentionRow, build_bundle, dump_bundle
 from patchpulse.causal.config import CausalConfig, read_causal_config, write_causal_config
 from patchpulse.causal.estimate import EFFECTS_VERSION, Estimate, Method, Sample
 from patchpulse.causal.its import POSITIVE_SHARE, VOLUME, aspect_outcome
@@ -30,9 +30,11 @@ from patchpulse.db import tables
 from patchpulse.db.engine import make_engine
 from patchpulse.db.migrate import upgrade_to_head
 from patchpulse.db.provision import WRITER_USER, provision_writer
+from patchpulse.ingest.events import Event, EventKind
 from patchpulse.ingest.games import Game, Role
 from patchpulse.ingest.load import (
     upsert_classifications,
+    upsert_events,
     upsert_games,
     upsert_news,
     upsert_prices,
@@ -42,6 +44,7 @@ from patchpulse.ingest.models import NewsItem, PriceSnapshot, ReviewRecord
 from patchpulse.ingest.patches import classify
 from patchpulse.ingest.prices import fill_one_day_gaps
 from patchpulse.labeling.taxonomy import ASPECTS, NO_REASON
+from patchpulse.labeling.update_words import WORDS_VERSION
 from patchpulse.pipeline.dbt import run_dbt
 
 pytestmark = pytest.mark.integration
@@ -236,10 +239,31 @@ def built(new_database: Callable[[], Settings], tmp_path_factory: pytest.TempPat
         estimate(7, Method.ITS, 6.5, outcome=aspect_outcome("performance")),
         estimate(7, Method.ITS, 1.5, outcome=aspect_outcome("off_topic")),  # an old taxonomy's
     ]
+    counted = [
+        (GAME_A, DAY1, WORDS_VERSION, (2, 2, 2, 1)),
+        (GAME_A, DAY3, WORDS_VERSION, (1, 1, 0, 0)),
+        (GAME_A, DAY2, "w0", (9, 9, 9, 9)),  # an earlier list of words
+        (GAME_A, TODAY, WORDS_VERSION, (1, 1, 0, 0)),  # today: not in the bundle
+        (DONOR, DAY1, WORDS_VERSION, (1, 0, 0, 0)),
+    ]
+    names = ("negative", "negative_mentions", "positive", "positive_mentions")
     later = [estimate(7, Method.ITS, -2.0, salt="new inputs")]  # supersedes the first ITS row
     with admin.begin() as connection:
         write_estimates(connection, first, run_id=1, computed_at=TODAY - timedelta(days=1))
         write_estimates(connection, later, run_id=2, computed_at=TODAY)
+        connection.execute(
+            insert(tables.update_mentions),
+            [
+                {"appid": appid, "day": day.date(), "words_version": words,
+                 "counted_on": day.date(), "run_id": 2, **dict(zip(names, counts, strict=True))}
+                for appid, day, words, counts in counted
+            ],
+        )  # fmt: skip
+        gid: str = connection.execute(
+            text("SELECT MIN(gid) FROM raw.steam_news WHERE appid = :a"), {"a": GAME_A}
+        ).scalar_one()
+        free = Event(EventKind.FREE_DAYS, DAY1.date(), DAY3.date())
+        upsert_events(connection, {gid: (free,)}, run_id=2)
         bundle = build_bundle(
             connection, run_id=2, today=TODAY.date(), causal_config_path=config_path
         )
@@ -255,6 +279,23 @@ def by_game(rows: list[Any], *values: str) -> Mapping[int, set[tuple[Any, ...]]]
 
 def day_of(key: int) -> date:
     return datetime.strptime(str(key), "%Y%m%d").date()
+
+
+def test_the_bundle_holds_tonights_count_of_mentions(built: Built) -> None:
+    game, other = built.bundle.games
+    assert game.mentions == (
+        MentionRow(DAY1.date(), 2, 2, 2, 1),
+        MentionRow(DAY3.date(), 1, 1, 0, 0),
+    )
+    assert other.mentions == ()
+
+
+def test_the_bundle_holds_what_else_happened(built: Built) -> None:
+    game, other = built.bundle.games
+    (event,) = game.events
+    assert (event.kind, event.first, event.last) == ("free_days", DAY1.date(), DAY3.date())
+    assert event.gid in {p.gid for p in game.patches}
+    assert other.events == ()
 
 
 def test_bundle_matches_the_marts(built: Built) -> None:

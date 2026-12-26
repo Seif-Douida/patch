@@ -10,10 +10,13 @@ from typing import Any
 
 import yaml
 
+from patchpulse.causal.config import CAUSAL_CONFIG_PATH
+from patchpulse.causal.seeds import CALENDAR_PATH, SEED_PATH
 from patchpulse.evals.bundle import THRESHOLDS_PATH
-from patchpulse.evals.frozen import FROZEN_FILE, INJECTION_FILE, RUBRIC_FILE
+from patchpulse.evals.frozen import DATES_DIR, FROZEN_FILE, INJECTION_FILE, RUBRIC_FILE
 from patchpulse.evals.incidents import INCIDENTS_DIR
 from patchpulse.evals.retrieval_suite import QUERIES_PATH
+from patchpulse.ingest.games import GAMES_FILE
 from patchpulse.labeling.teachers import MODELS_FILE
 from patchpulse.retrieval.judging import JUDGMENTS_PATH
 
@@ -30,13 +33,13 @@ def gate() -> dict[Any, Any]:
     return load("eval-gate.yml")
 
 
-def steps() -> list[dict[str, Any]]:
-    found: list[dict[str, Any]] = gate()["jobs"]["eval-gate"]["steps"]
+def steps(job: str = "eval-gate") -> list[dict[str, Any]]:
+    found: list[dict[str, Any]] = gate()["jobs"][job]["steps"]
     return found
 
 
-def step(name: str) -> dict[str, Any]:
-    (found,) = [s for s in steps() if s.get("name") == name]
+def step(name: str, job: str = "eval-gate") -> dict[str, Any]:
+    (found,) = [s for s in steps(job) if s.get("name") == name]
     return found
 
 
@@ -93,7 +96,7 @@ def test_no_model_azure_or_cluster_secrets() -> None:
 
 def test_pinned_like_ci() -> None:
     ci = load("ci.yml")
-    ci_steps = ci["jobs"]["integration"]["steps"]
+    ci_steps = ci["jobs"]["integration-group"]["steps"]
     ci_checkout = next(s for s in ci_steps if s.get("uses", "").startswith("actions/checkout"))
     ci_uv = next(s for s in ci_steps if s.get("uses", "").startswith("astral-sh/setup-uv"))
 
@@ -147,7 +150,7 @@ def test_the_comment_is_posted_before_the_check_fails() -> None:
 
     assert gate_step["continue-on-error"] is True
     assert index("Gate") < index("Comment on the PR") < index("Fail on a breach")
-    assert "--edit-last" in step("Comment on the PR")["run"]
+    assert 'pr-comment.sh "$PR" "## Eval gate"' in step("Comment on the PR")["run"]
     assert "steps.gate.outcome == 'failure'" in fail["if"]
     assert "exit 1" in fail["run"]
 
@@ -228,3 +231,89 @@ def test_a_missing_key_fails_unless_the_pr_comes_from_a_fork() -> None:
     assert run.index('"$HAS_KEY" = "true"') < run.index('"$FROM_FORK" = "true"')
     assert run.index("run=false") < run.index("::error::") < run.index("exit 1")
     assert "repository secret" in run
+
+
+# The second job: the verdict rules on the frozen dates (ADR-031).
+
+VERDICTS = "verdict-dates"
+
+
+def test_the_verdict_job_needs_no_secret_and_no_bundle() -> None:
+    """So it runs on every PR, a fork's included, and before any bundle is pinned."""
+    job = gate()["jobs"][VERDICTS]
+    text = yaml.safe_dump(job)
+
+    assert job["name"] == VERDICTS  # the name a ruleset asks for
+    assert job["runs-on"] == "ubuntu-24.04"  # free on a public repository
+    assert job["timeout-minutes"] == 25
+    assert "needs" not in job
+    assert "secrets." not in text
+    assert "vars." not in text
+    assert "permissions" not in job
+    assert step("Check out", VERDICTS) == step("Check out")
+
+
+def test_everything_the_verdicts_read_counts_as_a_relevant_change() -> None:
+    relevant = step("Relevant changes", VERDICTS)["run"]
+    (pattern,) = re.findall(r"pattern='([^']+)'", relevant)
+    read = [
+        *(p.relative_to(ROOT) for p in (ROOT / DATES_DIR).iterdir()),
+        THRESHOLDS_PATH,
+        FROZEN_FILE,
+        CAUSAL_CONFIG_PATH,
+        GAMES_FILE,
+        SEED_PATH,
+        CALENDAR_PATH,
+        Path("src/patchpulse/agent/rules.py"),
+        Path("src/patchpulse/causal/its.py"),
+        Path("uv.lock"),
+        Path(".github/workflows/eval-gate.yml"),
+        Path(".github/scripts/pr-comment.sh"),
+    ]
+
+    assert [p.as_posix() for p in read if not re.search(pattern, p.as_posix())] == []
+    assert not re.search(pattern, "web/src/app/page.tsx")
+    assert not re.search(r"git diff[^\n]*\|", relevant)
+    assert re.search(r"if ! changed=\$\(git diff --name-only [^\n]*\); then", relevant)
+
+
+def test_the_verdict_job_does_nothing_without_a_relevant_change() -> None:
+    names = [s.get("name") for s in steps(VERDICTS)]
+    later = steps(VERDICTS)[names.index("Relevant changes") + 1 :]
+
+    assert all("steps.relevant.outputs.run == 'true'" in s["if"] for s in later)
+
+
+def test_a_pr_is_judged_by_mains_marks_and_fails_after_its_comment() -> None:
+    names = [s.get("name") for s in steps(VERDICTS)]
+    marks = step("Main's marks", VERDICTS)
+    replay = step("Verdicts on every date", VERDICTS)
+    fail = step("Fail on a breach", VERDICTS)
+
+    assert 'git show "origin/$BASE_REF:evals/$file"' in marks["run"]
+    assert "thresholds.yaml frozen.sha256" in marks["run"]
+    assert "--main build/verdicts/main" in replay["run"]
+    assert 'exit "$status"' in replay["run"]
+    assert replay["continue-on-error"] is True
+    assert "steps.replay.outcome == 'failure'" in fail["if"]
+    assert "pull_request" not in fail["if"]  # a push to main fails too
+    assert names.index("Comment on the PR") < names.index("Fail on a breach")
+
+
+def test_each_check_keeps_a_comment_of_its_own() -> None:
+    """`gh pr comment --edit-last` would let the two jobs overwrite each other."""
+    text = (WORKFLOWS / "eval-gate.yml").read_text(encoding="utf-8")
+
+    assert "--edit-last" not in text
+    assert '"## Eval gate"' in step("Comment on the PR")["run"]
+    assert '"## Eval gate"' in step("Say that it didn't run")["run"]
+    assert '"## Verdict check"' in step("Comment on the PR", VERDICTS)["run"]
+
+
+def test_a_gate_that_didnt_run_says_so_on_the_pr() -> None:
+    """From 23 December 2026 it passed on every PR with no bundle pinned, and nothing said so."""
+    said = step("Say that it didn't run")
+
+    assert "steps.pin.outputs.run == 'false'" in said["if"]
+    assert "head.repo.full_name == github.repository" in said["if"]
+    assert "not run" in said["run"]

@@ -9,7 +9,7 @@ Datetimes are stored as naive UTC.
 from __future__ import annotations
 
 import json
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from datetime import UTC, date, datetime
 from typing import Any
 
@@ -17,6 +17,7 @@ from sqlalchemy import (
     Column,
     Connection,
     MetaData,
+    Row,
     Table,
     case,
     column,
@@ -32,6 +33,14 @@ from sqlalchemy import (
 from patchpulse.db import tables
 from patchpulse.ingest.coverage import Coverage
 from patchpulse.ingest.day_counts import DayCounts
+from patchpulse.ingest.events import (
+    EVENTS_VERSION,
+    Announcement,
+    Event,
+    EventKind,
+    GameEvent,
+    join_events,
+)
 from patchpulse.ingest.games import Game
 from patchpulse.ingest.models import NewsItem, PriceSnapshot, RawPage, ReviewRecord
 from patchpulse.ingest.patches import (
@@ -176,20 +185,95 @@ def stored_news_without(connection: Connection, version: str) -> list[NewsItem]:
         .where(news.c.gid.not_in(labelled))
         .order_by(news.c.published_at, news.c.gid)
     ).all()
-    return [
-        NewsItem(
-            gid=row.gid,
-            appid=row.appid,
-            title=row.title,
-            url=row.url,
-            contents=row.contents or "",
-            published_at=aware_utc(row.published_at),
-            feedname=row.feedname,
-            feedlabel=row.feedlabel,
-            tags=json.loads(row.tags),
+    return [_news_item(row) for row in rows]
+
+
+def _news_item(row: Row[Any]) -> NewsItem:
+    return NewsItem(
+        gid=row.gid,
+        appid=row.appid,
+        title=row.title,
+        url=row.url,
+        contents=row.contents or "",
+        published_at=aware_utc(row.published_at),
+        feedname=row.feedname,
+        feedlabel=row.feedlabel,
+        tags=json.loads(row.tags),
+    )
+
+
+def news_without_events(connection: Connection, appids: Collection[int]) -> list[NewsItem]:
+    """These games' official posts, with their text, that the finder's current rules haven't read
+    (ingest/events.py), oldest first."""
+    news, read = tables.steam_news, tables.news_event
+    done = select(read.c.gid).where(read.c.finder_version == EVENTS_VERSION)
+    rows = connection.execute(
+        select(news)
+        .where(
+            news.c.appid.in_(appids),
+            news.c.feedname == OFFICIAL_FEED,
+            news.c.gid.not_in(done),
         )
-        for row in rows
+        .order_by(news.c.published_at, news.c.gid)
+    ).all()
+    return [_news_item(row) for row in rows]
+
+
+def upsert_events(
+    connection: Connection, found: Mapping[str, Sequence[Event]], *, run_id: int
+) -> None:
+    """Store what the finder read in each post, none included."""
+    rows = [
+        {
+            "gid": gid,
+            "finder_version": EVENTS_VERSION,
+            "events": json.dumps(
+                [
+                    {
+                        "kind": e.kind.value,
+                        "first": e.first and e.first.isoformat(),
+                        "last": e.last and e.last.isoformat(),
+                        "titled": e.titled,
+                    }
+                    for e in events
+                ]
+            ),
+            "run_id": run_id,
+        }
+        for gid, events in found.items()
     ]
+    _upsert(
+        connection,
+        tables.news_event,
+        rows,
+        keys=("gid", "finder_version"),
+        refresh=("events", "run_id"),
+    )
+
+
+def stored_events(connection: Connection) -> dict[int, tuple[GameEvent, ...]]:
+    """What else happened to each game, as its posts say together; games without any left out."""
+    news, read = tables.steam_news, tables.news_event
+    said: dict[int, list[Announcement]] = {}
+    for row in connection.execute(
+        select(news.c.appid, news.c.gid, news.c.published_at, read.c.events)
+        .join(read, read.c.gid == news.c.gid)
+        .where(read.c.finder_version == EVENTS_VERSION, read.c.events != "[]")
+        .order_by(news.c.published_at, news.c.gid)
+    ).all():
+        events = tuple(
+            Event(
+                EventKind(e["kind"]),
+                date.fromisoformat(e["first"]) if e["first"] else None,
+                date.fromisoformat(e["last"]) if e["last"] else None,
+                e["titled"],
+            )
+            for e in json.loads(row.events)
+        )
+        said.setdefault(row.appid, []).append(
+            Announcement(row.published_at.date(), events, row.gid)
+        )
+    return {appid: join_events(posts) for appid, posts in said.items()}
 
 
 def upsert_classifications(

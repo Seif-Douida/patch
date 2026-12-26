@@ -29,10 +29,11 @@ from patchpulse.agent.tracing import Observer
 from patchpulse.config import LabSettings
 
 # Each bundle's 14-day effect; q12's 7-day effect is the largest of all, so a rule reading the
-# 7-day rows would pick it first. q2's estimate is confounded by a sale.
+# 7-day rows would pick it first. q2's estimate is confounded by a sale. The game's share falls
+# from 10 September on, inside the windows of q8 and q11 alone: only those two are credited.
 EFFECTS = {
     "q1": -15.0, "q2": 9.0, "q3": -0.5, "q4": 4.0, "q5": -2.0, "q6": 0.25,
-    "q7": 12.0, "q8": -7.0, "q9": 1.0, "q10": -3.0, "q11": 6.0, "q12": -0.1,
+    "q7": 12.0, "q8": -7.0, "q9": 1.0, "q10": -3.0, "q11": -6.0, "q12": -0.1,
 }  # fmt: skip
 FIRST_PATCH = date(2026, 8, 10)
 
@@ -44,7 +45,7 @@ def acceptance_bundle() -> Bundle:
         published = datetime(day.year, day.month, day.day, 16, tzinfo=UTC)
         patches.append(PatchRow(bundle_id, bundle_id, published, day, f"Update {i + 1}",
                                 "patch", bundle_id))  # fmt: skip
-        flags = frozenset({"confounded"}) if bundle_id == "q2" else frozenset()
+        flags = frozenset({"volume_spike", *(["confounded"] if bundle_id == "q2" else [])})
         for horizon, value in ((14, effect), (7, 30.0 if bundle_id == "q12" else effect)):
             row = estimate(horizon, "synth", value, flags=flags)
             estimates.append(replace(row, bundle_id=bundle_id, patch_ids=(bundle_id,)))
@@ -57,7 +58,10 @@ def acceptance_bundle() -> Bundle:
         patches.append(PatchRow(bundle_id, bundle_id, datetime(2026, 9, 20, 16, tzinfo=UTC),
                                 day, "Hotfix", "hotfix", bundle_id))  # fmt: skip
         estimates.append(replace(row, bundle_id=bundle_id, patch_ids=(bundle_id,)))
-    game = replace(game_data(), patches=tuple(patches), estimates=tuple(estimates))
+    # From a year before, so the changes can be judged against the game's past weeks.
+    data = game_data(date(2025, 8, 1))
+    data = replace(data, days=tuple(replace(d, sale=False, discount=0) for d in data.days))
+    game = replace(data, patches=tuple(patches), estimates=tuple(estimates))
     return make_bundle(game)
 
 
@@ -92,7 +96,6 @@ ANSWERS = {
     "scope": scope_answer,
     "gather": lambda _: {"calls": []},
     "draft": draft_answer,
-    "summary": lambda _: {"summary": "Reviews moved after the update."},
 }
 
 
@@ -153,7 +156,7 @@ def test_acceptance_picks_bundles_by_the_rule_and_prints_coverage(tmp_path: Path
     ]
     assert traces.started[10] == ReportRequest.for_bundle("q1", 14)
     assert model.steps.count("scope") == 10
-    assert len(model.steps) == 40
+    assert len(model.steps) == 30
     basic = runs[-1].result
     assert isinstance(basic, Report)
     assert basic.basic
@@ -169,16 +172,16 @@ def test_acceptance_picks_bundles_by_the_rule_and_prints_coverage(tmp_path: Path
     assert rows[10].endswith("| t11 |")
 
     assert table(text, "Explanations")[0] == (
-        "| H1 The patch | 4 | 0 | 6 | H1.wide_range 5, H1.gate_allows 4, H1.blocked.confounded 1 |"
+        "| H1 The patch | 2 | 0 | 8 "
+        "| H1.wide_range 5, H1.blocked.small_change 3, H1.gate_allows 2 |"
     )
     verifier = table(text, "The verifier")
     assert verifier[1].startswith("| V2 | 10 |")
-    assert verifier[3].startswith("| V4 | 6 |")
-    assert verifier[5].startswith("| V6 | 0 |")
-    assert "Allowed by the gate: 4." in text
+    assert verifier[3].startswith("| V4 | 8 |")
+    assert "Allowed by the gate: 2." in text
     v4 = dict(row.split(" | ", 1) for row in table(text, "V4: causal claims"))
     assert v4["| range_includes_zero"] == "5 | 0 |"
-    assert v4["| confounded"] == "1 | 0 |"
+    assert v4["| small_change"] == "3 | 0 |"
     assert v4["| volume_spike"] == "0 | 0 |"
     assert "Forced with the router's chain emptied: a basic report (q1-14d)." in text
 
@@ -187,7 +190,7 @@ def test_acceptance_picks_bundles_by_the_rule_and_prints_coverage(tmp_path: Path
     assert "- V1" in never
     assert "- V4 volume_spike" in never
     assert "- V2" not in never
-    assert "- V4 confounded" not in never
+    assert "- V4 small_change" not in never
     assert "- basic report" not in never
 
     out = tmp_path / "out"

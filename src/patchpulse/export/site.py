@@ -1,4 +1,4 @@
-"""Build the static JSON the dashboard reads (schema version 5).
+"""Build the static JSON the dashboard reads (schema version 6).
 
 Files (paths relative to the site's data folder):
 
@@ -17,25 +17,35 @@ Files (paths relative to the site's data folder):
   report files there are.
 * `games/{appid}.json`: the same header fields plus `appid`, `name`, `genres`, `series` (one
   point per day: `date`, `n`, `pos`, `share`, `lo`, `hi`, `sale`, `discount`), `patches`
-  (`date`, `title`, `url`, `type`, `treatment`, `effect`, `report`) and `aspects`: `codes` (the
-  taxonomy, in order) and `days`, one per day with scored reviews: `date`, `scored` ([negative,
-  positive] reviews scored), `neg` and `pos` (per aspect, in `codes` order, how many of them
-  mention it) and `none` (schema 5: [negative, positive] scored reviews that mention no aspect).
+  (`date`, `title`, `url`, `type`, `treatment`, `effect`, `bundle`, `report`, `verdict`) and
+  `aspects`: `codes` (the taxonomy, in order) and `days`, one per day with scored reviews: `date`,
+  `scored` ([negative, positive] reviews scored), `neg` and `pos` (per aspect, in `codes` order,
+  how many of them mention it) and `none` (schema 5: [negative, positive] scored reviews that
+  mention no aspect).
 * `reports/{bundle_id}.json` (schema 4): the same header fields plus `report`, the public copy of
   the bundle's report (agent/report.py `public_copy`: no quote spans, no review ids, withheld
   claims as counts per rule): the 14-day report once it exists, the 7-day one until then. Only
-  reports a patch links to are written.
+  reports a patch links to are written. `verdict` (schema 6) is tonight's verdict on the bundle
+  (agent/verdict.py), which the page shows even when the stored report is older; null when
+  neither tonight's data nor the report has one. An older report's claims about what the update
+  did are left out: reports name no cause.
 
-A patch's `effect` (schema 3) is null unless it's a treatment candidate. Otherwise it's its
-bundle's (patches within 7 days of the first are estimated together): `start`, the bundle's first
-day, and `horizons`, one per horizon (7 and 14 days): `days`, `ends` (the window's last day), the
+While no report may name a cause (`names_causes` in config/causal.yaml), every patch's `effect`
+and the index's `causal` are null. Otherwise a patch's `effect` (schema 3) is null unless it's a
+treatment candidate, and then its bundle's (patches within 7 days of the first are estimated
+together): `start`, the bundle's first day, and `horizons`, one per horizon (7 and 14 days):
+`days`, `ends` (the window's last day), the
 estimated effect on the positive share in percentage points (`effect`, `lo90`, `hi90`, `method`,
-`flags`) as estimate_patch_effect serves it (the default method, or interrupted time series with
-the default's reason where the default has none), and `reason` when there's no estimate:
+`flags`) as estimate_patch_effect serves it (the default method, or the other one with the
+default's reason where the default has no range), and `reason` when there's no estimate:
 `window_not_complete`, `another_patch_within_14_days` (14 days only), `not_estimated_yet` (the
 effects stage hasn't reached it), or the estimator's own words.
 
-A patch's `report` (schema 4) is its bundle's id when that bundle has a report, else null.
+A patch's `bundle` (schema 6) is its bundle's id: patches with the same one are one update, and
+share a report and a verdict. Null for a post that isn't a treatment candidate. Its `report`
+(schema 4) is that id when the bundle has a report, else null.
+A patch's `verdict` (schema 6) is its bundle's `level`, `title`, `lede`, `before` and `after`, else
+null: the same as the report's file.
 
 Without a model (no `PP_MODEL_DIR`), `aspect_model`, `top_complaint_30d` and `aspects` are null.
 Each schema only adds fields, so a site that reads two versions treats the new ones as optional.
@@ -58,6 +68,7 @@ from typing import Any
 from sqlalchemy import Connection, text
 
 from patchpulse.agent.report import Report, public_copy
+from patchpulse.agent.verdict import Verdict
 from patchpulse.causal.bundles import LONG_HORIZON, Patch, bundle_patches, window_complete
 from patchpulse.causal.config import CAUSAL_CONFIG_PATH, read_causal_config
 from patchpulse.causal.estimate import EFFECTS_VERSION, HORIZONS, Method, Sample
@@ -68,8 +79,9 @@ from patchpulse.labeling.taxonomy import ASPECTS
 
 log = logging.getLogger("patchpulse.export")
 
-SCHEMA_VERSION = 5
+SCHEMA_VERSION = 6
 ATTRIBUTION = "Data from Steam"
+VERDICT_ON_GAME = ("level", "title", "lede", "before", "after")  # the rest is in the report's file
 LATEST_DAYS = 30
 _PLACES = 4
 NOT_A_COMPLAINT = "enjoyment"  # "boring" is a verdict: it doesn't say what to complain about
@@ -315,6 +327,21 @@ def _effect_blocks(
     return blocks
 
 
+def _shown_copy(report: Report) -> dict[str, Any]:
+    """The report's public copy without its claims about the update's effect. Reports name no cause
+    since December 2026, and they are rewritten a few a night, so a stored one can still hold some
+    (`reworded`: an effect stated with a doubt)."""
+    copy = public_copy(report)
+    claims = [c for c in copy["claims"] if c["claim_type"] != "causal" and not c["reworded"]]
+    kept = {c["claim_id"] for c in claims}
+    findings = [
+        {**f, "claim_ids": ids}
+        for f in copy["findings"]
+        if (ids := [i for i in f["claim_ids"] if i in kept])
+    ]
+    return {**copy, "claims": claims, "findings": findings}
+
+
 def shape_site_export(
     games: Sequence[GameRow],
     days: Sequence[DayRow],
@@ -325,10 +352,12 @@ def shape_site_export(
     aspects: Aspects | None = None,
     effects: Effects | None = None,
     reports: Mapping[str, Report] | None = None,
+    verdicts: Mapping[str, Verdict] | None = None,
 ) -> dict[str, bytes]:
     """Turn mart rows into site files: {relative path: file bytes}. Without `effects` (no
     estimates read), the index's `causal` and every patch's `effect` are null. `reports` are the
-    stored reports each bundle shows, by bundle id; only their public copies are written."""
+    stored reports each bundle shows, by bundle id; only their public copies are written.
+    `verdicts` are tonight's, by bundle id; a bundle without one keeps its report's."""
     header = {
         "schema_version": SCHEMA_VERSION,
         "data_version": data_version,
@@ -350,6 +379,7 @@ def shape_site_export(
 
     last_complete_day = generated_at.astimezone(UTC).date() - timedelta(days=1)
     available = reports or {}
+    decided = {b: r.verdict for b, r in available.items() if r.verdict} | dict(verdicts or {})
 
     files: dict[str, bytes] = {}
     listing: list[dict[str, Any]] = []
@@ -359,14 +389,21 @@ def shape_site_export(
         aspect_days = aspects_by_game.get(game.appid, [])
         game_patches = patches_by_game.get(game.appid, [])
         blocks = _effect_blocks(game_patches, effects, last_complete_day) if effects else {}
-        linked = {
-            patch_id: bundle_id
-            for patch_id, bundle_id in _bundle_ids(game_patches).items()
-            if bundle_id in available
+        bundle_of = _bundle_ids(game_patches)
+        linked = {p: b for p, b in bundle_of.items() if b in available}
+        judged = {
+            p: decided[b].model_dump(mode="json", include=set(VERDICT_ON_GAME))
+            for p, b in bundle_of.items()
+            if b in decided
         }
         for bundle_id in sorted(set(linked.values())):
+            verdict = decided.get(bundle_id)
             files[f"reports/{bundle_id}.json"] = _dump(
-                {**header, "report": public_copy(available[bundle_id])}
+                {
+                    **header,
+                    "report": _shown_copy(available[bundle_id]),
+                    "verdict": verdict.model_dump(mode="json") if verdict else None,
+                }
             )
         genres = [genre.strip() for genre in game.genres.split(",") if genre.strip()]
         latest = _latest(series)
@@ -412,7 +449,9 @@ def shape_site_export(
                         "type": p.patch_type,
                         "treatment": p.is_treatment_candidate,
                         "effect": blocks.get(p.patch_id),
+                        "bundle": bundle_of.get(p.patch_id),
                         "report": linked.get(p.patch_id),
+                        "verdict": judged.get(p.patch_id),
                     }
                     for p in game_patches
                 ],
@@ -486,14 +525,17 @@ def _aspect_days(connection: Connection) -> list[AspectDayRow]:
     ]
 
 
-def _effects(connection: Connection, config_path: Path) -> Effects:
-    """The stored positive-share estimates, served as estimate_patch_effect serves them."""
+def _effects(connection: Connection, config_path: Path) -> Effects | None:
+    """The stored positive-share estimates, served as estimate_patch_effect serves them; None while
+    no report may name a cause, since nothing refreshes them then."""
     config = read_causal_config(config_path)
+    if not config.names_causes:
+        return None
     stored = latest_estimates(
         connection,
         outcome=POSITIVE_SHARE,
         sample=Sample.ALL,
-        methods={config.default_method, Method.ITS},
+        methods=set(Method),
     )
     return Effects(
         default_method=config.default_method,
@@ -514,6 +556,7 @@ def build_site_export(
     generated_at: datetime,
     aspect_model: AspectModel | None = None,
     causal_config_path: Path = CAUSAL_CONFIG_PATH,
+    verdicts: Mapping[str, Verdict] | None = None,
 ) -> dict[str, bytes]:
     """Read the marts, app.patch_effect and app.report and shape the site files; aspects only
     with a model."""
@@ -572,4 +615,5 @@ def build_site_export(
         aspects=aspects,
         effects=_effects(connection, causal_config_path),
         reports={b: row.report for b, row in shown_reports(latest_reports(connection)).items()},
+        verdicts=verdicts,
     )

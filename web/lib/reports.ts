@@ -1,42 +1,16 @@
-// Plain words for a report's parts (schema 4): the five explanations, their statuses, the
-// verifier's rules, and how the claims are filed. The agent's own titles are in
-// src/patchpulse/agent/verifier.py (HYPOTHESIS_TITLES); `long` matches them.
+// Plain words for a report's claims: the findings they are filed under, and the verifier's rules.
 
 import { formatCount, formatDate } from "./series";
-import type { Hypothesis, HypothesisCode, Patch, PublicReport, ReportClaim } from "./types";
+import type { Patch, PublicReport, ReportClaim } from "./types";
 
-export const HYPOTHESIS_ORDER: readonly HypothesisCode[] = ["H1", "H2", "H3", "H4", "H5"];
-
-// `short` fits a tile; `long` heads the explanation's claims.
-export const EXPLANATIONS: Record<HypothesisCode, { short: string; long: string }> = {
-  H1: { short: "The patch", long: "The patch" },
-  H2: { short: "Price or sale", long: "A price change or sale" },
-  H3: { short: "Off-topic", long: "Off-topic reviews or a review bomb" },
-  H4: { short: "Who reviewed", long: "A change in who reviewed" },
-  H5: { short: "Noise", long: "Noise or seasonality" },
-};
-
-// The rules set each status from the data, never the model.
-export const STATUS_LABELS: Record<Hypothesis["status"], string> = {
-  supported: "Supported",
-  rejected: "Ruled out",
-  inconclusive: "Inconclusive",
-};
-
-export const CONFIDENCE_LABELS: Record<PublicReport["confidence"], string> = {
-  low: "Low confidence",
-  medium: "Medium confidence",
-  high: "High confidence",
-};
-
-// What each verifier rule stops, worded to follow "1 claim" or "3 claims". V6 checks the summary,
-// so it never withholds a claim.
+// What each verifier rule stops, worded to follow "1 claim" or "3 claims". (V6 checked a
+// summary that a model wrote; the verdict replaced it.)
 const WITHHELD_KINDS: Record<string, string> = {
   V1: "citing evidence the analysis never produced",
   V2: "with a number that didn't match the data",
   V3: "with a quote that didn't match its review",
-  V4: "of cause that the estimate didn't support",
-  V5: "that implied a cause without an estimate behind it",
+  V4: "that named a cause",
+  V5: "that implied a cause",
   V7: "that repeated a review's own words",
 };
 
@@ -52,10 +26,6 @@ export function withheldLines(withheld: Record<string, number>): string[] {
     .map(([rule, n]) => `${claims(n)} ${WITHHELD_KINDS[rule] ?? "the verifier stopped"}`);
 }
 
-export function withheldTotal(withheld: Record<string, number>): number {
-  return Object.values(withheld).reduce((sum, n) => sum + n, 0);
-}
-
 /** "from 2,310 reviews": the reviews a claim's figure was computed from. */
 export function basisLine(n: number | null | undefined): string | null {
   if (n == null || n <= 0) return null;
@@ -69,38 +39,29 @@ export function supportLine(n: number | null): string | null {
 }
 
 export type FiledClaims = {
-  hypothesis: Hypothesis;
+  title: string;
   claims: ReportClaim[];
 };
 
 /**
- * The verified claims under the explanation each backs, in hypothesis order; a claim filed under
- * two shows under the first. Claims no finding files are returned apart, to show at the end.
+ * The verified claims under their finding, in the report's order; a claim filed twice shows under
+ * the first. Claims no finding files are returned apart, to show at the end.
  */
 export function fileClaims(report: PublicReport): { filed: FiledClaims[]; unfiled: ReportClaim[] } {
-  const byId = new Map(report.claims.map((c) => [c.claim_id, c]));
-  const placed = new Set<string>();
-  const filed: FiledClaims[] = [];
-  for (const code of HYPOTHESIS_ORDER) {
-    const hypothesis = report.hypotheses.find((h) => h.code === code);
-    if (!hypothesis) continue;
-    const found: ReportClaim[] = [];
-    for (const finding of report.findings.filter((f) => f.hypothesis === code)) {
-      for (const id of finding.claim_ids) {
-        const claim = byId.get(id);
-        if (claim && !placed.has(id)) {
-          placed.add(id);
-          found.push(claim);
-        }
-      }
+  const left = new Map(report.claims.map((claim) => [claim.claim_id, claim]));
+  const filed = new Map<string, ReportClaim[]>();
+  for (const { title, claim_ids } of report.findings) {
+    for (const id of claim_ids) {
+      const claim = left.get(id);
+      if (!claim) continue;
+      left.delete(id);
+      filed.set(title, [...(filed.get(title) ?? []), claim]);
     }
-    if (found.length > 0) filed.push({ hypothesis, claims: found });
   }
-  return { filed, unfiled: report.claims.filter((c) => !placed.has(c.claim_id)) };
-}
-
-export function orderedHypotheses(report: PublicReport): Hypothesis[] {
-  return HYPOTHESIS_ORDER.flatMap((code) => report.hypotheses.filter((h) => h.code === code));
+  return {
+    filed: [...filed].map(([title, claims]) => ({ title, claims })),
+    unfiled: [...left.values()],
+  };
 }
 
 /** "2 Jul to 15 Jul 2026", or with both years when they differ. */
