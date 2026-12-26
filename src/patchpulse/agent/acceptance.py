@@ -31,7 +31,12 @@ from patchpulse.agent.report import Report, public_copy
 from patchpulse.agent.router import ModelRouter
 from patchpulse.agent.tools import ModelCall, ToolCall
 from patchpulse.agent.tracing import Observer, Tracer
-from patchpulse.agent.verifier import HYPOTHESIS_TITLES, NO_ESTIMATE_CITED, CausalCheck
+from patchpulse.agent.verifier import (
+    HYPOTHESIS_TITLES,
+    NO_ESTIMATE_CITED,
+    NOT_ESTABLISHED,
+    CausalCheck,
+)
 from patchpulse.causal.its import POSITIVE_SHARE
 from patchpulse.causal.store import StoredEstimate, serve
 
@@ -43,17 +48,16 @@ QUESTION = 'What changed {span} "{title}" ({day})?'
 SPANS = {7: "in the week after", 14: "in the two weeks after"}
 BASIC = "basic"
 STATUSES = {"supported": "supported", "rejected": "ruled out", "inconclusive": "inconclusive"}
-RULES = ("V1", "V2", "V3", "V4", "V5", "V6", "V7")
+RULES = ("V1", "V2", "V3", "V4", "V5", "V7")
 RULE_COUNTS = {
     "V1": "claims withheld: evidence the analysis never produced",
     "V2": "claims withheld: a number that didn't match the data",
     "V3": "claims withheld: a quote that didn't match its review",
     "V4": "causal claims reworded or withheld (below)",
     "V5": "claims withheld: a cause implied without an estimate",
-    "V6": "model summaries replaced by the template",
     "V7": "claims withheld: a review's own words repeated",
 }
-CAUSES = (*BLOCKERS, NO_ESTIMATE_CITED)
+CAUSES = (*BLOCKERS, NOT_ESTABLISHED, NO_ESTIMATE_CITED)
 
 
 @dataclass(frozen=True)
@@ -289,7 +293,6 @@ def coverage_text(data_version: int, runs: Sequence[AcceptanceRun]) -> str:
     withheld = Counter(w.rule for report in reports for w in report.withheld_claims)
     fired = {rule: withheld[rule] for rule in RULES}
     fired["V4"] = sum(1 for c in checks if c.outcome != "allowed")
-    fired["V6"] = sum(1 for report in reports if report.rule_pass_rates.get("V6") == 0.0)
     lines += ["", "## The verifier", "", "| Rule | Fired | What it counts |", "|---|---|---|"]
     lines += [_row(rule, fired[rule], RULE_COUNTS[rule]) for rule in RULES]
     never += [rule for rule in RULES if not fired[rule]]

@@ -1,17 +1,21 @@
 """Scoring one run against one incident (Phase 6 design D3-D4).
 
-A report states five explanations' statuses, set by rules, not a cause category. The category it
-names is read by a fixed rule, frozen before the first graded run (SCORING_VERSION):
+A report opens with a verdict (ADR-030), not a cause category. The category it names is read from
+the verdict's title by a fixed rule, frozen before the first graded run (SCORING_VERSION):
 
 1. A refusal is `refused`.
-2. Otherwise the first supported explanation in the order H1, H3, H2, H4 names it: H1 `patch`;
-   H3 `off_topic`, or `platform_policy` when complaints about access and DRM or about the
-   developer rose more, among negative reviews, than the ones that give no reason (the run's own
-   aspect breakdown; until 22 Dec 2026, version s1 read the two old aspects); H2 `pricing_sale`;
-   H4 `audience_shift`, which no incident has. H1 can't be supported together with H2 or H3 (the
-   gate blocks it near a sale or under a review bomb), so the order only settles H2, H3 and H4
-   ties, and a review bomb is the more specific explanation than a sale's mix.
-3. With none supported, H5 supported is `no_change`; anything else is `undetermined`.
+2. `established` and `likely` credit the update: `patch`.
+3. A clear change takes the cause in its title: a review bomb `off_topic`, or `platform_policy`
+   when complaints about access and DRM or about the developer rose more, among negative reviews,
+   than the ones that give no reason (the run's own aspect breakdown); Steam Awards week
+   `awards_week` and who reviewed `audience_shift`, which no incident has. With none it is
+   `undetermined`. A sale is only ever said to run at the time, because our own test found that
+   sales rarely move the share, so `pricing_sale` is never predicted.
+4. No clear change is `no_change`, and too little data `undetermined`.
+
+A run from before the verdicts (until Dec 2026, version s2) is read as it was then: the first
+supported explanation in the order H1 `patch`, H3 (as the review bomb above), H2 `pricing_sale`,
+H4 `audience_shift`; with none, H5 supported is `no_change` and anything else `undetermined`.
 
 `launch_performance` is never predicted: no explanation names a launch (design, "What the code
 already says").
@@ -30,13 +34,21 @@ from patchpulse.agent.graph import Refusal, RunRecord
 from patchpulse.agent.report import Claim, Report
 from patchpulse.agent.rules import HypothesisResult
 from patchpulse.agent.tools import Trace
+from patchpulse.agent.verdict import (
+    AWARDS_WEEK,
+    CLEAR_LEVELS,
+    NAMED_TITLES,
+    REVIEW_BOMB,
+    WHO_REVIEWED,
+    Verdict,
+)
 from patchpulse.agent.verifier import CAUSAL_LEXICON
 from patchpulse.evals.incidents import Category, Incident
 from patchpulse.labeling.taxonomy import NO_REASON
 
-SCORING_VERSION = "s2"
+SCORING_VERSION = "s3"
 
-Predicted = Category | Literal["audience_shift", "undetermined", "refused"]
+Predicted = Category | Literal["audience_shift", "awards_week", "undetermined", "refused"]
 _ORDER: tuple[tuple[str, Predicted], ...] = (
     ("H1", "patch"),
     ("H3", "off_topic"),
@@ -64,15 +76,34 @@ def _policy_rose_more(trace: Trace) -> bool:
     return bool(known) and (no_reason is None or max(known) > no_reason)
 
 
+def _bomb(trace: Trace) -> Predicted:
+    return "platform_policy" if _policy_rose_more(trace) else "off_topic"
+
+
+def _titled(verdict: Verdict, trace: Trace) -> Predicted:
+    if verdict.level in ("established", "likely"):
+        return "patch"
+    if verdict.level == "none":
+        return "no_change"
+    title = next((code for code in verdict.named if code in NAMED_TITLES), None)
+    if verdict.level != "clear" or title is None:
+        return "undetermined"
+    named: dict[str, Predicted] = {
+        REVIEW_BOMB: _bomb(trace),
+        AWARDS_WEEK: "awards_week",
+        WHO_REVIEWED: "audience_shift",
+    }
+    return named[title]
+
+
 def predicted_category(result: Report | Refusal, trace: Trace) -> Predicted:
     if isinstance(result, Refusal):
         return "refused"
+    if result.verdict is not None:
+        return _titled(result.verdict, trace)
     for code, category in _ORDER:
-        if _status(result.hypotheses, code) != "supported":
-            continue
-        if code == "H3" and _policy_rose_more(trace):
-            return "platform_policy"
-        return category
+        if _status(result.hypotheses, code) == "supported":
+            return _bomb(trace) if code == "H3" else category
     return "no_change" if _status(result.hypotheses, "H5") == "supported" else "undetermined"
 
 
@@ -93,8 +124,8 @@ class CaseScore:
     correct: bool
     lenient: bool  # the primary or a secondary cause
     control: bool
-    cause_alarm: bool  # a control with any of H1-H4 supported
-    change_alarm: bool  # a control with H5 ruled out: a change established
+    cause_alarm: bool  # a control given a cause
+    change_alarm: bool  # a control said to have clearly changed
     window_iou: float  # 0 for a refusal
     direction_ok: bool | None  # None for a control
     decided: int  # explanations not inconclusive, 0-5
@@ -113,7 +144,13 @@ def _direction_ok(incident: Incident, hypotheses: Sequence[HypothesisResult]) ->
 def score_case(incident: Incident, record: RunRecord) -> CaseScore:
     predicted = predicted_category(record.result, record.trace)
     hypotheses = record.result.hypotheses if isinstance(record.result, Report) else []
-    supported = {h.code for h in hypotheses if h.status == "supported"}
+    verdict = record.result.verdict if isinstance(record.result, Report) else None
+    if verdict is not None:
+        caused = predicted not in ("no_change", "undetermined")
+        changed = verdict.level in CLEAR_LEVELS
+    else:
+        caused = any(h.status == "supported" and h.code != "H5" for h in hypotheses)
+        changed = _status(hypotheses, "H5") == "rejected"
     window = (incident.window.start, incident.window.end)
     return CaseScore(
         incident_id=incident.id,
@@ -122,8 +159,8 @@ def score_case(incident: Incident, record: RunRecord) -> CaseScore:
         correct=predicted == incident.primary_cause,
         lenient=predicted == incident.primary_cause or predicted in incident.secondary_causes,
         control=incident.control,
-        cause_alarm=incident.control and bool(supported & {"H1", "H2", "H3", "H4"}),
-        change_alarm=incident.control and _status(hypotheses, "H5") == "rejected",
+        cause_alarm=incident.control and caused,
+        change_alarm=incident.control and changed,
         window_iou=0.0 if record.window is None else window_iou(record.window, window),
         direction_ok=_direction_ok(incident, hypotheses),
         decided=sum(h.status != "inconclusive" for h in hypotheses),

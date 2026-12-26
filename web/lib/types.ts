@@ -1,8 +1,9 @@
-// The site data (schema versions 3 and 4), as written by src/patchpulse/export/site.py.
+// The site data (schema versions 5 and 6), as written by src/patchpulse/export/site.py.
 // Schema 2 added the aspect fields (null on a night without a model); schema 3 the patch estimates
-// (`causal` in the index, `effect` on each patch); schema 4 adds the reports (`reports` in the
-// index, `report` on each patch, and reports/{bundle_id}.json), absent in schema 3, so they are
-// optional.
+// (`causal` in the index, `effect` on each patch); schema 4 the reports (`reports` in the index,
+// `report` on each patch, and reports/{bundle_id}.json); schema 5 the reviews that mention no
+// aspect; schema 6 adds the verdicts (`verdict` on each patch and beside each report), absent in
+// schema 5, so they are optional.
 
 export type Header = {
   schema_version: number;
@@ -109,6 +110,7 @@ export type Patch = {
   treatment: boolean; // a major update or a patch: the posts the analysis tests
   effect?: PatchEffect | null; // schema 3: null unless a treatment candidate
   report?: string | null; // schema 4: its bundle's report (the bundle id), null without one
+  verdict?: PatchVerdict | null; // schema 6: its bundle's, null until its days are over
 };
 
 // One day with scored reviews; days without any are absent.
@@ -137,6 +139,28 @@ export type GameData = Header & {
 // Schema 4: a patch bundle's report, as its public copy (src/patchpulse/agent/report.py
 // `public_copy`): the verified claims with how many reviews support each, never the reviews
 // themselves; withheld claims only as counts per verifier rule.
+// The verdict a report opens with (src/patchpulse/agent/verdict.py): was it the update, and how
+// sure are we? Fixed rules set the level and fixed words the sentences, never a model.
+export type VerdictLevel = "established" | "likely" | "clear" | "none" | "no_data";
+
+// What a patch carries of it on its game's page.
+export type PatchVerdict = {
+  level: VerdictLevel;
+  title: string;
+  lede: string;
+  before: number | null; // the share of positive reviews, in whole percent
+  after: number | null;
+};
+
+export type Verdict = PatchVerdict & {
+  version: string;
+  reasons: string[]; // why this level
+  held_back: string[]; // why not a surer one, or what still can't be ruled out
+  also: string[]; // what else was going on
+  doubts: string[]; // codes
+  named: string[]; // codes: the other causes it names
+};
+
 export type HypothesisCode = "H1" | "H2" | "H3" | "H4" | "H5";
 
 export type Hypothesis = {
@@ -179,9 +203,10 @@ export type PublicReport = {
   data_version: number;
   model_ids: Record<string, string>; // step -> model; empty for a basic report
   prompt_version: string;
+  verdict?: Verdict; // the one it was written under; absent in reports from before Jan 2027
   summary: string;
-  confidence: "low" | "medium" | "high";
-  basic: boolean; // written without a model: fixed claims and a template summary
+  confidence: "low" | "medium" | "high"; // not shown: the verdict says how sure we are
+  basic: boolean; // written without a model: fixed claims only
   hypotheses: Hypothesis[];
   findings: Finding[];
   claims: ReportClaim[]; // verified only
@@ -191,6 +216,7 @@ export type PublicReport = {
 
 export type ReportFile = Header & {
   report: PublicReport;
+  verdict?: Verdict | null; // schema 6: the last night's, which can be newer than the report's
 };
 
 // Phase 7 (design D10): monitoring.json, the Monitoring page's data (schema 1), and alerts.json,

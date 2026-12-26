@@ -1,6 +1,6 @@
 """SQLAlchemy Core definitions of the tables Alembic owns, for the loaders.
 
-They mirror migrations 0001 to 0009; `test_table_definitions_match_the_migrated_schema` keeps
+They mirror migrations 0001 to 0010; `test_table_definitions_match_the_migrated_schema` keeps
 them in step. Datetime columns hold naive UTC (DATETIME2 has no time zone).
 """
 
@@ -327,4 +327,20 @@ eval_metric = Table(
     Column("n", Integer),
     Column("created_at", DateTime, nullable=False),
     schema="ops",
+)
+
+# The verdicts (migration 0010, ADR-030): how many reviews mention an update, per game and day.
+update_mentions = Table(
+    "update_mentions",
+    metadata,
+    Column("appid", Integer, primary_key=True, autoincrement=False),
+    Column("day", Date, primary_key=True),
+    Column("negative", Integer, nullable=False),
+    Column("negative_mentions", Integer, nullable=False),
+    Column("positive", Integer, nullable=False),
+    Column("positive_mentions", Integer, nullable=False),
+    Column("words_version", Unicode(8), nullable=False),
+    Column("counted_on", Date, nullable=False),
+    Column("run_id", BigInteger, nullable=False),
+    schema="app",
 )

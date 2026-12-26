@@ -1,36 +1,32 @@
-// Plain words for a report's parts (schema 4): the five explanations, their statuses, the
-// verifier's rules, and how the claims are filed. The agent's own titles are in
-// src/patchpulse/agent/verifier.py (HYPOTHESIS_TITLES); `long` matches them.
+// Plain words for a report's parts: the verdict's questions, the explanations its claims are filed
+// under, and the verifier's rules.
 
 import { formatCount, formatDate } from "./series";
-import type { Hypothesis, HypothesisCode, Patch, PublicReport, ReportClaim } from "./types";
+import type { HypothesisCode, Patch, PublicReport, ReportClaim, VerdictLevel } from "./types";
 
-export const HYPOTHESIS_ORDER: readonly HypothesisCode[] = ["H1", "H2", "H3", "H4", "H5"];
+const HYPOTHESIS_ORDER: readonly HypothesisCode[] = ["H1", "H2", "H3", "H4", "H5"];
 
-// `short` fits a tile; `long` heads the explanation's claims.
-export const EXPLANATIONS: Record<HypothesisCode, { short: string; long: string }> = {
-  H1: { short: "The patch", long: "The patch" },
-  H2: { short: "Price or sale", long: "A price change or sale" },
-  H3: { short: "Off-topic", long: "Off-topic reviews or a review bomb" },
-  H4: { short: "Who reviewed", long: "A change in who reviewed" },
-  H5: { short: "Noise", long: "Noise or seasonality" },
+// The heading over each explanation's claims. It names the subject only: how sure we are is the
+// verdict's to say.
+export const EXPLANATIONS: Record<HypothesisCode, string> = {
+  H1: "The update",
+  H2: "A price change or sale",
+  H3: "Off-topic reviews or a review bomb",
+  H4: "Who reviewed",
+  H5: "Noise or the season",
 };
 
-// The rules set each status from the data, never the model.
-export const STATUS_LABELS: Record<Hypothesis["status"], string> = {
-  supported: "Supported",
-  rejected: "Ruled out",
-  inconclusive: "Inconclusive",
+// The titles over a verdict's lists, by its level.
+export const VERDICT_QUESTIONS: Record<VerdictLevel, { why: string; held: string }> = {
+  established: { why: "Why established?", held: "What we can't rule out" },
+  likely: { why: "Why likely, and not established?", held: "What holds it back" },
+  clear: { why: "Why a clear change?", held: "Why not the update?" },
+  none: { why: "Why no clear change?", held: "What holds it back" },
+  no_data: { why: "Why can't we tell?", held: "What holds it back" },
 };
 
-export const CONFIDENCE_LABELS: Record<PublicReport["confidence"], string> = {
-  low: "Low confidence",
-  medium: "Medium confidence",
-  high: "High confidence",
-};
-
-// What each verifier rule stops, worded to follow "1 claim" or "3 claims". V6 checks the summary,
-// so it never withholds a claim.
+// What each verifier rule stops, worded to follow "1 claim" or "3 claims". (V6 checked a
+// summary that a model wrote; the verdict replaced it.)
 const WITHHELD_KINDS: Record<string, string> = {
   V1: "citing evidence the analysis never produced",
   V2: "with a number that didn't match the data",
@@ -69,7 +65,7 @@ export function supportLine(n: number | null): string | null {
 }
 
 export type FiledClaims = {
-  hypothesis: Hypothesis;
+  code: HypothesisCode;
   claims: ReportClaim[];
 };
 
@@ -82,8 +78,6 @@ export function fileClaims(report: PublicReport): { filed: FiledClaims[]; unfile
   const placed = new Set<string>();
   const filed: FiledClaims[] = [];
   for (const code of HYPOTHESIS_ORDER) {
-    const hypothesis = report.hypotheses.find((h) => h.code === code);
-    if (!hypothesis) continue;
     const found: ReportClaim[] = [];
     for (const finding of report.findings.filter((f) => f.hypothesis === code)) {
       for (const id of finding.claim_ids) {
@@ -94,13 +88,9 @@ export function fileClaims(report: PublicReport): { filed: FiledClaims[]; unfile
         }
       }
     }
-    if (found.length > 0) filed.push({ hypothesis, claims: found });
+    if (found.length > 0) filed.push({ code, claims: found });
   }
   return { filed, unfiled: report.claims.filter((c) => !placed.has(c.claim_id)) };
-}
-
-export function orderedHypotheses(report: PublicReport): Hypothesis[] {
-  return HYPOTHESIS_ORDER.flatMap((code) => report.hypotheses.filter((h) => h.code === code));
 }
 
 /** "2 Jul to 15 Jul 2026", or with both years when they differ. */

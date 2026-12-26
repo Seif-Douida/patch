@@ -61,7 +61,7 @@ class StoredCase(_Frozen):
     report: Report | None
     window: tuple[date, date] | None
     draft: Draft | None
-    raw_summary: str | None
+    raw_summary: str | None = None  # the model's summary, in runs from before ADR-030
     trace: StoredTrace
     basic: bool
     indexed_reviews: int | None = None  # reviews in the scoped window the index held
@@ -88,7 +88,6 @@ class StoredCase(_Frozen):
             report=result if isinstance(result, Report) else None,
             window=record.window,
             draft=record.draft,
-            raw_summary=record.raw_summary,
             trace=StoredTrace(
                 run=trace.run,
                 calls=[StoredCall(**vars(c)) for c in trace.calls],
@@ -118,7 +117,6 @@ class StoredCase(_Frozen):
             window=self.window,
             hypotheses=list(self.report.hypotheses) if self.report is not None else [],
             draft=self.draft,
-            raw_summary=self.raw_summary,
             trace=trace,
             basic=self.basic,
         )

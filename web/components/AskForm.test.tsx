@@ -46,6 +46,19 @@ const REPORT: PublicReport = {
   ],
   withheld: {},
   rule_pass_rates: {},
+  verdict: {
+    version: "v1",
+    level: "none",
+    title: "No clear change",
+    lede: "Positive reviews went from 62% to 63% in the 14 days from the update of 2 July 2026.",
+    before: 62,
+    after: 63,
+    reasons: ["The share moved by 1 point. We call a change clear from 5."],
+    held_back: [],
+    also: [],
+    doubts: ["range_includes_zero", "sale"],
+    named: [],
+  },
 };
 
 function json(status: number, body: unknown, headers: Record<string, string> = {}): Response {
@@ -170,7 +183,7 @@ describe("AskForm", () => {
     ask("Did the latest patch help?");
 
     const answer = await screen.findByRole("region", { name: "Answer" });
-    expect(within(answer).getByRole("list", { name: "Explanations checked" })).toBeTruthy();
+    expect(within(answer).getByRole("region", { name: "No clear change" })).toBeTruthy();
     expect(within(answer).getByText(/doubled during the sale/)).toBeTruthy();
     expect(screen.getByText("2 of 3 questions left this hour")).toBeTruthy();
     const post = calls.find((call) => call.url === `${API}/ask`);

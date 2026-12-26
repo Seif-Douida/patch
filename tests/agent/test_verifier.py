@@ -14,7 +14,7 @@ import pytest
 from agent_fixtures import GAME, PATCH_DAY, estimate, game_data, make_bundle
 
 from patchpulse.agent.bundle import Bundle
-from patchpulse.agent.gate import BLOCKERS, NO_ESTIMATE, REVIEW_BOMB, causal_gate
+from patchpulse.agent.gate import BLOCKERS, NO_ESTIMATE, Change, causal_gate
 from patchpulse.agent.report import Claim, DateWindow, Finding, Report, public_copy
 from patchpulse.agent.rules import CoreEvidence, decide
 from patchpulse.agent.tools import Tools, Trace
@@ -23,16 +23,16 @@ from patchpulse.agent.verifier import (
     HEDGE_REASONS,
     LEAK_WORDS,
     NO_ESTIMATE_CITED,
+    NOT_ESTABLISHED,
     CausalCheck,
     basic_claims,
     hedge,
     review_basis,
     safe_findings,
-    template_summary,
     verify_claims,
-    verify_summary,
 )
 from patchpulse.causal.config import CausalConfig
+from patchpulse.causal.store import StoredEstimate
 
 WINDOW = (PATCH_DAY, PATCH_DAY + timedelta(days=6))
 BASELINE = (PATCH_DAY - timedelta(days=28), PATCH_DAY - timedelta(days=1))
@@ -60,10 +60,8 @@ class Run:
         self.series = self.tools.sentiment_timeseries(GAME, *WINDOW, "week")
         self.trace.retrieved.update(RETRIEVED)
 
-    def verify(self, *claims: Claim, review_bomb: bool = False) -> Any:
-        return verify_claims(
-            list(claims), self.trace, self.tools, self.bundle.causal, review_bomb=review_bomb
-        )
+    def verify(self, *claims: Claim, **gate: Any) -> Any:
+        return verify_claims(list(claims), self.trace, self.tools, self.bundle.causal, **gate)
 
 
 def claim(
@@ -157,48 +155,6 @@ def test_causal_verb_hidden_in_a_descriptive_claim_is_withheld() -> None:
 
     assert withheld_rules(run.verify(allowed)) == ["V5"]
     assert withheld_rules(run.verify(no_estimate)) == ["V4"]
-
-
-def test_summary_number_no_claim_holds_fails_v6() -> None:
-    run = Run()
-    change = performance_change(run)
-    verified = run.verify(
-        claim("Performance complaints fell.", value=change, claim_id="c1"),
-        claim(
-            "Negative reviews rose in share.",
-            claim_type="causal",
-            value=-10.0,
-            call="r1.1",
-            path="horizons.14.effect",
-            claim_id="c2",
-        ),
-    ).claims
-    good = (
-        f"In the 7 days after the patch the positive share fell 10 points, and performance "
-        f"complaints fell {abs(change):.1f} points."
-    )
-    bad = "The positive share fell 10 points and performance complaints fell 25 points."
-
-    assert verify_summary(good, verified, RETRIEVED) == good
-    assert verify_summary(bad, verified, RETRIEVED) is None
-
-
-def test_a_summary_with_numbers_in_words_fails_v6() -> None:
-    """Night 46 (3 Nov 2026): a summary spelled every number out, so V6 checked none of them."""
-    run = Run()
-    verified = run.verify(
-        claim("Performance complaints fell.", value=performance_change(run))
-    ).claims
-    plain = "Performance complaints fell; one explanation is supported and none is ruled out."
-
-    for spelled in (
-        "Performance complaints fell by twenty-nine point five three points.",
-        "Performance complaints fell by three points at horizon fourteen.",
-        "Performance complaints fell by one percent.",
-        "Performance complaints fell by a hundred reviews.",
-    ):
-        assert verify_summary(spelled, verified, RETRIEVED) is None, spelled
-    assert verify_summary(plain, verified, RETRIEVED) == plain
 
 
 # V2 on the sentence (the whole-phase review's C1): the numbers and the direction a visitor reads.
@@ -304,8 +260,8 @@ def test_new_players_share_isnt_a_positive_share() -> None:
 
 
 def test_labels_are_not_values() -> None:
-    """Horizons, playtime groups and patch versions name things; the rehearsal's summaries and
-    claims use them, and V6 replaced half the summaries for it."""
+    """Horizons, playtime groups and patch versions name things; the rehearsal's claims use
+    them."""
     run = Run()
     change = performance_change(run)
     labelled = claim(
@@ -314,28 +270,8 @@ def test_labels_are_not_values() -> None:
         value=change,
     )
     verified = run.verify(labelled).claims
-    summary = (
-        f"At horizon 7, after Title Update 4 and the 1.2 patch (Ver.1.030.02.02, 1.6.2f1, "
-        f"S05.09), performance mentions fell {abs(change):.1f} points; players with under 2 "
-        "hours, 50h and 200h, 10-50 hours and 200 hours plus all reviewed."
-    )
 
     assert [c.claim_id for c in verified] == ["c1"]
-    assert verify_summary(summary, verified, RETRIEVED) == summary
-    assert verify_summary("After the patch 30% of reviews were negative.", verified,
-                          RETRIEVED) is None  # fmt: skip
-
-
-def test_a_summary_may_restate_numbers_a_verified_claim_states() -> None:
-    run = Run()
-    side = run.aspects["aspects"]["performance"]["negative"]
-    shares = f"{side['baseline_share']:.1f}% to {side['window_share']:.1f}%"
-    stated = claim(f"Among negative reviews, performance mentions went from {shares}.",
-                   value=side["change"])  # fmt: skip
-    verified = run.verify(stated).claims
-    summary = f"Performance mentions went from {shares} of negative reviews."
-
-    assert verify_summary(summary, verified, RETRIEVED) == summary
 
 
 # V4, the causal gate.
@@ -367,16 +303,34 @@ BLOCKED_ROWS = {
         True,
         "its",
     ),
-    "review_bomb": (estimate(7, "its", -9.0), True, "its"),  # allowed but for H3
 }
+ALLOWED_ROW = (estimate(7, "its", -9.0), True, "its")  # but for what else the gate is told
+BURST_ROW = (replace(ALLOWED_ROW[0], flags=frozenset({"volume_spike"})), True, "its")
+CLEAR = Change.of(85.0, 73.0, True, mentioned=True)
+BLOCKED_BY_MORE: dict[str, dict[str, Any]] = {
+    "review_bomb": {"review_bomb": True, "change": CLEAR},
+    "no_burst": {"change": CLEAR},
+    "other_days": {"change": Change.of(85.0, 73.0, True, same_days=False)},
+    "small_change": {"change": Change.of(85.0, 82.0, True)},
+    "not_confirmed": {"change": Change.of(85.0, 73.0, False)},
+    "opposite_direction": {"change": Change.of(73.0, 85.0, True)},
+    "other_start": {"change": Change.of(85.0, 73.0, True, on_time=False)},
+    "busy_window": {"change": Change.of(85.0, 73.0, True, sale_days=2)},
+    "not_mentioned": {"change": Change.of(85.0, 73.0, True, mentioned=False)},
+}
+
+
+def blocked_row(blocker: str) -> tuple[StoredEstimate, bool, str]:
+    fine = ALLOWED_ROW if blocker == "no_burst" else BURST_ROW
+    return BLOCKED_ROWS.get(blocker, fine)
 
 
 @pytest.mark.parametrize("blocker", BLOCKERS)
 def test_causal_claim_needs_the_gate(blocker: str) -> None:
-    row, validated, default = BLOCKED_ROWS[blocker]
+    row, validated, default = blocked_row(blocker)
     run = Run(bundle_with(row, validated=validated, default=default))
-    bomb = blocker == REVIEW_BOMB
-    gate = causal_gate(row, run.bundle.causal, review_bomb=bomb)
+    more = BLOCKED_BY_MORE.get(blocker, {})
+    gate = causal_gate(row, run.bundle.causal, **more)
     assert gate.blocked_by == blocker
 
     verified = run.verify(
@@ -387,7 +341,7 @@ def test_causal_claim_needs_the_gate(blocker: str) -> None:
             call="r1.1",
             path="horizons.7.effect",
         ),
-        review_bomb=bomb,
+        **more,
     )
 
     if blocker == "no_estimate":
@@ -401,7 +355,23 @@ def test_causal_claim_needs_the_gate(blocker: str) -> None:
 
 def test_every_blocker_says_why_in_its_own_words() -> None:
     # Without an estimate the claim is withheld, so there is nothing to reword.
-    assert set(HEDGE_REASONS) == set(BLOCKERS) - {NO_ESTIMATE}
+    assert set(HEDGE_REASONS) == {*BLOCKERS, NOT_ESTABLISHED} - {NO_ESTIMATE}
+
+
+def test_no_claim_says_caused_under_a_lesser_verdict() -> None:
+    """The gate can allow the 7-day row while the report, at 14 days, isn't "established"."""
+    row, _, default = BURST_ROW
+    run = Run(bundle_with(row, default=default))
+    caused = claim("The patch caused a fall in the positive share.", claim_type="causal",
+                   value=row.effect, call="r1.1", path="horizons.7.effect")  # fmt: skip
+
+    (allowed,) = run.verify(caused, change=CLEAR).claims
+    under = run.verify(caused, change=CLEAR, established=False)
+
+    assert not allowed.reworded
+    assert under.claims[0].reworded
+    assert HEDGE_REASONS[NOT_ESTABLISHED] in under.claims[0].text
+    assert under.causal_checks == (CausalCheck("c1", "reworded", NOT_ESTABLISHED),)
 
 
 def test_failed_causal_claim_with_an_estimate_is_reworded() -> None:
@@ -486,9 +456,11 @@ def test_causal_checks_record_each_outcome_and_its_cause() -> None:
 
 
 def test_hedges_never_use_causal_words() -> None:
-    for blocker, (row, validated, _) in BLOCKED_ROWS.items():
+    for blocker in BLOCKERS:
+        row, validated, _ = blocked_row(blocker)
         config = CausalConfig("its", "e2", None, validated=validated)
-        gate = causal_gate(row, config, review_bomb=blocker == REVIEW_BOMB)
+        gate = causal_gate(row, config, **BLOCKED_BY_MORE.get(blocker, {}))
+        assert gate.blocked_by == blocker
         if row.effect is not None:
             text = hedge(row, gate)
             assert not CAUSAL_LEXICON.search(text), text
@@ -537,8 +509,7 @@ def test_no_retrieved_text_reaches_the_public_copy() -> None:
         data_version=52,
         model_ids={},
         prompt_version="v",
-        summary=verify_summary(f"Players wrote that {shouted}", verified.claims, RETRIEVED)
-        or template_summary(verified.claims, decide_quiet()),
+        summary="Positive reviews stayed at 80%.",
         findings=shown_findings,
         hypotheses=decide_quiet(),
         claims=verified.claims,
@@ -669,19 +640,6 @@ def test_basic_claims_cite_core_calls_and_verify() -> None:
     assert verified.withheld == []
 
 
-def test_template_summary_names_each_status() -> None:
-    run = Run()
-    hypotheses = decide(core_evidence(run), run.bundle.causal)
-
-    text = template_summary([], hypotheses)
-
-    words = {"supported": "Supported", "rejected": "Ruled out", "inconclusive": "Inconclusive"}
-    for h in hypotheses:
-        assert words[h.status] in text
-    assert not CAUSAL_LEXICON.search(text)
-    assert len(text.split()) <= 120
-
-
 def test_a_claim_resting_on_reviews_needs_a_quote() -> None:
     """Without a tool call, only a quote ties a claim's words to its review (the review's minor
     14: an injected review could otherwise put any sentence under a tick)."""
@@ -754,6 +712,19 @@ def test_a_who_reviewed_figure_is_based_on_the_reviews_it_splits() -> None:
     assert basis(f"buckets.{bucket}.window_share") == counts["window_reviews"]
     assert basis(f"buckets.{bucket}.baseline_share") == counts["baseline_reviews"]
     assert basis(f"buckets.{bucket}.window_mix") == split["window_reviews"]
+
+
+def test_a_mentions_figure_is_based_on_its_sides_reviews() -> None:
+    result = Run().tools.update_mentions(GAME, WINDOW, BASELINE)
+    side = result["negative"]
+
+    def basis(path: str) -> int | None:
+        return review_basis("update_mentions", result, path)
+
+    assert basis("negative.window_share") == side["window_reviews"]
+    assert basis("negative.baseline_mentions") == side["baseline_reviews"]
+    assert basis("negative.change") == side["window_reviews"] + side["baseline_reviews"]
+    assert basis("positive.change") != basis("negative.change")
 
 
 def test_an_estimate_or_a_price_figure_has_no_review_basis() -> None:

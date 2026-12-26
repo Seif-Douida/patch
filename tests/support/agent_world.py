@@ -89,16 +89,10 @@ def draft_answer(user: str) -> dict[str, Any]:
     }  # fmt: skip
 
 
-def summary_answer(_: str) -> dict[str, Any]:
-    change = performance_change()
-    return {"summary": f"Performance mentions among negative reviews moved {change:.1f} points."}
-
-
 ANSWERS: dict[str, Callable[[str], dict[str, Any]]] = {
     "scope": scope_answer,
     "gather": gather_answer,
     "draft": draft_answer,
-    "summary": summary_answer,
 }
 
 

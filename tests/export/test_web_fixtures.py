@@ -24,7 +24,7 @@ def test_web_fixtures_match_the_exporter() -> None:
     assert committed == expected
     # The sample carries aspect counts and the model that made them.
     index = json.loads(expected["index.json"])
-    assert index["schema_version"] == 5
+    assert index["schema_version"] == 6
     assert index["aspect_model"] is not None
     assert set(index["aspect_model"]["aspect_f1"]) == set(ASPECTS)
     for game in index["games"]:
@@ -91,6 +91,10 @@ def test_sample_shows_each_kind_of_report() -> None:
         if p["report"]
     }
     assert {f"reports/{bundle}.json" for bundle in linked} == set(reports)
+    # Schema 6: every report's page has a verdict, also a report written before there were any.
+    documents = {name: json.loads(files[name]) for name in reports}
+    assert {d["verdict"]["level"] for d in documents.values()} == {"established", "none"}
+    assert any("verdict" not in d["report"] for d in documents.values())
     # Invented quote spans and review ids stay out, as the real ones do.
     for content in (files[name] for name in reports):
         assert b"progression grind" not in content

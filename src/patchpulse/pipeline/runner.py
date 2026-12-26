@@ -24,6 +24,9 @@ publish.
 7. dbt build (models and data tests). One that fails on a transient Azure SQL error runs once
    more after DBT_RETRY_WAIT_S. Only if it succeeds is each healthy game's coverage advanced, so
    a failed night leaves no gap: the next one re-reads from the old watermark.
+   Then the mentions (ADR-030): how many reviews of each finished day mention an update, newest days
+   first, for at most MENTIONS_BUDGET_S (pipeline/mentions.py). A failure is a `mentions_skipped`
+   warning: until a day is counted, no report calls a change around it "established".
 8. Effects (Phase 4, design D10): estimate the patch bundles whose window has ended or whose
    inputs changed, newest first, for PP_EFFECTS_BUDGET_MINUTES once its inputs are read
    (pipeline/effects.py); what's left waits a night. A budget of 0 is an INFO line; any failure
@@ -43,7 +46,9 @@ publish.
     an alert, closed by a night that leaves no basic report shown.
 12. Publish the agent's data to the orphan `agent-data` branch for the API: the bundle and the
     reports each bundle shows. A failure is an `agent_data_skipped` warning.
-13. Export the site JSON and publish it; purge raw payloads older than 30 days; finish the run.
+13. Export the site JSON, with every update's verdict from tonight's bundle (a failure there is a
+    `verdicts_skipped` warning, and the site keeps the verdicts its reports were written with),
+    and publish it; purge raw payloads older than 30 days; finish the run.
 14. Report the outcome to the publisher (in Azure: a GitHub issue on failure, closed by the next
     success). A failure to report is logged and never changes the run's own result. A run that
     can't be recorded in ops.pipeline_run (the database gone for good mid-run) is still reported,
@@ -108,6 +113,7 @@ from patchpulse.pipeline.taxonomy_switch import scored_in_old_taxonomy_only, swi
 
 if TYPE_CHECKING:
     from patchpulse.agent.bundle import Bundle
+    from patchpulse.agent.verdict import Verdict
     from patchpulse.pipeline.effects import EffectsOutcome
     from patchpulse.pipeline.indexing import IndexOutcome
     from patchpulse.pipeline.reports import ReportsOutcome
@@ -119,6 +125,9 @@ log = logging.getLogger("patchpulse.pipeline")
 NEWS_HISTORY_PAGES = 2
 
 RAW_RETENTION = timedelta(days=30)
+# A night has a few days to count, in seconds. The two years of history, about 3 million reviews,
+# take what this allows each night until they're done.
+MENTIONS_BUDGET_S = 180
 # Days a comparison game's counts may catch up a night: one request a day, so 30 games behind by
 # weeks cost at most 120 requests (~5 minutes at the pipeline's pace) and close the gap in a few
 # nights; a game up to date costs one.
@@ -267,6 +276,7 @@ class Exporter(Protocol):
         data_version: int,
         generated_at: datetime,
         aspect_model: AspectModel | None = None,
+        verdicts: Mapping[str, Verdict] | None = None,
     ) -> dict[str, bytes]: ...
 
 
@@ -669,6 +679,9 @@ def _run_stages(
         _purge(run, now)
         return
 
+    with run.stage("mentions"):
+        run.stages["mentions"] = _mentions(run, settings, now, clock)
+
     with run.stage("effects"):
         run.stages["effects"] = _effects(run, settings, effects, now, clock)
 
@@ -694,17 +707,19 @@ def _run_stages(
         run.stages["agent_data"] = _agent_data(run, publisher, agent_bundle, dumped, settings)
 
     with run.stage("export"):
+        verdicts = _verdicts(run, agent_bundle, settings)
         with run.engine.connect() as connection:
             files = export(
                 connection,
                 data_version=run.run_id,
                 generated_at=now,
                 aspect_model=read_aspect_model(settings.model_dir),
+                verdicts=verdicts,
             )
         monitoring = _monitoring_file(run, settings, monitoring_file, now)
         if monitoring is not None:
             files = {**files, MONITORING_FILE: monitoring}
-        run.stages["export"] = {"files": len(files)}
+        run.stages["export"] = {"files": len(files), "verdicts": len(verdicts)}
 
     with run.stage("publish"):
         publisher.publish(files, data_version=run.run_id)
@@ -780,6 +795,27 @@ def _score(run: _Run, settings: Settings, clock: Callable[[], float]) -> dict[st
             )
         return {"skipped": detail[:500]}
     return asdict(stats)
+
+
+def _mentions(
+    run: _Run, settings: Settings, now: datetime, clock: Callable[[], float]
+) -> dict[str, Any]:
+    """The mentions stage's record for ops.pipeline_run.stages; never raises."""
+    try:
+        from patchpulse.pipeline.mentions import count_mentions
+
+        outcome = count_mentions(
+            run.engine,
+            run_id=run.run_id,
+            today=now.date(),
+            clock=clock,
+            deadline=run.deadline(MENTIONS_BUDGET_S, clock),
+        )
+    except Exception as error:  # those days' verdicts wait a night; the site goes on
+        detail = scrub_secrets(f"{type(error).__name__}: {error}", settings)
+        _warn(run, "mentions_skipped", detail)
+        return {"skipped": detail[:500]}
+    return asdict(outcome)
 
 
 def _effects(
@@ -976,6 +1012,23 @@ def _agent_data(
         _warn(run, "agent_data_skipped", detail)
         return {"skipped": detail[:500]}
     return {"files": len(files), "bytes": sum(len(content) for content in files.values())}
+
+
+def _verdicts(run: _Run, bundle: Bundle | None, settings: Settings) -> dict[str, Verdict]:
+    """Every update's verdict from tonight's bundle; never raises. Without one the site keeps the
+    verdicts its reports were written with."""
+    if bundle is None:
+        return {}
+    try:
+        from patchpulse.agent.store import bundle_verdicts
+
+        began = time.monotonic()
+        verdicts = bundle_verdicts(bundle)
+    except Exception as error:
+        _warn(run, "verdicts_skipped", scrub_secrets(f"{type(error).__name__}: {error}", settings))
+        return {}
+    log.info("verdicts: %d updates (%.1f s)", len(verdicts), time.monotonic() - began)
+    return verdicts
 
 
 def _index(

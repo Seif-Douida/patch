@@ -14,10 +14,18 @@ import pytest
 from agent_fixtures import GAME, make_bundle
 from agent_world import Scripted, World
 
-from patchpulse.agent.bundle import AspectRow, BucketRow, DayRow, GameData, PatchRow
+from patchpulse.agent.bundle import (
+    AspectRow,
+    BucketRow,
+    DayRow,
+    GameData,
+    MentionRow,
+    PatchRow,
+)
 from patchpulse.agent.evidence import Scope, bundle_scope, core_evidence
 from patchpulse.agent.graph import ReportRequest, run_report
-from patchpulse.agent.rules import CoreEvidence
+from patchpulse.agent.rules import CoreEvidence, change_in
+from patchpulse.agent.timing import Start
 from patchpulse.agent.tools import Tools, Trace
 from patchpulse.causal.decompose import Decomposition, decompose
 from patchpulse.causal.placebos import Change, spread_of
@@ -58,6 +66,7 @@ def autumn(*, factor: int = 1, share: float = 0.7, update: date = UPDATE) -> Gam
         aspects=tuple(aspects),
         patches=(update_on(update),),
         estimates=(),
+        mentions=(),
     )
 
 
@@ -135,6 +144,60 @@ def test_past_weeks_are_compared_with_two_ordinary_weeks_too() -> None:
     assert result["intervals"]["total"] == [round(now.total - half, 2), round(now.total + half, 2)]
 
 
+def test_the_evidence_says_when_the_change_started() -> None:
+    """From the same days the report compares: the two ordinary weeks before, and the window."""
+    game = autumn(update=date(2025, 10, 15))
+
+    def falling_from(day: date) -> GameData:
+        rows = (replace(r, positives=20) if r.date >= day else r for r in game.days)
+        return replace(game, days=tuple(rows))
+
+    _, on_the_day = evidence(falling_from(date(2025, 10, 15)), 14)
+    _, late = evidence(falling_from(date(2025, 10, 23)), 14)
+    # Eight times the reviews at 95% in the awards week: not a change before the update.
+    _, after_awards = evidence(autumn(factor=8, share=0.95))
+
+    assert on_the_day.start == Start(date(2025, 10, 15), 0, on_time=True)
+    assert late.start == Start(date(2025, 10, 23), 8, on_time=False)
+    assert not change_in(late).on_time
+    assert after_awards.start is not None
+    assert after_awards.start.on_time
+
+
+def test_the_evidence_counts_the_mentions_of_the_days_compared() -> None:
+    """The window, and the 14 ordinary days before: an awards week's reviews aren't counted."""
+    game = autumn(factor=9)
+    counted = tuple(
+        MentionRow(
+            d.date,
+            negative=1000 if d.sale else 10,
+            negative_mentions=1000 if d.sale else 4 if d.date >= UPDATE else 1,
+            positive=90,
+            positive_mentions=0,
+        )
+        for d in game.days
+    )
+    _, found = evidence(replace(game, mentions=counted))
+    _, uncounted = evidence(game)
+
+    assert found.mentions is not None
+    negative = found.mentions["negative"]
+    assert (negative["baseline_reviews"], negative["baseline_share"]) == (14 * 10, 10.0)
+    assert (negative["window_reviews"], negative["window_share"]) == (7 * 10, 40.0)
+    assert found.call_ids["mentions"]
+    assert uncounted.mentions is not None
+    assert "error" in uncounted.mentions
+
+
+def test_a_question_without_an_update_has_no_start_to_judge() -> None:
+    game = autumn(update=date(2025, 10, 15))
+    bundle = make_bundle(game)
+    scope = replace(bundle_scope(bundle, "u", 7), bundle_id=None, horizon=None, patch=None)
+
+    found = core_evidence(Tools(bundle, Trace()), scope)
+    assert (found.start, found.mentions) == (None, None)
+
+
 def test_a_recorded_baseline_call_reruns_identically() -> None:
     bundle = make_bundle(autumn(factor=9))
     tools = Tools(bundle, Trace())
@@ -167,7 +230,6 @@ def test_the_model_is_told_what_a_question_is_compared_with(
         "scope": lambda _: {"appid": GAME, "start": window[0], "end": window[1]},
         "gather": lambda _: {"calls": []},
         "draft": draft,
-        "summary": lambda _: {"summary": "Nothing stood out."},
     }
     world = World(tmp_path, Scripted(answers))
     deps = replace(world.deps, bundle=make_bundle(autumn(update=date(2025, 9, 1))))

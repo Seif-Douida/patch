@@ -25,7 +25,14 @@ from agent_fixtures import (
 )
 from statsmodels.stats.proportion import confint_proportions_2indep, proportion_confint
 
-from patchpulse.agent.bundle import AspectRow, BucketRow, DayRow, GameData, PatchRow
+from patchpulse.agent.bundle import (
+    AspectRow,
+    BucketRow,
+    DayRow,
+    GameData,
+    MentionRow,
+    PatchRow,
+)
 from patchpulse.agent.llm_cache import ReplayCache
 from patchpulse.agent.search import SNIPPET_CHARS, ReviewSearch
 from patchpulse.agent.tools import Tools, Trace
@@ -41,6 +48,7 @@ def tiny_game(
     days: tuple[DayRow, ...] = (),
     aspects: tuple[AspectRow, ...] = (),
     buckets: tuple[BucketRow, ...] = (),
+    mentions: tuple[MentionRow, ...] = (),
 ) -> GameData:
     return GameData(
         appid=GAME,
@@ -51,6 +59,7 @@ def tiny_game(
         buckets=buckets,
         patches=(),
         estimates=(),
+        mentions=mentions,
     )
 
 
@@ -160,6 +169,46 @@ def test_aspect_breakdown_two_proportion_intervals() -> None:
     # The reviews that mention no aspect come beside the aspects, not among them.
     assert result["no_reason"]["negative"]["window_share"] == 25.0
     json_able(result)
+
+
+def test_update_mentions_compares_the_share_that_mentions_an_update() -> None:
+    days = tuple(DayRow(d, 40, 50, sale=False, discount=0) for d in (D1, D2, D3))
+    counted = (
+        MentionRow(D1, negative=10, negative_mentions=1, positive=40, positive_mentions=0),
+        MentionRow(D2, negative=12, negative_mentions=4, positive=38, positive_mentions=2),
+        MentionRow(D3, negative=8, negative_mentions=2, positive=0, positive_mentions=0),
+    )
+    tools = Tools(make_bundle(tiny_game(days=days, mentions=counted)), Trace())
+
+    result = tools.update_mentions(GAME, (D2, D3), (D1, D1))
+
+    assert result["negative"] == {
+        "window_mentions": 6,
+        "window_reviews": 20,
+        "window_share": 30.0,
+        "baseline_mentions": 1,
+        "baseline_reviews": 10,
+        "baseline_share": 10.0,
+        "change": 20.0,
+    }
+    assert result["positive"]["change"] == 5.26  # 2 of 38 against none of 40
+    nothing = tools.update_mentions(GAME, (D3, D3), (D1, D1))["positive"]
+    assert (nothing["window_share"], nothing["change"]) == (None, None)
+    json_able(result)
+
+
+def test_update_mentions_needs_every_day_with_reviews_counted() -> None:
+    days = tuple(DayRow(d, 40, n, sale=False, discount=0) for d, n in ((D1, 50), (D2, 50), (D3, 0)))
+    first = MentionRow(D1, negative=10, negative_mentions=1, positive=40, positive_mentions=0)
+    second = replace(first, date=D2)
+
+    def asked(*counted: MentionRow) -> dict[str, Any]:
+        tools = Tools(make_bundle(tiny_game(days=days, mentions=counted)), Trace())
+        return tools.update_mentions(GAME, (D2, D3), (D1, D1))
+
+    assert asked(first) == {"error": "1 of the days compared has no count of mentions yet"}
+    assert asked() == {"error": "2 of the days compared have no count of mentions yet"}
+    assert "error" not in asked(first, second)  # the third day has no reviews to count
 
 
 def test_estimate_patch_effect_serves_like_the_store() -> None:

@@ -22,7 +22,7 @@ Usually someone reads reviews by hand and argues from anecdotes. PatchPulse answ
 
 - **Reads the reviews.** Each night it fetches new reviews, patch notes and prices from Steam. It tags every review with the topics it mentions, out of 15 (performance, bugs, balance, monetization and so on), using a small model distilled from an LLM.
 - **Estimates each patch's effect** on the share of positive reviews, with a 90% interval. It uses interrupted time series (the game against its own four weeks before the patch), or synthetic control (a blend of comparison games that didn't patch) when the game has too few quiet weeks to check the first. Both methods were validated on a benchmark of injected effects.
-- **Writes a report for each patch.** The report weighs five explanations: the patch, a sale, a review bomb, a shift in who is reviewing, and noise. Fixed rules mark each one supported, ruled out or inconclusive; the model never decides. An LLM writes the prose, and a verifier re-derives every number it states from the tool results and withholds any claim that doesn't match.
+- **Writes a report for each patch.** It opens with one of four verdicts: the patch caused the change (established), likely the patch, a clear change of unknown cause, or no clear change. Fixed rules set it, each tested on dates when no patch came out; the model never decides. An LLM drafts the detailed claims, and a verifier re-derives every number they state from the tool results and withholds any claim that doesn't match.
 - **Watches itself.** It checks for drift in its own model's inputs and outputs. Each night an LLM labels a sample of new reviews to check the model, and online evals score every report. Problems open GitHub issues. A drift triggers a retrain, and a better model arrives as a pull request.
 
 ## Results
@@ -44,6 +44,8 @@ What these numbers don't say:
 - **The agent is cautious by design.** When the evidence is thin it says inconclusive rather than guess, and that costs accuracy: it decided 27.5% of explanations. It also blamed a cause on 3 of 12 incidents where nothing happened.
 
 **The eval gate:** every pull request replays all 32 incidents and the injection set from a cache, with no model call. A deliberately weakened verifier ([#40](https://github.com/Seif-Douida/patch/pull/40)) passed the unit tests and was blocked by the gate. It is paused since the move to 15 topics, until its recorded cases are rebuilt with them.
+
+**The verdict check:** a pull request that touches the rules also runs them on [8,998 dates](evals/dates/about.yaml), 8,817 of them without a patch. One wrong "established" there fails the check.
 
 ## How it fits together
 
@@ -89,7 +91,7 @@ flowchart LR
 - **Static first.** The dashboard and the patch reports are static files, rebuilt after each night. Ask works from a data bundle the night publishes, so a visitor never wakes the database.
 - **$0 a month.** Everything runs on free tiers: Azure SQL's free offer, Container Apps that scale to zero, a free Static Web App, Qdrant on an Always Free Oracle VM, Gemini's free tier, Langfuse Hobby and DagsHub. A kill switch checks usage and spend every 15 minutes, and stops the app at 80% of the free compute grant or at the first cent of spend. A guard test fails any infrastructure change that breaks a free-tier limit or adds a resource type.
 - **CI/CD on GitHub Actions:**
-  - 2,238 tests on every pull request: 2,008 Python tests (pytest), 313 of them against SQL Server and Qdrant containers, and 230 dashboard tests (Vitest);
+  - 2,388 tests on every pull request: 2,151 Python tests (pytest), 322 of them against SQL Server and Qdrant containers, and 237 dashboard tests (Vitest);
   - the eval gate;
   - Bicep deploys behind the guard test;
   - image deploys with a smoke test and an automatic rollback.
@@ -97,10 +99,12 @@ flowchart LR
 ## Design choices
 
 - **Distil, don't call the LLM per review.** The history is too large for a free API, free tiers change, and drift monitoring needs a fixed, versioned model.
-- **Rules decide, the model writes.** The five explanations are set by fixed rules on the evidence, so a report's conclusions don't depend on wording. The verifier checks every number the model writes.
+- **Rules decide, the model writes.** The verdict and its sentences are set by fixed rules on the evidence, so a report's conclusions don't depend on wording. The verifier checks every number the model writes.
 - **Causal wording is earned.** A report says a patch caused a change only when:
-  - the effect's interval excludes zero;
+  - the share moved by 5 points or more, and by more than the game does in its quiet weeks;
+  - the effect's interval excludes zero, and a burst of reviews came with it;
   - the method passed its placebo check and its benchmark;
+  - the reviews themselves mention an update much more than before;
   - no sale, discount or review bomb sits in the window.
 - **A fixed set of tools.** The agent has no free-form SQL, which keeps verification deterministic and the attack surface small.
 - **Alerts are GitHub issues.** They are free, deduplicated by rule, and closed automatically with the numbers when the problem clears.
@@ -119,7 +123,7 @@ flowchart LR
 | `dbt/` | staging, core and mart models, with their tests |
 | `web/` | the Next.js static dashboard |
 | `infra/` | Bicep for Azure |
-| `evals/` | the frozen golden incidents and injection set, the judge rubric and the gate's thresholds |
+| `evals/` | the frozen golden incidents and injection set, the dates the verdicts are checked on, the judge rubric and the gates' thresholds |
 | `reports/` | the evaluation, benchmark and calibration reports |
 | `.github/workflows/` | CI, the eval gate, deploys, the site publish, retraining, uptime and the cost guard |
 

@@ -11,7 +11,6 @@ data/local/causal-benchmark-dry-run.md.
 from __future__ import annotations
 
 import argparse
-import csv
 import hashlib
 import json
 import logging
@@ -45,6 +44,7 @@ from patchpulse.causal.benchmark import (
 )
 from patchpulse.causal.config import CAUSAL_CONFIG_PATH, CausalConfig, write_causal_config
 from patchpulse.causal.estimate import EFFECTS_VERSION
+from patchpulse.causal.seeds import CALENDAR_PATH, SEED_PATH, sale_days, series_from_seed
 from patchpulse.causal.series import DailySeries, from_counts
 from patchpulse.config import LabSettings
 from patchpulse.ingest.games import GAMES_FILE, Role, load_games
@@ -52,8 +52,6 @@ from patchpulse.models.tracking import tracking_run, use_tracking
 
 log = logging.getLogger("patchpulse.causal")
 
-SEED_PATH = Path("dbt/seeds/donor_daily_counts.csv")
-CALENDAR_PATH = Path("dbt/seeds/steam_sale_calendar.csv")
 REPORT_PATH = Path("reports/causal/benchmark.md")
 DRY_RUN_REPORT = "causal-benchmark-dry-run.md"
 PER_CELL = 200
@@ -94,33 +92,6 @@ def series_from_reviews(
         appid: from_counts(appid, min(days), last_day, days, missing_is_zero=True)
         for appid, days in counts.items()
     }
-
-
-def series_from_seed(path: Path) -> dict[int, DailySeries]:
-    """Comparison games' daily counts; a day the seed lacks is unobserved."""
-    counts: dict[int, dict[date, tuple[int, int]]] = defaultdict(dict)
-    with path.open(encoding="utf-8", newline="") as handle:
-        for row in csv.DictReader(handle):
-            positive, negative = int(row["positive"]), int(row["negative"])
-            counts[int(row["appid"])][date.fromisoformat(row["day"])] = (
-                positive,
-                positive + negative,
-            )
-    return {
-        appid: from_counts(appid, min(days), max(days), days, missing_is_zero=False)
-        for appid, days in counts.items()
-    }
-
-
-def sale_days(path: Path) -> frozenset[date]:
-    days: set[date] = set()
-    with path.open(encoding="utf-8", newline="") as handle:
-        for row in csv.DictReader(handle):
-            day, end = date.fromisoformat(row["start_date"]), date.fromisoformat(row["end_date"])
-            while day <= end:
-                days.add(day)
-                day += timedelta(days=1)
-    return frozenset(days)
 
 
 def run_benchmark(

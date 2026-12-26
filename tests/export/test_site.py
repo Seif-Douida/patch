@@ -8,9 +8,10 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from agent_fixtures import SAMPLE_QUOTE, sample_report
+from agent_fixtures import SAMPLE_QUOTE, sample_report, sample_verdict
 
-from patchpulse.agent.report import Report
+from patchpulse.agent.report import Finding, Report
+from patchpulse.agent.verdict import Verdict
 from patchpulse.export.site import (
     ATTRIBUTION,
     MIN_ASPECT_F1,
@@ -73,6 +74,7 @@ def export(
     aspects: Aspects | None = None,
     effects: Effects | None = None,
     reports: dict[str, Report] | None = None,
+    verdicts: dict[str, Verdict] | None = None,
 ) -> dict[str, bytes]:
     return shape_site_export(
         games,
@@ -83,6 +85,7 @@ def export(
         aspects=aspects,
         effects=effects,
         reports=reports,
+        verdicts=verdicts,
     )
 
 
@@ -231,7 +234,7 @@ def test_aspect_counts_have_a_fixed_shape() -> None:
 
     assert first == shuffled
     game = load(first, "games/553850.json")
-    assert game["schema_version"] == SCHEMA_VERSION == 5
+    assert game["schema_version"] == SCHEMA_VERSION == 6
     assert game["aspects"]["codes"] == list(ASPECTS)
     assert game["aspects"]["days"][0] == {
         "date": "2026-09-20",
@@ -519,3 +522,99 @@ def test_patch_links_its_bundle_report() -> None:
     without = export([HD2], [], BUNDLE_PATCHES)
     assert load(without, "index.json")["reports"] == 0
     assert [p["report"] for p in load(without, "games/553850.json")["patches"]] == [None] * 4
+
+
+# Schema 6 (ADR-030): tonight's verdict on each update, beside the report that was stored.
+def test_patches_and_reports_carry_tonights_verdict() -> None:
+    tonight = {
+        "a": sample_verdict(),
+        "c": sample_verdict("none", "No clear change"),  # no report yet
+        "gone": sample_verdict(),
+    }
+
+    files = export(
+        [HD2], [], BUNDLE_PATCHES, reports={"a": sample_report("a", 14)}, verdicts=tonight
+    )
+
+    shown = {p["title"]: p["verdict"] for p in load(files, "games/553850.json")["patches"]}
+    assert shown["Patch 1.0"] == {
+        "level": "likely",
+        "title": "Likely the update",
+        "lede": "Positive reviews fell from 85% to 65% in the 7 days from the update.",
+        "before": 85,
+        "after": 65,
+    }
+    assert shown["Patch 1.0.1"] == shown["Patch 1.0"]  # one bundle, one verdict
+    assert shown["Hotfix"] is None
+    assert shown["Patch 1.1"]["level"] == "none"
+    # The report's page gets all of it, beside the report and not inside it.
+    document = load(files, "reports/a.json")
+    assert document["verdict"] == tonight["a"].model_dump(mode="json")
+    assert "verdict" not in document["report"]
+
+
+def test_without_tonights_verdict_a_report_keeps_its_own() -> None:
+    older = sample_verdict("clear", "A clear change, cause unknown")
+    report = sample_report("a", 14).model_copy(update={"verdict": older})
+
+    kept = export([HD2], [], BUNDLE_PATCHES, reports={"a": report})
+    changed = export(
+        [HD2], [], BUNDLE_PATCHES, reports={"a": report}, verdicts={"a": sample_verdict()}
+    )
+    neither = export([HD2], [], BUNDLE_PATCHES, reports={"a": sample_report("a", 14)})
+
+    def levels(files: dict[str, bytes]) -> tuple[str | None, str | None]:
+        on_page = load(files, "reports/a.json")["verdict"]
+        on_game = load(files, "games/553850.json")["patches"][0]["verdict"]
+        return (on_page and on_page["level"], on_game and on_game["level"])
+
+    assert levels(kept) == ("clear", "clear")
+    assert levels(changed) == ("likely", "likely")
+    assert levels(neither) == (None, None)
+
+
+@pytest.mark.parametrize(
+    ("tonight", "shown"),
+    [
+        (sample_verdict("clear", "A clear change, cause unknown"), ["c1"]),
+        (sample_verdict(), ["c1"]),
+        (sample_verdict("established", "Established: the update caused it"), ["c1", "c2"]),
+        (None, ["c1", "c2"]),  # nothing newer to go by: as it was written
+    ],
+    ids=["clear", "likely", "established", "no verdict"],
+)
+def test_an_older_report_never_credits_the_update_against_tonights_verdict(
+    tonight: Verdict | None, shown: list[str]
+) -> None:
+    # Reports are rewritten a few a night, so most pages carry an older one for a while.
+    report = sample_report("a", 14)
+    caused = report.claims[0].model_copy(
+        update={"claim_id": "c2", "claim_type": "causal", "text": "Patch 1.0 cost 12 points."}
+    )
+    credited = Finding(title="The patch", hypothesis="H1", claim_ids=["c2"])
+    older = report.model_copy(
+        update={
+            "claims": [*report.claims, caused],
+            "findings": [*report.findings, credited],
+        }
+    )
+
+    files = export(
+        [HD2],
+        [],
+        BUNDLE_PATCHES,
+        reports={"a": older},
+        verdicts={"a": tonight} if tonight else None,
+    )
+
+    public = load(files, "reports/a.json")["report"]
+    assert [c["claim_id"] for c in public["claims"]] == shown
+    assert [i for f in public["findings"] for i in f["claim_ids"]] == shown
+    # A hedged claim ("the data are consistent with ...") never credits the update.
+    hedged = older.model_copy(
+        update={"claims": [report.claims[0], caused.model_copy(update={"reworded": True})]}
+    )
+    kept = export(
+        [HD2], [], BUNDLE_PATCHES, reports={"a": hedged}, verdicts={"a": sample_verdict()}
+    )
+    assert len(load(kept, "reports/a.json")["report"]["claims"]) == 2

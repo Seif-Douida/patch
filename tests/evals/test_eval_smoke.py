@@ -6,17 +6,20 @@ from __future__ import annotations
 import base64
 import json
 from collections.abc import Callable
-from datetime import UTC, datetime
+from dataclasses import replace
+from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import Any
 
 import pandas as pd
 import pytest
+from agent_fixtures import game_data, make_bundle, other_game
 from agent_world import ANSWERS, CHAIN, CRASHES, Scripted, World, call_id, performance_change
 from eval_fixtures import incident, smoke_metrics
 from fake_clock import FakeClock
 
 from patchpulse.agent.bundle import dump_bundle
+from patchpulse.agent.graph import ReportRequest, run_recorded
 from patchpulse.agent.llm_cache import ReplayCache
 from patchpulse.evals.arms import ARMS
 from patchpulse.evals.bundle import BundleSources, build_bundle, open_bundle
@@ -146,6 +149,27 @@ def off_by_three(user: str) -> dict[str, Any]:
                           "json_path": "aspects.performance.negative.change"}},
         ],
     }  # fmt: skip
+
+
+def test_an_established_report_replays_as_it_ran(tmp_path: Path) -> None:
+    """Its causal claim ships: the replay reads the change from the verdict, as the run read it
+    from the evidence. A year of history and no discount, so the change can be judged."""
+    world = World(tmp_path / "world", Scripted())
+    data = game_data(date(2025, 9, 1))
+    data = replace(data, days=tuple(replace(d, discount=0) for d in data.days))
+    bundle = make_bundle(data, other_game())
+    run = run_recorded(ReportRequest.for_bundle("p1", 7), replace(world.deps, bundle=bundle))
+    stored = StoredCase.from_record(
+        run, case="p1", arm="main", data_version=1, misses=[], indexed_reviews=None
+    )
+    assert stored.report is not None
+    assert stored.report.verdict is not None
+    assert stored.report.verdict.level == "established"
+
+    decisions = verifier_decisions(stored, bundle)
+
+    assert decisions == recorded_decisions(stored)
+    assert decisions["c2"] == "shipped"
 
 
 def test_a_loosened_verifier_shows_regressions(

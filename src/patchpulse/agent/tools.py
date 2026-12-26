@@ -191,6 +191,7 @@ class Tools:
             "aspect_breakdown": self._aspects,
             "estimate_patch_effect": self._estimate,
             "decompose_change": self._decompose,
+            "update_mentions": self._mentions,
             "search_reviews": self._search_reviews,
             "get_patch_notes": self._patch_notes,
         }
@@ -274,6 +275,16 @@ class Tools:
     def decompose_change(self, appid: int, window: Window, baseline_window: Window) -> Result:
         return self._call(
             "decompose_change",
+            {
+                "appid": appid,
+                "window": [_iso(d) for d in window],
+                "baseline_window": [_iso(d) for d in baseline_window],
+            },
+        )
+
+    def update_mentions(self, appid: int, window: Window, baseline_window: Window) -> Result:
+        return self._call(
+            "update_mentions",
             {
                 "appid": appid,
                 "window": [_iso(d) for d in window],
@@ -536,6 +547,52 @@ class Tools:
                 for code in ASPECTS
             },
             NO_REASON: {p: side(NO_REASON, p) for p in ("negative", "positive")},
+        }
+
+    def _mentions(self, args: dict[str, Any]) -> Result:
+        """Among the negative and the positive reviews, the share that mentions an update."""
+        game = self._game(args["appid"])
+        window, baseline = _window(args["window"]), _window(args["baseline_window"])
+
+        def compared(day: date) -> str | None:
+            if _within(day, window):
+                return "window"
+            return "baseline" if _within(day, baseline) and not is_awards_day(day) else None
+
+        counted = {m.date for m in game.mentions}
+        missing = sum(d.totals > 0 and d.date not in counted for d in game.days if compared(d.date))
+        if missing:
+            days = "the days compared has" if missing == 1 else "the days compared have"
+            raise ToolError(f"{missing} of {days} no count of mentions yet")
+        sums: dict[tuple[str, str | None], list[int]] = defaultdict(lambda: [0, 0])
+        for m in game.mentions:
+            period = compared(m.date)
+            for side, mentions, reviews in (
+                ("negative", m.negative_mentions, m.negative),
+                ("positive", m.positive_mentions, m.positive),
+            ):
+                counts = sums[side, period]
+                counts[0] += mentions
+                counts[1] += reviews
+
+        def shares(side: str) -> Result:
+            (x1, n1), (x0, n0) = sums[side, "window"], sums[side, "baseline"]
+            return {
+                "window_mentions": x1,
+                "window_reviews": n1,
+                "window_share": _pct(x1, n1),
+                "baseline_mentions": x0,
+                "baseline_reviews": n0,
+                "baseline_share": _pct(x0, n0),
+                "change": _round(100 * (x1 / n1 - x0 / n0)) if n1 and n0 else None,
+            }
+
+        return {
+            "appid": game.appid,
+            "window": args["window"],
+            "baseline_window": args["baseline_window"],
+            "negative": shares("negative"),
+            "positive": shares("positive"),
         }
 
     def _served(self, args: dict[str, Any]) -> tuple[str, list[StoredEstimate]]:

@@ -43,7 +43,8 @@ describe("ReportPage", () => {
     const game = within(crumbs).getByRole("link", { name: "Example Colony (sample data)" });
     expect(game.getAttribute("href")).toMatch(/^\/games\/900002\/?$/); // the build adds the slash
     expect(screen.getByText(/^The 14 days from 2 Jul to 15 Jul 2026/)).toBeTruthy();
-    expect(screen.getByRole("list", { name: "Explanations checked" })).toBeTruthy();
+    // Written before reports had a verdict: the page shows the last night's.
+    expect(screen.getByRole("region", { name: "No clear change" })).toBeTruthy();
   });
 
   it("builds_before_the_first_report", async () => {

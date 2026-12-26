@@ -9,85 +9,12 @@ from dataclasses import replace
 from typing import Any
 
 import pytest
-from agent_fixtures import estimate
+from rule_fixtures import CONFIG, FALL, QUIET, RISEN, mentions, period, row, shares, split
 
 from patchpulse.agent import rules, store
 from patchpulse.agent.gate import causal_gate
-from patchpulse.agent.rules import H3_SIGNALS, CoreEvidence, HypothesisResult, decide
+from patchpulse.agent.rules import H3_SIGNALS, CoreEvidence, HypothesisResult, change_in, decide
 from patchpulse.causal.config import CausalConfig
-from patchpulse.causal.store import StoredEstimate
-from patchpulse.labeling.taxonomy import NO_REASON
-
-CONFIG = CausalConfig("its", "e2", "ab" * 32, validated=True)
-
-
-def row(
-    lo: float | None, hi: float | None, *, method: str = "its", p: float | None = None,
-    flags: tuple[str, ...] = (),
-) -> StoredEstimate:  # fmt: skip
-    effect = None if lo is None or hi is None else (lo + hi) / 2
-    return replace(estimate(7, method, effect), lo90=lo, hi90=hi, p_value=p, flags=frozenset(flags))
-
-
-def period(
-    reviews: int, new_players: int, *, sale: int = 0, discount: int = 0, unknown: int = 0
-) -> dict[str, Any]:
-    return {
-        "reviews": reviews,
-        "new_players": new_players,
-        "sale_days": sale,
-        "discount_days": discount,
-        "price_unknown_days": unknown,
-    }
-
-
-def shares(**moved: tuple[float | None, float | None, float | None]) -> dict[str, Any]:
-    """The aspect breakdown, with each H3 signal's change among negative reviews and its range:
-    quiet unless given."""
-
-    def side(signal: str) -> dict[str, Any]:
-        change, lo, hi = moved.get(signal, (0.5, -3.0, 4.0))
-        return {"negative": {"change": change, "lo90": lo, "hi90": hi}}
-
-    aspects = {signal: side(signal) for signal in H3_SIGNALS if signal != NO_REASON}
-    return {"aspects": aspects, NO_REASON: side(NO_REASON)}
-
-
-RISEN = (24.0, 15.0, 33.0)  # its low end just reaches the bar
-
-
-Range = tuple[float | None, float | None]
-
-
-def split(
-    total: float,
-    total_iv: Range,
-    composition: float,
-    comp_iv: Range,
-    new_players: float = 0.0,
-    new_iv: Range = (-3.0, 3.0),
-) -> dict[str, Any]:
-    """The tool's split: each change with its range against the game's own weeks."""
-    return {
-        "total": total,
-        "composition": composition,
-        "new_players_change": new_players,
-        "intervals": {
-            "total": list(total_iv),
-            "composition": list(comp_iv),
-            "new_players_change": list(new_iv),
-        },
-    }
-
-
-QUIET = CoreEvidence(
-    estimate=row(-1.0, 1.5),
-    window=period(200, 40),
-    baseline=period(800, 160),
-    near_start=period(150, 30),
-    aspects=shares(),
-    decomposition=split(0.4, (-1.5, 2.3), 0.1, (-0.4, 0.6)),
-)
 
 
 def status(evidence: CoreEvidence, code: str, config: CausalConfig = CONFIG) -> tuple[str, str]:
@@ -108,9 +35,23 @@ def test_quiet_evidence_points_to_noise() -> None:
 
 
 def test_h1_the_patch() -> None:
+    burst = row(-14.0, -9.0, flags=("volume_spike",))
+    assert status(replace(FALL, estimate=burst), "H1") == ("supported", "H1.gate_allows")
+    assert status(replace(FALL, estimate=row(-14.0, -9.0)), "H1") == (
+        "inconclusive",
+        "H1.blocked.no_burst",
+    )
+    silent = replace(FALL, estimate=burst, mentions=mentions(8.0, 9.0))
+    assert status(silent, "H1") == ("inconclusive", "H1.blocked.not_mentioned")
+    # An estimate alone isn't enough: the share the page shows must have clearly moved (ADR-030).
     assert status(replace(QUIET, estimate=row(-14.0, -9.0)), "H1") == (
-        "supported",
-        "H1.gate_allows",
+        "inconclusive",
+        "H1.blocked.small_change",
+    )
+    swinging = replace(FALL, decomposition=split(-12.0, (-30.0, 6.0), 0.1, (-0.4, 0.6)))
+    assert status(replace(swinging, estimate=row(-14.0, -9.0)), "H1") == (
+        "inconclusive",
+        "H1.blocked.not_confirmed",
     )
     assert status(QUIET, "H1") == ("rejected", "H1.null_band")
     edge = replace(QUIET, estimate=row(-2.0, 2.0))  # the band's ends are inside it
@@ -122,7 +63,7 @@ def test_h1_the_patch() -> None:
         "H1.wide_range",
     )
     confounded = row(-14.0, -9.0, flags=("confounded",))
-    assert status(replace(QUIET, estimate=confounded), "H1") == (
+    assert status(replace(FALL, estimate=confounded), "H1") == (
         "inconclusive",
         "H1.blocked.confounded",
     )
@@ -133,12 +74,41 @@ def test_h1_the_patch() -> None:
     )
 
 
+@pytest.mark.parametrize(
+    ("counted", "expected"),
+    [
+        (mentions(8.0, 18.0), False),  # the measured line is 10.1 points
+        (mentions(8.0, 18.5), True),
+        (mentions(18.0, 2.0), False),
+        (mentions(0.0, 40.0, reviews=(30, 30)), True),
+        (mentions(0.0, 40.0, reviews=(29, 100)), None),
+        ({"error": "no count"}, None),
+        (None, None),
+    ],
+)
+def test_the_reviews_must_mention_an_update_much_more_than_before(
+    counted: dict[str, Any] | None, expected: bool | None
+) -> None:
+    assert change_in(replace(FALL, mentions=counted)).mentioned is expected
+
+
+def test_the_side_that_moved_the_share_is_the_one_that_counts() -> None:
+    """Negative reviews explain a fall, positive ones a rise."""
+    sides = {
+        "negative": mentions(8.0, 34.0)["negative"],
+        "positive": mentions(8.0, 9.0)["positive"],
+    }
+    risen = replace(FALL, baseline=period(800, 160, share=61.0), mentions=sides)
+    assert change_in(replace(FALL, mentions=sides)).mentioned is True
+    assert change_in(risen).mentioned is False
+
+
 def test_h1_isnt_supported_during_a_review_bomb() -> None:
     """Seif, 3 Nov 2026: with H3 supported the gate blocks H1 (Cities: Skylines II's 1.6.2f1
     report credited the patch with the Turkish review bomb that came a week after it)."""
     allowing = replace(CONFIG, spike_causal_ok=True)
     bomb = replace(
-        QUIET, estimate=row(-14.0, -9.0, flags=("volume_spike",)), aspects=shares(no_reason=RISEN)
+        FALL, estimate=row(-14.0, -9.0, flags=("volume_spike",)), aspects=shares(no_reason=RISEN)
     )
 
     assert status(bomb, "H3", allowing) == ("supported", "H3.big_rise")
@@ -291,9 +261,7 @@ def test_h5_seasonality_or_noise() -> None:
 
 def test_a_changed_threshold_redoes_the_reports() -> None:
     # A stored report is redone when its fingerprint changes, which holds every threshold.
-    thresholds = {
-        v for k, v in vars(rules).items() if k[0] == "H" and k.endswith(("_PTS", "_SHARE"))
-    }
+    thresholds = {v for k, v in vars(rules).items() if k.endswith(("_PTS", "_SHARE", "_REVIEWS"))}
 
     assert thresholds <= set(store._THRESHOLDS)
 
@@ -312,12 +280,15 @@ ASPECT_CASES = [QUIET.aspects, shares(no_reason=RISEN)]
 
 @pytest.mark.parametrize("config", CONFIGS)
 def test_h1_is_supported_exactly_when_the_gate_allows(config: CausalConfig) -> None:
-    for (lo, hi), (method, p), flags, aspects in itertools.product(
-        RANGES, METHODS, FLAGS, ASPECT_CASES
+    for base, (lo, hi), (method, p), flags, aspects in itertools.product(
+        (QUIET, FALL), RANGES, METHODS, FLAGS, ASPECT_CASES
     ):
         served = row(lo, hi, method=method, p=p, flags=flags)
-        h1, _, h3, *_ = decide(replace(QUIET, estimate=served, aspects=aspects), config)
-        gate = causal_gate(served, config, review_bomb=h3.status == "supported")
+        evidence = replace(base, estimate=served, aspects=aspects)
+        h1, _, h3, *_ = decide(evidence, config)
+        gate = causal_gate(
+            served, config, review_bomb=h3.status == "supported", change=change_in(evidence)
+        )
         assert (h1.status == "supported") == gate.allowed, (served, config, aspects)
 
 

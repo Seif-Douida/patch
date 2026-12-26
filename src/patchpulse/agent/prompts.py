@@ -1,6 +1,6 @@
 """The agent's prompts (design D4, D12): one file per model step in `prompts/`, each with the JSON
 schema its answer must fit. A prompt's version is a hash of its text, and PROMPT_VERSION a hash of
-all four, recorded on every report; the record/replay cache keys on the prompts themselves, so an
+all three, recorded on every report; the record/replay cache keys on the prompts themselves, so an
 edited prompt is a fresh cache. The files hold only invented examples, never review text.
 """
 
@@ -17,7 +17,7 @@ from patchpulse.agent.report import DRAFT_SCHEMA
 from patchpulse.agent.search import PLAYTIME_FLOORS
 from patchpulse.labeling.taxonomy import ASPECTS
 
-PROMPT_NAMES = ("scope", "gather", "draft", "summary")
+PROMPT_NAMES = ("scope", "gather", "draft")
 VERSION_CHARS = 12
 
 _STRING = {"type": "string"}
@@ -57,17 +57,10 @@ GATHER_SCHEMA: dict[str, Any] = {
     "required": ["calls"],
 }
 
-SUMMARY_SCHEMA: dict[str, Any] = {
-    "type": "object",
-    "properties": {"summary": _STRING},
-    "required": ["summary"],
-}
-
 SCHEMAS: dict[str, dict[str, Any]] = {
     "scope": SCOPE_SCHEMA,
     "gather": GATHER_SCHEMA,
     "draft": DRAFT_SCHEMA,
-    "summary": SUMMARY_SCHEMA,
 }
 
 
