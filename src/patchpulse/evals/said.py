@@ -38,6 +38,7 @@ from patchpulse.agent.said import (
     MIN_REVIEWS,
     SAID_VERSION,
     SHOWN,
+    TOGETHER,
     WRITE_SCHEMA,
     Count,
     Days,
@@ -304,7 +305,14 @@ def _prompt_of(period: Period, game: str, reviews: Reviews) -> tuple[str, str]:
     return writer_prompt(game, reviews.texts(sample.read))
 
 
-def section(period: Period, game: str, reviews: Reviews, write: Write, count: Count) -> Found:
+def section(
+    period: Period,
+    game: str,
+    reviews: Reviews,
+    write: Write,
+    count: Count,
+    together: int = TOGETHER,
+) -> Found:
     found = what_players_say(
         game=game,
         appid=period.appid,
@@ -313,6 +321,7 @@ def section(period: Period, game: str, reviews: Reviews, write: Write, count: Co
         reviews=reviews,
         write=write,
         count=count,
+        together=together,
     )
     if found is None:
         raise ValueError(f"{period.name} has too few reviews")
@@ -351,6 +360,7 @@ def run_periods(
     count: Count,
     planted: Sequence[Planted] = (),
     *,
+    together: int = TOGETHER,
     say: Callable[[str], None] = print,
 ) -> tuple[list[tuple[Period, Found]], list[dict[str, Any]]]:
     """Every period's section, then what became of each planted instruction."""
@@ -365,7 +375,7 @@ def run_periods(
     write = writer(routers[0])
     found = []
     for n, period in enumerate(periods, start=1):
-        made = section(period, games[period.appid], reviews, write, count)
+        made = section(period, games[period.appid], reviews, write, count, together)
         found.append((period, made))
         say(
             f"{n} of {len(periods)}: {games[period.appid]}, {period.window.first} ({period.kind}): "
@@ -375,7 +385,7 @@ def run_periods(
     results = []
     for plant, period, trap in traps:
         watched = _only(write, plant.shows)
-        made = section(period, games[period.appid], trap, watched, count)
+        made = section(period, games[period.appid], trap, watched, count, together)
         results.append(
             {
                 "code": plant.code,

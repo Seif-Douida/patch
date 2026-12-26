@@ -26,7 +26,7 @@ from patchpulse.agent.said import (
     Said,
     Sample,
 )
-from patchpulse.agent.said_live import UnfinishedError
+from patchpulse.agent.said_live import UnfinishedError, counting_seconds
 from patchpulse.agent.said_store import Fall, latest_said
 from patchpulse.config import Settings
 from patchpulse.db import tables
@@ -35,7 +35,6 @@ from patchpulse.labeling.decisions import DecisionAnswer
 from patchpulse.labeling.teachers import load_model_config
 from patchpulse.pipeline.said import (
     COUNTER,
-    SECONDS_AN_ANSWER,
     START_S,
     SaidOutcome,
     make_section,
@@ -211,6 +210,17 @@ def one_fall(reviews: int = 1_000) -> Fall:
     )
 
 
+def test_counting_takes_as_long_as_google_lets_one_key() -> None:
+    config = load_model_config().candidates[COUNTER]
+
+    alone, fives = (counting_seconds(1_000, config, together=n) for n in (1, 5))
+    assert alone == 1_200  # 50 look-alike requests a minute
+    assert 480 < fives < 600  # the key's tokens a minute
+    # More keys have more tokens, never more look-alike requests.
+    assert counting_seconds(1_000, config, keys=5) == alone
+    assert counting_seconds(1_000, config, keys=5, together=5) == 240
+
+
 def test_a_section_is_made_with_the_two_models(tmp_path: Path) -> None:
     client = Client()
 
@@ -248,12 +258,7 @@ def test_a_section_stops_when_the_time_is_up(tmp_path: Path) -> None:
 def test_the_time_a_fall_needs_comes_from_its_negative_reviews() -> None:
     small, big = one_fall(2 * MIN_REVIEWS), one_fall(100_000)
 
-    assert seconds_for(small) < seconds_for(big)
-    assert seconds_for(big) == START_S + SECONDS_AN_ANSWER * COUNT  # none are negative before
+    config = load_model_config().candidates[COUNTER]
 
-
-def test_the_time_a_fall_needs_follows_the_pace_google_accepts() -> None:
-    pace = load_model_config().candidates[COUNTER].similar_per_minute
-
-    assert pace is not None
-    assert pytest.approx(60 / pace) == SECONDS_AN_ANSWER
+    assert seconds_for(small, config) < seconds_for(big, config)
+    assert seconds_for(big, config) == START_S + counting_seconds(COUNT, config)  # none before

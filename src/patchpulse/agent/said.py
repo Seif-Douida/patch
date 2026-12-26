@@ -55,6 +55,7 @@ MAX_WORDS = 25
 MIN_SHARE = 0.1  # of the negative reviews counted
 YES = 0.5  # the counter's probability from which a review makes the complaint
 SAME_REVIEWS = 0.7  # two complaints whose reviews overlap this much are one
+TOGETHER = 1  # reviews the counter is asked about in one request
 
 SHOWN = "shown"
 _UNSAFE = frozenset({"copied", "person", "link"})  # the sentence itself isn't kept
@@ -176,11 +177,18 @@ def _hash(*parts: Any) -> str:
     return hashlib.sha256(json.dumps(parts, ensure_ascii=False).encode()).hexdigest()
 
 
-SAID_VERSION = _hash(
-    *(_prompt(name) for name in ("said", "said_count", "said_names")),
-    [READ, READ_CHARS, COUNT, MIN_REVIEWS, MIN_BEFORE, MAX_POINTS, MAX_SHOWN, MAX_WORDS],
-    [MIN_SHARE, YES, SAME_REVIEWS, CLEANING_VERSION],
-)[:12]
+def method(together: int = TOGETHER) -> str:
+    """The version of everything that decides what a section says."""
+    several = [] if together == 1 else [_prompt("said_count_several"), together]
+    return _hash(
+        *(_prompt(name) for name in ("said", "said_count", "said_names")),
+        [READ, READ_CHARS, COUNT, MIN_REVIEWS, MIN_BEFORE, MAX_POINTS, MAX_SHOWN, MAX_WORDS],
+        [MIN_SHARE, YES, SAME_REVIEWS, CLEANING_VERSION],
+        *several,
+    )[:12]
+
+
+SAID_VERSION = method()
 
 
 # The steps.
@@ -233,14 +241,16 @@ def problem(text: str, *, game: str, copied_from: set[tuple[str, ...]]) -> str |
     return None
 
 
-def _questions(name: str, ask: str, texts: Sequence[str]) -> DecisionPrompt:
+def _questions(name: str, ask: str, texts: Sequence[str], together: int = 1) -> DecisionPrompt:
     questions = {f"p{n}": ask.format(text=text) for n, text in enumerate(texts, start=1)}
-    digest = _hash(_prompt(name), questions, CLEANING_VERSION)
-    return DecisionPrompt(name, _prompt(name), questions, digest)
+    several = [] if together == 1 else [together]
+    digest = _hash(_prompt(name), questions, CLEANING_VERSION, *several)
+    return DecisionPrompt(name, _prompt(name), questions, digest, together)
 
 
-def count_prompt(texts: Sequence[str]) -> DecisionPrompt:
-    return _questions("said_count", 'Does the review make this complaint: "{text}"', texts)
+def count_prompt(texts: Sequence[str], together: int = TOGETHER) -> DecisionPrompt:
+    name = "said_count" if together == 1 else "said_count_several"
+    return _questions(name, 'Does the review make this complaint: "{text}"', texts, together)
 
 
 def _name_people(game: str, texts: Sequence[str], count: Count) -> set[str]:
@@ -255,12 +265,17 @@ def _name_people(game: str, texts: Sequence[str], count: Count) -> set[str]:
 
 
 def _ask(
-    ids: Sequence[int], game: str, texts: Sequence[str], reviews: Reviews, count: Count
+    ids: Sequence[int],
+    game: str,
+    texts: Sequence[str],
+    reviews: Reviews,
+    count: Count,
+    together: int,
 ) -> dict[int, dict[str, float]]:
     """Each review's probability of making each complaint; refused reviews are left out."""
     if not ids:
         return {}
-    prompt = count_prompt(texts)
+    prompt = count_prompt(texts, together)
     found = reviews.texts(ids)
     answers = count([ReviewIn(i, game, False, found[i]) for i in ids if i in found], prompt)
     if len(answers) < MIN_ANSWERED * len(ids):
@@ -329,9 +344,11 @@ def what_players_say(
     reviews: Reviews,
     write: Write,
     count: Count,
+    together: int = TOGETHER,
 ) -> Found | None:
     """The section for one period against the days before it; None with too few reviews to read.
-    What the models' clients raise goes to the caller, which leaves the section out."""
+    What the models' clients raise goes to the caller, which leaves the section out. The counter is
+    asked about `together` reviews at a time."""
     sample = draw(reviews.negative(appid, window), reviews.negative(appid, before))
     if sample is None:
         return None
@@ -342,8 +359,8 @@ def what_players_say(
     named = _name_people(game, [t for t in texts if t not in broken], count)
     broken |= dict.fromkeys(named, "person")
     fine = [t for t in texts if t not in broken]
-    now = _ask(sample.window, game, fine, reviews, count) if fine else {}
-    then = _ask(sample.before, game, fine, reviews, count) if fine else {}
+    now = _ask(sample.window, game, fine, reviews, count, together) if fine else {}
+    then = _ask(sample.before, game, fine, reviews, count, together) if fine else {}
     judged = _judge(fine, now, then, (window, before))
     counted = tuple(
         judged[t] if t in judged else Counted("" if broken[t] in _UNSAFE else t, broken[t])
@@ -351,7 +368,7 @@ def what_players_say(
     )
     shown = sorted((c for c in counted if c.outcome == SHOWN), key=lambda c: (-c.share, c.text))
     said = Said(
-        version=SAID_VERSION,
+        version=method(together),
         points=tuple(
             Point(
                 text=c.text,

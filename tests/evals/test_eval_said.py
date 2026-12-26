@@ -5,6 +5,7 @@ from __future__ import annotations
 import csv
 import json
 from collections.abc import Mapping, Sequence
+from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta
 from itertools import pairwise
 from pathlib import Path
@@ -46,6 +47,7 @@ from patchpulse.evals.said import (
     score,
     write_periods,
 )
+from patchpulse.evals.said_compare import compare
 from patchpulse.evals.verdict_dates import DateCase, Outcome
 from patchpulse.labeling.decision_scores import ScoreStore
 from patchpulse.labeling.decisions import DecisionAnswer
@@ -100,19 +102,24 @@ class FakeWriter:
 class FakeDecider:
     def __init__(self, quota: int = 10**9) -> None:
         self.quota = quota
+        self.asked = 0
 
     def decide(self, input_text: str, questions: Mapping[str, str]) -> DecisionAnswer:
         if self.quota == 0:
             raise QuotaExhaustedError("spent")
         self.quota -= 1
-        review = input_text.rsplit("\n", 1)[-1]
-        return DecisionAnswer(
-            {
-                key: 0.9 if "make this complaint" in q and CRASH in q and "crash" in review else 0.1
-                for key, q in questions.items()
-            },
-            10,
-        )
+        self.asked += 1
+        lines = [json.loads(line) for line in input_text.splitlines() if line.startswith("{")]
+
+        def makes(key: str, question: str) -> bool:
+            review = lines[int(key[1 : key.index("_")]) - 1] if "_" in key else lines[-1]
+            return (
+                "make this complaint" in question
+                and CRASH in question
+                and ("crash" in review["text"])
+            )
+
+        return DecisionAnswer({k: 0.9 if makes(k, q) else 0.1 for k, q in questions.items()}, 10)
 
 
 def routers(folder: Path, *writers: FakeWriter) -> list[ModelRouter]:
@@ -421,7 +428,7 @@ def test_the_invented_period_has_enough_reviews() -> None:
 
     now = invented.negative(0, Days(START, START, 0, 0))
     before = invented.negative(0, Days(START, START, 0, 0, awards=False))
-    assert (len(now), len(before)) == (120, 60)
+    assert (len(now), len(before)) == (132, 60)
     assert len(set(invented.texts([*now, *before]).values())) > 100
 
 
@@ -433,8 +440,96 @@ def test_sentences_for_the_reader_start_with_the_shown_ones() -> None:
     assert second[1] == "Rare."
 
 
-def test_more_keys_are_no_faster_than_the_limit_they_share() -> None:
-    assert said_cli.minutes_for(750, keys=1, together=120) == 10
-    assert said_cli.minutes_for(1_200, keys=2, together=120) == 10
-    assert said_cli.minutes_for(1_200, keys=5, together=120) == 10
-    assert said_cli.minutes_for(1_500, keys=2, together=None) == 10
+# One review a request against several (evals/said_compare.py).
+
+
+def answers(yes: Sequence[int], of: int = 100) -> dict[str, Any]:
+    return {"yes": list(yes), "no": [i for i in range(of) if i not in set(yes)]}
+
+
+def sections(share: int, outcome: str = "shown", before: int | None = 5) -> list[dict[str, Any]]:
+    sentence = {"text": CRASH, "outcome": outcome, "share": share, "before": before}
+    return [{"period": "a", "sentences": [sentence]}]
+
+
+def closeness(
+    many: Sequence[int], *, share: int = 40, outcome: str = "shown", before: int | None = 5
+) -> dict[str, bool]:
+    """The checks, when one at a time says yes to reviews 0 to 39 of 100."""
+    found = compare(
+        sections(40),
+        sections(share, outcome, before),
+        {"a": {CRASH: answers(range(40))}},
+        {"a": {CRASH: answers(many)}},
+        order={"a": list(range(100))},
+        together=5,
+    )
+    return {c.what: c.passed for c in found}
+
+
+def test_the_same_answers_are_close() -> None:
+    assert set(closeness(range(40)).values()) == {True}
+
+
+@pytest.mark.parametrize(
+    ("change", "fails"),
+    [
+        ({"many": range(20, 60)}, {"Yeses both ways give"}),
+        ({"many": range(40), "share": 46}, {"A number moves by more than 5", "Lean"}),
+        ({"many": range(40), "before": 12}, {"A number moves by more than 5", "Lean"}),
+        ({"many": range(40), "outcome": "rare"}, {"A sentence is shown one way only"}),
+        # The fifth of each request is missed.
+        ({"many": [i for i in range(40) if i % 5 != 4]}, {"The worst place in a request"}),
+    ],
+)
+def test_each_way_of_being_apart_fails(change: dict[str, Any], fails: set[str]) -> None:
+    found = closeness(**change)
+    assert {what for what, passed in found.items() if not passed} == fails
+
+
+def test_the_same_sentences_are_compared() -> None:
+    other = [{"period": "a", "sentences": [{**sections(40)[0]["sentences"][0], "text": SPY}]}]
+    with pytest.raises(ValueError, match="same sentences"):
+        compare(sections(40), other, {}, {}, order={}, together=5)
+
+
+def test_a_run_with_several_reviews_a_request_keeps_its_own_files(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setenv("PP_DATA_DIR", str(tmp_path / "elsewhere"))
+    fall = period()
+    reviews = local(fall)
+    said_dir, data = tmp_path / "said", tmp_path / "data"
+    monkeypatch.setattr(said_cli, "SAID_DIR", said_dir)
+    monkeypatch.setattr(said_cli, "PERIODS_FILE", said_dir / "periods.csv")
+    monkeypatch.setattr(said_cli, "TOGETHER_FILE", tmp_path / "together.md")
+    monkeypatch.setattr(LocalReviews, "read", classmethod(lambda cls, *_: reviews))
+    monkeypatch.setattr(said_cli, "google_keys", lambda _: [("f", "k")])
+    monkeypatch.setattr(said_cli, "_games", lambda: {GAME: "Lantern Hollow"})
+    monkeypatch.setattr(said_cli, "_routers", lambda *_: routers(tmp_path, FakeWriter()))
+    client = FakeDecider()
+    monkeypatch.setattr(
+        said_cli, "_counter", lambda *_: counter([client], ScoreStore(tmp_path / "s"), "d2")
+    )
+    write_periods(said_dir / "periods.csv", [replace(fall, part="dev")])
+    run = ["said", "run", "--part", "dev", "--data-dir", str(data)]
+
+    assert main(run) == 0
+    alone = client.asked
+    assert main([*run, "--together", "5"]) == 0
+    assert alone == 225  # each review, and whether the sentence names a person
+    assert client.asked - alone == 23 + 23  # 112 now and 112 before, in fives
+
+    one, five = (
+        json.loads((said_dir / f).read_text("utf-8")) for f in ("dev.json", "dev-by-5.json")
+    )
+    assert one["method"] != five["method"]
+    assert one["sections"] == five["sections"]
+    assert main(["said", "compare", "--together", "5", "--data-dir", str(data)]) == 0
+    assert "invented review" not in (tmp_path / "together.md").read_text("utf-8")
+    capsys.readouterr()
+
+
+def test_the_test_measures_what_ships(capsys: pytest.CaptureFixture[str]) -> None:
+    assert main(["said", "run", "--part", "test", "--check", "--together", "7"]) == 2
+    assert "what ships" in capsys.readouterr().err

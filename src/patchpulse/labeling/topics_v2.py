@@ -15,7 +15,7 @@ from __future__ import annotations
 import functools
 import hashlib
 import json
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from importlib.resources import files
 
@@ -62,15 +62,45 @@ class DecisionPrompt:
     text: str
     questions: Mapping[str, str]  # topic code -> its yes/no question
     digest: str
+    together: int = 1  # reviews in a request
 
     def input_for(self, review: ReviewIn) -> str:
         """The prompt, a blank line, then the review as one JSON object, cleaned as everywhere."""
-        item = {
-            "game": review.game,
-            "thumbs": "up" if review.voted_up else "down",
-            "text": clean_text(review.text),
+        return self.text + "\n" + json.dumps(_item(review), ensure_ascii=False)
+
+    def request(self, reviews: Sequence[ReviewIn]) -> tuple[str, dict[str, str]]:
+        """The input and questions about up to `together` reviews. With several, each review has a
+        number, and every question names its own ("Does review 2 ...")."""
+        if self.together == 1:
+            (review,) = reviews
+            return self.input_for(review), dict(self.questions)
+        numbered = list(enumerate(reviews, start=1))
+        lines = [json.dumps({"review": n, **_item(r)}, ensure_ascii=False) for n, r in numbered]
+        questions = {
+            f"r{n}_{key}": text.replace("the review", f"review {n}", 1)
+            for n, _ in numbered
+            for key, text in self.questions.items()
         }
-        return self.text + "\n" + json.dumps(item, ensure_ascii=False)
+        return "\n".join([self.text, *lines]), questions
+
+    def answers(
+        self, reviews: Sequence[ReviewIn], given: Mapping[str, float]
+    ) -> dict[int, dict[str, float]]:
+        """Each review's own answers, out of its request's."""
+        if self.together == 1:
+            return {reviews[0].review_id: dict(given)}
+        return {
+            r.review_id: {key: given[f"r{n}_{key}"] for key in self.questions}
+            for n, r in enumerate(reviews, start=1)
+        }
+
+
+def _item(review: ReviewIn) -> dict[str, str]:
+    return {
+        "game": review.game,
+        "thumbs": "up" if review.voted_up else "down",
+        "text": clean_text(review.text),
+    }
 
 
 def prompt_d1() -> DecisionPrompt:

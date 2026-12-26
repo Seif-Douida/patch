@@ -9,16 +9,19 @@ from dataclasses import dataclass
 from typing import Any
 
 from patchpulse.agent.router import ModelRouter
-from patchpulse.agent.said import Count, Days, Write
+from patchpulse.agent.said import TOGETHER, Count, Days, Write
 from patchpulse.agent.search import day_key
 from patchpulse.labeling.decision_scores import ScoreStore, score_reviews
 from patchpulse.labeling.decisions import Decider
 from patchpulse.labeling.teacher import ReviewIn
+from patchpulse.labeling.teachers import ModelConfig
 from patchpulse.labeling.topics_v2 import DecisionPrompt
 from patchpulse.retrieval.search import SearchFilters, query_filter
 
 _PAGE = 1_000  # points listed a request
 _TEXTS = 100  # texts read a request
+# Tokens the counter reads, about: a request's instructions, and each review with its questions.
+_ASKING, _A_REVIEW = 220, 360
 
 
 class UnfinishedError(RuntimeError):
@@ -93,6 +96,17 @@ def counter(
         return store.get_many([r.review_id for r in reviews], model=model, digest=prompt.digest)
 
     return count
+
+
+def counting_seconds(
+    reviews: int, model: ModelConfig, *, keys: int = 1, together: int = TOGETHER
+) -> float:
+    """How long counting takes, about: each key has its tokens a minute, and all of them share one
+    limit on requests that look alike."""
+    pace = keys * model.share(model.tpm) / (_ASKING + _A_REVIEW * together)  # requests a minute
+    if model.similar_per_minute is not None:
+        pace = min(pace, model.similar_per_minute)
+    return 60 * reviews / together / pace
 
 
 def writer(router: ModelRouter) -> Write:

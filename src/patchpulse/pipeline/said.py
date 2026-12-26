@@ -40,7 +40,13 @@ from patchpulse.agent.said import (
     Write,
     what_players_say,
 )
-from patchpulse.agent.said_live import IndexReviews, UnfinishedError, counter, writer
+from patchpulse.agent.said_live import (
+    IndexReviews,
+    UnfinishedError,
+    counter,
+    counting_seconds,
+    writer,
+)
 from patchpulse.agent.said_store import (
     Fall,
     evidence,
@@ -55,7 +61,7 @@ from patchpulse.ingest.load import record_dq
 from patchpulse.labeling.decision_scores import ScoreStore
 from patchpulse.labeling.decisions import Decider, DecisionClient
 from patchpulse.labeling.limits import RequestLimiter
-from patchpulse.labeling.teachers import load_model_config
+from patchpulse.labeling.teachers import ModelConfig, load_model_config
 from patchpulse.pipeline.reports import reports_router
 from patchpulse.retrieval.pin import read_pin
 from patchpulse.retrieval.qdrant import make_client
@@ -63,7 +69,6 @@ from patchpulse.retrieval.qdrant import make_client
 log = logging.getLogger("patchpulse.pipeline.said")
 
 COUNTER = "gemini-decision-2"  # config/models.yaml's candidate
-SECONDS_AN_ANSWER = 1.2  # config/models.yaml's similar_per_minute: 50
 START_S = 30.0  # reading the reviews and writing the sentences
 
 Section = Callable[[Fall], Found | None]
@@ -79,10 +84,10 @@ class SaidOutcome:
     remaining: int  # left for the next night
 
 
-def seconds_for(fall: Fall) -> float:
+def seconds_for(fall: Fall, model: ModelConfig) -> float:
     """At most: short reviews, which aren't read, are among these."""
     asked = sum(min(COUNT, days.reviews - days.positives) for days in (fall.window, fall.before))
-    return START_S + SECONDS_AN_ANSWER * asked
+    return START_S + counting_seconds(asked, model)
 
 
 def make_section(
@@ -177,11 +182,12 @@ def write_sections(
     with engine.connect() as connection:
         due = still_due(tonight, latest_said(connection))
     written = too_few = failed = 0
+    model = load_model_config().candidates[COUNTER]
     with ExitStack() as stack:
         if due and section is None:
             section = _live_section(stack, settings, bundle, clock=clock, deadline=deadline)
         for fall in due:
-            if section is None or clock() + seconds_for(fall) > deadline:
+            if section is None or clock() + seconds_for(fall, model) > deadline:
                 continue
             try:
                 found = section(fall)

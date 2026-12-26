@@ -10,6 +10,9 @@ refusing, stops and hands its review back; the others carry on, and a rerun asks
 missing. A review whose content Google blocks is counted and left without scores, never guessed.
 Ctrl+C stops every worker after the request it's on; what's answered is already stored.
 
+A prompt can ask about several reviews in one request (`together`): Google limits requests. When
+it refuses one, its reviews are asked about again one by one, so a blocked review costs only itself.
+
 `score_until_done` is for a run longer than one day's quota: it waits for the reset, or for Google
 to come back, and goes on.
 """
@@ -110,12 +113,13 @@ def score_reviews(
     stop: Callable[[], bool] | None = None,
 ) -> ScoreRun:
     """Ask about every review without scores for this model and prompt, one worker per client.
-    `stop` is asked before each review."""
+    `stop` is asked before each request."""
     wanted = list(reviews)
     known = store.get_many([r.review_id for r in wanted], model=model, digest=prompt.digest)
-    todo = deque(r for r in wanted if r.review_id not in known)
-    run = ScoreRun(cached=len(wanted) - len(todo), remaining=len(todo))
-    total = len(todo)
+    missing = [r for r in wanted if r.review_id not in known]
+    total, size = len(missing), prompt.together
+    todo = deque(missing[start : start + size] for start in range(0, total, size))  # requests
+    run = ScoreRun(cached=len(wanted) - total, remaining=total)
     lock = threading.Lock()  # guards `todo`, `run` and the writes
     interrupted = threading.Event()
 
@@ -123,7 +127,7 @@ def score_reviews(
         name = f"key {number}"
         refusals: list[ReviewIn] = []  # in a row, not content blocks
 
-        def end(why: str, hand_back: ReviewIn | None = None) -> None:
+        def end(why: str, hand_back: list[ReviewIn] | None = None) -> None:
             with lock:
                 run.stopped[name] = why
                 if hand_back is not None:
@@ -134,17 +138,23 @@ def score_reviews(
             with lock:
                 if not todo:
                     return
-                review = todo.popleft()
+                asked = todo.popleft()
             if stop is not None and stop():
-                return end(TIME_UP, review)
+                return end(TIME_UP, asked)
             try:
-                answer = client.decide(prompt.input_for(review), prompt.questions)
+                answer = client.decide(*prompt.request(asked))
             except QuotaExhaustedError:
-                return end(QUOTA_SPENT, review)
+                return end(QUOTA_SPENT, asked)
             except TeacherUnavailableError:
-                return end(GOOGLE_DOWN, review)
+                return end(GOOGLE_DOWN, asked)
             except TeacherRequestError as error:  # never Google's message: it could quote a review
                 code = refusal_code(error)
+                if len(asked) > 1:
+                    log.warning("a request of %d reviews refused (%s)", len(asked), code)
+                    with lock:
+                        todo.extendleft([review] for review in reversed(asked))
+                    continue
+                (review,) = asked
                 with lock:
                     run.refused[code] = run.refused.get(code, 0) + 1
                 log.warning("review %d refused (%s)", review.review_id, code)
@@ -154,10 +164,12 @@ def score_reviews(
                 continue
             refusals = []
             with lock:
-                store.put(review.review_id, answer.noul, model=model, digest=prompt.digest)
-                run.scored += 1
-                run.remaining -= 1
-                if run.scored % PROGRESS_EVERY == 0:
+                for review_id, scores in prompt.answers(asked, answer.noul).items():
+                    store.put(review_id, scores, model=model, digest=prompt.digest)
+                before = run.scored
+                run.scored += len(asked)
+                run.remaining -= len(asked)
+                if run.scored // PROGRESS_EVERY > before // PROGRESS_EVERY:
                     log.info("%s %s: %d of %d answered", model, prompt.name, run.scored, total)
 
     with ThreadPoolExecutor(max_workers=max(1, len(clients))) as pool:

@@ -16,10 +16,13 @@ from patchpulse.agent.said import (
     MIN_REVIEWS,
     READ,
     SAID_VERSION,
+    TOGETHER,
     WRITE_SCHEMA,
     Days,
     NotCountedError,
+    count_prompt,
     draw,
+    method,
     points_of,
     problem,
     what_players_say,
@@ -178,7 +181,7 @@ class World:
                 found[review.review_id][key] = 0.8 if rank < 100 * share else 0.2
         return found
 
-    def run(self, *, positives: tuple[int, int] = (300, 1_800)) -> Any:
+    def run(self, *, positives: tuple[int, int] = (300, 1_800), together: int = TOGETHER) -> Any:
         return what_players_say(
             game="An Invented Game",
             appid=1,
@@ -189,6 +192,7 @@ class World:
             reviews=self,
             write=self.write,
             count=self.count,
+            together=together,
         )
 
 
@@ -276,6 +280,25 @@ def test_a_count_with_too_many_gaps_is_no_count() -> None:
     assert World({LOGIN: (0.35, 0.04)}, unanswered=0.05).run().said.points
     with pytest.raises(NotCountedError):
         World({LOGIN: (0.35, 0.04)}, unanswered=0.2).run()
+
+
+def test_asking_about_several_reviews_at_once_is_another_method() -> None:
+    one, five = count_prompt([CRASH], 1), count_prompt([CRASH], 5)
+
+    assert (one.together, five.together) == (1, 5)
+    assert len({one.digest, five.digest, count_prompt([CRASH], 4).digest}) == 3
+    assert len({method(1), method(4), method(5)}) == 3
+    assert method() == SAID_VERSION
+
+
+def test_a_section_says_how_its_reviews_were_asked_about() -> None:
+    world = World({LOGIN: (0.35, 0.04)})
+
+    found = world.run(together=5)
+
+    assert found.said.version == method(5)
+    names, *counts = [prompt.together for _, prompt in world.asked]
+    assert (names, counts) == (1, [5, 5])
 
 
 def test_the_counters_question_is_named_by_its_words() -> None:
