@@ -328,9 +328,11 @@ AWARDS_WEEK = (date(2025, 11, 24), date(2025, 12, 1))
 
 
 def through_awards(*, lift: float, factor: int, days: int = 360) -> DailySeries:
-    """A steady game whose share and reviews jump in the Steam Awards week of 2025."""
+    """A steady game whose share and reviews jump in the Steam Awards week of 2025. Its reviews vary
+    from day to day: with the same number every day the error is rounding alone, which some
+    processors round to exactly 0, and the estimate then has no quiet date left."""
     rng = np.random.default_rng(4)
-    totals = np.full(days, 120, dtype=np.int64)
+    totals = rng.poisson(120, days).astype(np.int64)
     positives = rng.binomial(totals, 0.75).astype(np.int64)
     for i in range(days):
         if AWARDS_WEEK[0] <= AWARDS_FIRST + timedelta(days=i) <= AWARDS_WEEK[1]:

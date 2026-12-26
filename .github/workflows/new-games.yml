@@ -3,13 +3,13 @@
 # it, so the games, the dates, the rules and the marks are on GitHub before any count exists; `plan`
 # fails when they don't match the lock. Each game runs on its own runner, one request a day of its
 # history at the pace Steam allows, the longest histories first. Steam only: counts, no review text,
-# no secrets.
+# no secrets. A fix of this file starts it again; once daily.parquet is in, `plan` lists no game.
 name: new-games
 
 on:
   push:
     branches: [feat/new-games-test]
-    paths: [evals/newgames/games.yaml]
+    paths: [evals/newgames/games.yaml, .github/workflows/new-games.yml]
 
 permissions:
   contents: read
@@ -49,8 +49,7 @@ jobs:
           FIRST: ${{ matrix.game.first }}
           LAST: ${{ needs.plan.outputs.last_day }}
         run: >-
-          uv run --no-default-groups --group pipeline --group causal
-          patchpulse-pipeline donor-history fetch
+          uv run --locked patchpulse-pipeline donor-history fetch
           --appid "$APPID" --first "$FIRST" --last "$LAST" --out "counts-$APPID.csv"
       - uses: actions/upload-artifact@v7
         with:

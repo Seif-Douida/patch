@@ -69,8 +69,18 @@ def find(
     return matches[0]
 
 
+def uneven_world() -> EffectInputs:
+    """The world with a number of reviews that varies from day to day, at the same share. With the
+    same number every day the error of the volume and topic estimates is rounding alone, which some
+    processors round to exactly 0: no quiet date is left, and no estimate."""
+    own = world().series[TREATED]
+    extra = np.random.default_rng(8).integers(0, 30, len(own.totals))
+    positives = own.positives + np.round(extra * own.positives / own.totals).astype(np.int64)
+    return world(treated=replace(own, totals=own.totals + extra, positives=positives))
+
+
 def test_a_full_bundle_gets_every_row() -> None:
-    rows = estimate_bundle(BUNDLE, world())
+    rows = estimate_bundle(BUNDLE, uneven_world())
 
     assert_clean(rows)
     # Per horizon: ITS for share, volume, one aspect and established players; synth for share and
@@ -360,7 +370,7 @@ def test_bundles_to_estimate_skips_unchanged() -> None:
 
 
 def test_volume_rows_are_percent_changes() -> None:
-    rows = estimate_bundle(BUNDLE, world())
+    rows = estimate_bundle(BUNDLE, uneven_world())
 
     volume = find(rows, VOLUME, Method.ITS)
     assert volume.effect is not None
