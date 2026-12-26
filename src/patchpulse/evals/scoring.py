@@ -9,8 +9,9 @@ the verdict's title by a fixed rule, frozen before the first graded run (SCORING
    when complaints about access and DRM or about the developer rose more, among negative reviews,
    than the ones that give no reason (the run's own aspect breakdown); Steam Awards week
    `awards_week` and who reviewed `audience_shift`, which no incident has. With none it is
-   `undetermined`. A sale is only ever said to run at the time, because our own test found that
-   sales rarely move the share, so `pricing_sale` is never predicted.
+   `undetermined`, and so it is when the title names two causes: the update, or the free days, new
+   price or free-to-play launch beside it. A sale is only ever said to run at the time, because
+   our own test found that sales rarely move the share, so `pricing_sale` is never predicted.
 4. No clear change is `no_change`, and too little data `undetermined`.
 
 A run from before the verdicts (until Dec 2026, version s2) is read as it was then: the first
@@ -37,6 +38,7 @@ from patchpulse.agent.tools import Trace
 from patchpulse.agent.verdict import (
     AWARDS_WEEK,
     CLEAR_LEVELS,
+    EVENT_CODES,
     NAMED_TITLES,
     REVIEW_BOMB,
     WHO_REVIEWED,
@@ -85,8 +87,9 @@ def _titled(verdict: Verdict, trace: Trace) -> Predicted:
         return "patch"
     if verdict.level == "none":
         return "no_change"
-    title = next((code for code in verdict.named if code in NAMED_TITLES), None)
-    if verdict.level != "clear" or title is None:
+    titles = {*NAMED_TITLES, *EVENT_CODES}
+    title = next((code for code in verdict.named if code in titles), None)
+    if verdict.level != "clear" or title is None or title in EVENT_CODES:
         return "undetermined"
     named: dict[str, Predicted] = {
         REVIEW_BOMB: _bomb(trace),

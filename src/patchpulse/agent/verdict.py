@@ -8,7 +8,8 @@ Four levels, checked in this order, plus a missing answer:
   The only level that says "caused";
 - `likely`: the same beside a doubt that keeps the sign common at real updates and rare elsewhere
   (`_likely`);
-- `clear`, cause unknown: a clear change and neither of the above;
+- `clear`, cause unknown: a clear change and neither of the above. Beside free days, a new price or
+  going free to play it is this level too, with both named: nothing tells the two apart;
 - `no_data`: too few reviews or past weeks to tell.
 
 The levels and their lines were tested on dates without an update, where any level that credits the
@@ -20,13 +21,13 @@ VERDICT_VERSION, which makes every stored report due again.
 from __future__ import annotations
 
 from collections.abc import Sequence
-from datetime import date
+from datetime import date, timedelta
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict
 
 from patchpulse.agent import gate
-from patchpulse.agent.evidence import Scope, days_in
+from patchpulse.agent.evidence import NEAR_START_DAYS, Scope, days_in
 from patchpulse.agent.gate import CLEAR_PTS, NO_BURST, NOT_MENTIONED, Change, no_effect
 from patchpulse.agent.rules import (
     H3_RISE_PTS,
@@ -41,9 +42,10 @@ from patchpulse.agent.rules import (
 )
 from patchpulse.causal.config import CausalConfig
 from patchpulse.causal.placebos import MIN_PLACEBOS
+from patchpulse.ingest.events import EventKind
 from patchpulse.labeling.taxonomy import NO_REASON
 
-VERDICT_VERSION = "v1"
+VERDICT_VERSION = "v2"
 
 Level = Literal["established", "likely", "clear", "none", "no_data"]
 CLEAR_LEVELS = frozenset({"established", "likely", "clear"})
@@ -57,6 +59,10 @@ AWARDS_WEEK = "awards_week"
 CLOSE_UPDATE = "close_update"
 REVIEW_BOMB = "review_bomb"
 WHO_REVIEWED = "who_reviewed"
+# What else happened, in the order a title names one (ingest/events.py's kinds).
+EVENTS = (EventKind.FREE_TO_PLAY, EventKind.FREE_DAYS, EventKind.NEW_PRICE)
+EVENT_CODES = frozenset(kind.value for kind in EVENTS)
+WEEKEND_DAYS = 5  # free days up to this many, over a Saturday and a Sunday, are a weekend
 
 TITLES: dict[Level, str] = {
     "established": "Established: the update caused it",
@@ -91,6 +97,17 @@ _NO_ESTIMATE_WHY = {
 }
 
 
+class OtherEvent(BaseModel):
+    """Free days, a new price or going free to play, with Steam's id of the post that says it."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    kind: EventKind
+    first: date
+    last: date | None
+    gid: str
+
+
 class Verdict(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
 
@@ -105,6 +122,7 @@ class Verdict(BaseModel):
     also: list[str]  # what else was going on
     doubts: list[str]  # codes: everything that isn't as it should be for "established"
     named: list[str]  # codes: the other causes the report names
+    events: list[OtherEvent] = []  # those named; none in a report from before v2
 
 
 def _day(day: date) -> str:
@@ -128,31 +146,83 @@ def _doubts(evidence: CoreEvidence, config: CausalConfig, change: Change, bomb: 
         REVIEW_BOMB: bomb,
         NOT_MENTIONED: change.mentioned is not True,
     }
-    return [code for code, there in found.items() if there]
+    happened = {e["kind"] for e in evidence.events}
+    return [
+        *(code for code, there in found.items() if there),
+        *(kind.value for kind in EVENTS if kind in happened),
+    ]
 
 
 def _likely(doubts: Sequence[str]) -> bool:
     """Every doubt "likely the update" allows was measured at dates without an update (ADR-030).
-    These three aren't among them: without a burst of reviews and with an awards day in the window
-    the sign failed, and one more update just before was never tested."""
-    return not {NO_BURST, CLOSE_UPDATE, AWARDS_WEEK} & set(doubts)
+    The others aren't among them: without a burst of reviews and with an awards day in the window
+    the sign failed, and one more update just before, or free days or a new price, was never
+    tested."""
+    return not {NO_BURST, CLOSE_UPDATE, AWARDS_WEEK, *EVENT_CODES} & set(doubts)
 
 
 def _named(
-    evidence: CoreEvidence, hypotheses: Sequence[HypothesisResult], change: Change, bomb: bool
+    evidence: CoreEvidence,
+    hypotheses: Sequence[HypothesisResult],
+    change: Change,
+    bomb: bool,
+    beside: bool,
 ) -> list[str]:
+    """`beside`: an update was asked about and our own data don't speak against it, so an event is
+    named with it, in the title. Otherwise it is only told, after who reviewed."""
     rules = {h.code: h.rule for h in hypotheses}
     near = evidence.near_start
     points = change.points or 0
+    happened = {e["kind"] for e in evidence.events}
+    events = {kind.value: kind in happened for kind in EVENTS}
+    who = {WHO_REVIEWED: rules["H4"] in WHO_RULES}
     found = {
         REVIEW_BOMB: bomb and points < 0,
         AWARDS_WEEK: change.awards_days > 0 and points > 0,
-        WHO_REVIEWED: rules["H4"] in WHO_RULES,
+        **(events | who if beside else who | events),
         SALE: bool(
             near["sale_days"] or near["discount_days"] or change.sale_days or change.discount_days
         ),
     }
     return [code for code, there in found.items() if there]
+
+
+def _event(evidence: CoreEvidence, code: str) -> OtherEvent:
+    """The first of its kind around the update."""
+    return next(OtherEvent(**e) for e in evidence.events if e["kind"] == code)
+
+
+def _event_title(event: OtherEvent, start: date) -> str:
+    if event.kind is EventKind.FREE_TO_PLAY:
+        return "A clear change: the update, or the game going free to play"
+    what = "new price" if event.kind is EventKind.NEW_PRICE else "free days"
+    if event.kind is EventKind.FREE_DAYS and event.last is not None:
+        length = (event.last - event.first).days + 1
+        weekdays = {(event.first + timedelta(days=k)).weekday() for k in range(length)}
+        if length <= WEEKEND_DAYS and {5, 6} <= weekdays:
+            what = "free weekend"
+    when = "with" if event.first <= start + timedelta(days=NEAR_START_DAYS) else "after"
+    return f"A clear change: the update, or the {what} that came {when} it"
+
+
+def _event_line(event: OtherEvent, *, apart: bool) -> str:
+    """`apart`: say that the update's part can't be told from it."""
+    first, last = event.first, event.last
+    who = "players"
+    if event.kind is EventKind.NEW_PRICE:
+        line, who = f"The game has had a new price since {_day(first)}.", "buyers"
+    elif event.kind is EventKind.FREE_TO_PLAY:
+        line = f"The game went free to play on {_day(first)}."
+    elif last is None:
+        line = f"The game was free to play for a few days from {_day(first)}."
+    elif (first.year, first.month) == (last.year, last.month):
+        line = f"The game was free to play from {first.day} to {_day(last)}."
+    elif first.year == last.year:
+        line = f"The game was free to play from {first.day} {first:%B} to {_day(last)}."
+    else:
+        line = f"The game was free to play from {_day(first)} to {_day(last)}."
+    line += f" That can bring in other {who}"
+    return f"{line}, and we can't tell the two apart." if apart else f"{line}."
 
 
 def _lede(level: Level, change: Change, scope: Scope) -> str:
@@ -329,6 +399,20 @@ def _bomb_sign(evidence: CoreEvidence) -> str:
     return f"egative reviews {_BOMB_SIGNS[signal]} rose by {_points(rise(signal)[1])}"
 
 
+def _doubt_lines(doubts: Sequence[str], evidence: CoreEvidence, change: Change) -> list[str]:
+    """One sentence each, an event first: it is what took the credit away. The awards week is told
+    once, and "the two apart" only of an event that is the update's one rival."""
+    told = [c for c in doubts if c != AFTER_AWARDS or AWARDS_WEEK not in doubts]
+    told.sort(key=lambda code: code not in EVENT_CODES)
+    apart = not {REVIEW_BOMB, AWARDS_WEEK} & set(doubts)
+    return [
+        _event_line(_event(evidence, code), apart=apart)
+        if code in EVENT_CODES
+        else _doubt_line(code, evidence, change)
+        for code in told
+    ]
+
+
 def _doubt_line(code: str, evidence: CoreEvidence, change: Change) -> str:
     if code == NO_BURST:
         return (
@@ -359,6 +443,8 @@ def _also_line(code: str, evidence: CoreEvidence, change: Change) -> str:
         return _AWARDS
     if code == WHO_REVIEWED:
         return "At least half of the change comes from another mix of new and long-time players."
+    if code in EVENT_CODES:
+        return _event_line(_event(evidence, code), apart=False)
     return f"{_sale_words(evidence, change)}. That rarely moves the share."
 
 
@@ -389,15 +475,16 @@ def decide_verdict(
 
     held_back: list[str] = []
     named: list[str] = []
+    beside = scope.bundle_id is not None and failed not in (gate.OPPOSITE, gate.OTHER_START)
     # Without a burst the rest of the doubts change nothing; what else ran is still named below.
     stated = [NO_BURST] if NO_BURST in doubts else doubts
     if level != "none" and change.points is not None:
-        named = _named(evidence, hypotheses, change, bomb)
+        named = _named(evidence, hypotheses, change, bomb, beside)
     if level in CLEAR_LEVELS:
         if failed is not None:
             held_back.append(_why_no_effect(evidence, scope, failed))
         else:
-            held_back += [_doubt_line(code, evidence, change) for code in stated]
+            held_back += _doubt_lines(stated, evidence, change)
     flags = frozenset() if row is None else row.flags
     if level == "established":
         held_back.append("Other news of those days could have played a part.")
@@ -413,7 +500,11 @@ def decide_verdict(
     ]
     title = TITLES[level]
     if level == "clear":
-        title = next((NAMED_TITLES[c] for c in named if c in NAMED_TITLES), title)
+        titles = dict(NAMED_TITLES)
+        if beside:
+            events = [_event(evidence, c) for c in named if c in EVENT_CODES]
+            titles |= {e.kind.value: _event_title(e, scope.start) for e in events}
+        title = next((titles[c] for c in named if c in titles), title)
     return Verdict(
         level=level,
         title=title,
@@ -425,6 +516,7 @@ def decide_verdict(
         also=also,
         doubts=[*([failed] if failed is not None else []), *doubts],
         named=named,
+        events=[OtherEvent(**e) for e in evidence.events if e["kind"] in named],
     )
 
 

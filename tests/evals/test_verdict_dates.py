@@ -23,6 +23,7 @@ from patchpulse.evals.verdict_dates import (
     replay_all,
     write_dates,
 )
+from patchpulse.ingest.events import EventKind, GameEvent
 from patchpulse.labeling.taxonomy import ASPECTS, NO_REASON
 
 REPO = Path(__file__).resolve().parents[2]
@@ -30,6 +31,7 @@ FILES = {
     "about.yaml",
     "cases.csv",
     "daily.parquet",
+    "events.csv",
     "mentions.parquet",
     "playtime.parquet",
     "topics.parquet",
@@ -38,6 +40,7 @@ FILES = {
 COUNTS = {"update": 181, "quiet": 7_358, "awards": 575, "late": 884}
 FIRST = date(2026, 9, 1)
 MANOR, HELLDIVERS, PATH2, CITIES = 1363080, 553850, 2694490, 949230
+BATTLEFIELD, WILDS, NO_MANS_SKY = 2807960, 2246340, 275850
 
 
 @pytest.fixture(autouse=True)
@@ -69,6 +72,10 @@ def toy() -> Dates:
         patches=(),
         estimates=(),
         mentions=tuple(MentionRow(d, 2, 1, 8, 0) for d in days),
+        events=(
+            GameEvent(EventKind.FREE_DAYS, days[0], days[2], "11"),
+            GameEvent(EventKind.NEW_PRICE, days[1], None, "12"),
+        ),
     )  # fmt: skip
     return Dates(
         games=(game,),
@@ -115,6 +122,20 @@ def test_every_tested_date_is_in_the_repository() -> None:
     assert {c.appid for c in cases} <= {g.appid for g in frozen().games}
 
 
+def test_the_events_beside_the_updates_are_in_the_repository() -> None:
+    """The 16 read by hand in the studios' own posts: three went on with no last day."""
+    games = {g.appid: g.events for g in frozen().games if g.events}
+
+    assert {appid: len(events) for appid, events in games.items()} == {
+        PATH2: 4, BATTLEFIELD: 9, WILDS: 1, NO_MANS_SKY: 1, CITIES: 1
+    }  # fmt: skip
+    assert [(e.kind.value, e.first) for events in games.values() for e in events if not e.last] == [
+        ("free_days", date(2026, 11, 12)),
+        ("new_price", date(2026, 8, 4)),
+        ("free_to_play", date(2026, 12, 11)),
+    ]
+
+
 def test_the_files_hold_counts_and_nothing_a_player_wrote() -> None:
     """The repository is public: the only words are a playtime group's name."""
     folder = REPO / DATES_DIR
@@ -136,6 +157,9 @@ def test_the_files_hold_counts_and_nothing_a_player_wrote() -> None:
     }  # fmt: skip
     assert list(pd.read_csv(folder / "updates.csv").columns) == ["appid", "date"]
     assert list(pd.read_csv(folder / "cases.csv").columns) == ["group", "appid", "start", "hides"]
+    events = pd.read_csv(folder / "events.csv")
+    assert list(events.columns) == ["appid", "kind", "first", "last", "gid"]
+    assert set(events.kind) <= {kind.value for kind in EventKind}
     for path in folder.iterdir():
         assert path.stat().st_size < 500 * 1024, path.name  # pre-commit's limit
 
@@ -146,6 +170,21 @@ def test_the_files_hold_counts_and_nothing_a_player_wrote() -> None:
 )
 def test_the_established_updates(appid: int, start: date) -> None:
     assert product().verdict(DateCase("update", appid, start)).level == "established"
+
+
+@pytest.mark.parametrize(
+    ("appid", "start", "title"),
+    [
+        (PATH2, date(2025, 12, 12), "the free weekend that came with it"),
+        (PATH2, date(2026, 5, 29), "the free weekend that came with it"),
+        (PATH2, date(2026, 12, 11), "the game going free to play"),
+        (WILDS, date(2026, 8, 3), "the new price that came with it"),
+    ],
+)
+def test_an_update_beside_another_event_isnt_credited(appid: int, start: date, title: str) -> None:
+    found = product().verdict(DateCase("update", appid, start))
+
+    assert (found.level, found.title) == ("clear", f"A clear change: the update, or {title}")
 
 
 def test_a_late_event_isnt_blamed_on_the_date_before_it() -> None:

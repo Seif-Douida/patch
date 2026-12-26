@@ -24,5 +24,5 @@ tolerances:
 verdict_dates:
   wrong_established: {quiet: 0, awards: 0, late: 0}  # at most
   wrong_likely: {quiet: 17, awards: 0, late: 1}  # at most: as measured on 25 Dec 2026
-  credited: 13  # at least, of 181 updates (measured: 14)
+  credited: 9  # at least, of 181 updates (measured: 10)
   established: 2  # at least (measured: 3)

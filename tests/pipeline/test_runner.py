@@ -1723,6 +1723,57 @@ def test_stored_posts_are_reclassified_when_steam_is_down(env: Env) -> None:
     assert news_stage(env)["reclassified"] == 0
 
 
+def test_the_night_reads_its_posts_for_events_and_older_ones_once(env: Env) -> None:
+    # An older post stored before the finder existed, and one of tonight's.
+    old = "[p]Our game's price will increase on May 5.[/p]"
+    env.run(dbt=ok_dbt, export=stub_export)
+    with env.engine.begin() as connection:
+        connection.execute(text("DELETE FROM raw.news_event"))
+        connection.execute(
+            text(
+                "INSERT INTO raw.steam_news (gid, appid, title, url, contents, published_at, "
+                "feedname, feedlabel, tags, first_seen_run_id, last_seen_run_id) VALUES "
+                "('old', :appid, 'News', '', :body, '2024-05-01', "
+                "'steam_community_announcements', '', '[]', 1, 1)"
+            ),
+            {"appid": GAME_A, "body": old},
+        )
+    name = env.rows(f"SELECT name FROM raw.game WHERE appid = {GAME_A}")[0][0]
+    env.steam.add_news(GAME_A, "932", f"{name} Free Weekend Live Now", NOW - timedelta(days=1))
+
+    first = env.run(dbt=ok_dbt, export=stub_export)
+    second = env.run(dbt=ok_dbt, export=stub_export)
+
+    assert (first.stages["events"]["older"], second.stages["events"]["older"]) == (1, 0)
+    assert first.stages["events"]["posts"] == second.stages["events"]["posts"] + 1
+    stored = {r.gid: json.loads(r.events) for r in env.rows(
+        "SELECT gid, events FROM raw.news_event"
+    )}  # fmt: skip
+    assert [e["kind"] for e in stored["932"]] == ["free_days"]
+    assert len(stored) == first.stages["events"]["posts"]
+    order = list(first.stages["durations_s"])
+    assert order.index("news") < order.index("events") < order.index("dbt")
+
+
+def test_failing_events_are_a_warning_and_the_night_publishes(
+    env: Env, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def broken(*_: Any, **__: Any) -> None:
+        raise RuntimeError("Invalid object name 'raw.news_event'")
+
+    monkeypatch.setattr("patchpulse.pipeline.events.read_events", broken)
+
+    result = env.run(dbt=ok_dbt, export=stub_export)
+
+    assert result.status == "succeeded"
+    assert len(env.publisher.calls) == 1
+    assert result.stages["events"]["skipped"].startswith("RuntimeError: Invalid object name")
+    (finding,) = env.rows(
+        "SELECT severity FROM ops.data_quality_result WHERE check_name = 'events_skipped'"
+    )
+    assert finding.severity == "warn"
+
+
 def test_news_history_pages_back_to_the_backfill_start(env: Env) -> None:
     posts = every_three_hours(env)
 

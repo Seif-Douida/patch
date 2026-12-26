@@ -38,6 +38,7 @@ from patchpulse.agent.search import SNIPPET_CHARS, ReviewSearch
 from patchpulse.agent.tools import Tools, Trace
 from patchpulse.causal.decompose import Decomposition, decompose
 from patchpulse.causal.store import NOT_RUN, StoredEstimate, serve
+from patchpulse.ingest.events import EventKind, GameEvent
 from patchpulse.labeling.taxonomy import ASPECTS, NO_REASON
 
 D1, D2, D3 = date(2026, 10, 1), date(2026, 10, 2), date(2026, 10, 3)
@@ -49,6 +50,7 @@ def tiny_game(
     aspects: tuple[AspectRow, ...] = (),
     buckets: tuple[BucketRow, ...] = (),
     mentions: tuple[MentionRow, ...] = (),
+    events: tuple[GameEvent, ...] = (),
 ) -> GameData:
     return GameData(
         appid=GAME,
@@ -60,6 +62,7 @@ def tiny_game(
         patches=(),
         estimates=(),
         mentions=mentions,
+        events=events,
     )
 
 
@@ -209,6 +212,32 @@ def test_update_mentions_needs_every_day_with_reviews_counted() -> None:
     assert asked(first) == {"error": "1 of the days compared has no count of mentions yet"}
     assert asked() == {"error": "2 of the days compared have no count of mentions yet"}
     assert "error" not in asked(first, second)  # the third day has no reviews to count
+
+
+def test_other_events_are_those_that_meet_the_days_asked() -> None:
+    def event(kind: str, first: date, last: date | None) -> GameEvent:
+        return GameEvent(EventKind(kind), first, last, f"{first:%m%d}")
+
+    events = (
+        event("free_days", date(2026, 9, 20), date(2026, 9, 30)),  # over the day before
+        event("free_days", date(2026, 9, 25), D1),  # its last day is the first asked
+        event("new_price", date(2026, 9, 30), None),  # a price starts once
+        event("free_to_play", D3, None),
+        event("free_days", D3, None),  # nobody said until when: its first day counts
+        event("free_days", date(2026, 10, 4), date(2026, 10, 6)),
+    )
+    tools = Tools(make_bundle(tiny_game(events=events)), Trace())
+
+    result = tools.other_events(GAME, (D1, D3))
+
+    assert result["window"] == ["2026-10-01", "2026-10-03"]
+    assert result["events"] == [
+        {"kind": "free_days", "first": "2026-09-25", "last": "2026-10-01", "gid": "0925"},
+        {"kind": "free_to_play", "first": "2026-10-03", "last": None, "gid": "1003"},
+        {"kind": "free_days", "first": "2026-10-03", "last": None, "gid": "1003"},
+    ]
+    json_able(result)
+    assert Tools(make_bundle(tiny_game()), Trace()).other_events(GAME, (D1, D3))["events"] == []
 
 
 def test_estimate_patch_effect_serves_like_the_store() -> None:

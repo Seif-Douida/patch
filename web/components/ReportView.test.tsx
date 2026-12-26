@@ -35,6 +35,7 @@ function verdict(extra: Partial<Verdict> = {}): Verdict {
     also: ["At least half of the change comes from another mix of players."],
     doubts: ["sale"],
     named: ["sale", "who_reviewed"],
+    events: [],
     ...extra,
   };
 }

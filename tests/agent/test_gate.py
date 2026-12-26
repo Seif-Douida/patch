@@ -23,6 +23,7 @@ from patchpulse.agent.gate import (
     NOT_VALIDATED,
     OPPOSITE,
     OTHER_DAYS,
+    OTHER_EVENT,
     OTHER_START,
     PLACEBO_FAILED,
     RANGE_INCLUDES_ZERO,
@@ -185,6 +186,7 @@ def test_a_review_bomb_blocks_crediting_the_patch() -> None:
         (Change.of(85.0, 73.0, True, sale_days=1), blocked(BUSY_WINDOW)),
         (Change.of(85.0, 73.0, True, discount_days=1), blocked(BUSY_WINDOW)),
         (Change.of(85.0, 73.0, True, awards_days=1), blocked(BUSY_WINDOW)),
+        (Change.of(85.0, 73.0, True, mentioned=True, other_event=True), blocked(OTHER_EVENT)),
     ],
 )
 def test_the_change_on_the_page_must_be_clear_too(change: Change, expected: Gate) -> None:

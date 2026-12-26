@@ -5,6 +5,8 @@
 #                   pretend one, so a verdict that credits it is wrong. `hides`: the real update
 #                   left out of a `late` case, which came out 4 to 10 days after the date.
 # updates.csv       the days each game got an update, comparison games included
+# events.csv        free days, new prices and going free to play, from the studios' own Steam posts
+#                   (`gid`: Steam's id of the post). `last`: empty when no last day was given.
 # daily.parquet     reviews, positive ones, and the discount in percent (empty: not recorded)
 # playtime.parquet  the same by hours played when the review was written
 # topics.parquet    reviews scored by the topic model, and how many mention each topic

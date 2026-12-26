@@ -105,7 +105,8 @@ flowchart LR
   - the effect's interval excludes zero, and a burst of reviews came with it;
   - the method passed its placebo check and its benchmark;
   - the reviews themselves mention an update much more than before;
-  - no sale, discount or review bomb sits in the window.
+  - no sale, discount or review bomb sits in the window;
+  - the studio's own posts tell of no free weekend, new price or free-to-play launch beside it.
 - **A fixed set of tools.** The agent has no free-form SQL, which keeps verification deterministic and the attack surface small.
 - **Alerts are GitHub issues.** They are free, deduplicated by rule, and closed automatically with the numbers when the problem clears.
 

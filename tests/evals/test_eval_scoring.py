@@ -82,6 +82,8 @@ def test_h5_supported_is_no_change_and_nothing_supported_is_undetermined() -> No
         ("clear", ("review_bomb", "sale"), "platform_policy"),
         ("clear", ("awards_week", "who_reviewed", "sale"), "awards_week"),
         ("clear", ("who_reviewed",), "audience_shift"),
+        ("clear", ("free_days", "who_reviewed"), "undetermined"),  # two causes in the title
+        ("clear", ("review_bomb", "new_price"), "platform_policy"),
         ("clear", ("sale",), "undetermined"),  # said to run at the time, never to be the cause
         ("clear", (), "undetermined"),
         ("none", (), "no_change"),

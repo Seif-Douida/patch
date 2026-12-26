@@ -58,6 +58,7 @@ const REPORT: PublicReport = {
     also: [],
     doubts: ["range_includes_zero", "sale"],
     named: [],
+    events: [],
   },
 };
 

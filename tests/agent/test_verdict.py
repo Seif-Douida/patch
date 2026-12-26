@@ -273,10 +273,137 @@ def test_a_sale_is_mentioned_never_the_reason() -> None:
     assert any("sale" in line for line in found.also)
 
 
+def event(kind: str, first: str, last: str | None = None) -> dict[str, Any]:
+    return {"kind": kind, "first": first, "last": last, "gid": "77"}
+
+
+WEEKEND = event("free_days", "2026-10-23", "2026-10-26")  # a Friday to a Monday
+
+
+@pytest.mark.parametrize(
+    ("other", "title", "line"),
+    [
+        (
+            event("free_days", "2026-10-20", "2026-10-25"),
+            "the free days that came with it",
+            "The game was free to play from 20 to 25 October 2026. That can bring in other "
+            "players, and we can't tell the two apart.",
+        ),
+        (
+            event("free_days", "2026-10-30", "2026-11-02"),
+            "the free weekend that came after it",
+            "The game was free to play from 30 October to 2 November 2026.",
+        ),
+        (
+            event("free_days", "2026-12-31", "2027-01-03"),
+            "the free weekend that came after it",
+            "The game was free to play from 31 December 2026 to 3 January 2027.",
+        ),
+        (
+            event("free_days", "2026-10-21"),
+            "the free days that came with it",
+            "The game was free to play for a few days from 21 October 2026.",
+        ),
+        (
+            event("free_to_play", "2026-10-20"),
+            "the game going free to play",
+            "The game went free to play on 20 October 2026. That can bring in other players, and "
+            "we can't tell the two apart.",
+        ),
+        (
+            event("new_price", "2026-10-19"),
+            "the new price that came with it",
+            "The game has had a new price since 19 October 2026. That can bring in other buyers, "
+            "and we can't tell the two apart.",
+        ),
+    ],
+)
+def test_beside_another_event_both_are_named(other: dict[str, Any], title: str, line: str) -> None:
+    """Seif, 25 December 2026: an update beside free days or a new price is a clear change with
+    both named, however strong its own signs are."""
+    found = verdict(moved(events=(other,)))
+    assert (found.level, found.doubts, found.named) == ("clear", [other["kind"]], [other["kind"]])
+    assert found.title == f"A clear change: the update, or {title}"
+    assert found.lede.endswith("We can't say the update did it.")
+    assert found.held_back[0].startswith(line)
+    assert found.also == []
+    assert [e.model_dump(mode="json") for e in found.events] == [other]
+
+
+def test_the_free_weekend_isnt_told_apart_from_the_update_it_met() -> None:
+    assert verdict(moved(events=(WEEKEND,))).title.endswith("the free weekend that came with it")
+
+
+def test_an_event_is_named_before_who_reviewed_and_after_a_review_bomb() -> None:
+    mix = {**moved().decomposition, **split(-20.0, (-22.0, -18.0), -12.0, (-15.0, -9.0))}
+    unsure = moved(effect=(-25.0, 3.0), decomposition=mix, events=(WEEKEND,))
+    found = verdict(unsure)
+    assert found.title == "A clear change: the update, or the free weekend that came with it"
+    assert found.named == ["free_days", "who_reviewed"]
+    assert found.also[0].endswith("That can bring in other players.")  # nothing to tell apart
+    bomb = verdict(moved(events=(WEEKEND,), aspects=shares(no_reason=RISEN)))
+    assert (bomb.level, bomb.title) == ("clear", "A clear change, with the marks of a review bomb")
+    assert any("free to play from 23 to 26 October" in line for line in bomb.held_back)
+
+
+@pytest.mark.parametrize(
+    "ruled_out",
+    [{"start": Start(date(2026, 10, 25), 5, on_time=False)}, {"effect": (4.0, 9.0)}],
+    ids=["started later", "points the other way"],
+)
+def test_an_update_our_own_data_speak_against_isnt_in_the_title(
+    ruled_out: dict[str, Any],
+) -> None:
+    found = verdict(moved(events=(WEEKEND,), **ruled_out))
+    assert (found.level, found.title) == ("clear", "A clear change, cause unknown")
+    assert found.also == [
+        "The game was free to play from 23 to 26 October 2026. That can bring in other players."
+    ]
+
+
+def test_a_question_without_an_update_still_hears_of_the_event() -> None:
+    found = verdict(moved(effect=None, events=(WEEKEND,)), scope=QUESTION)
+    assert (found.title, found.named) == ("A clear change, cause unknown", ["free_days"])
+    assert found.also[0].startswith("The game was free to play from 23 to 26 October 2026.")
+
+
+def test_the_two_are_the_update_and_the_event_or_it_isnt_said() -> None:
+    """With a review bomb or the awards week too, there are more than two."""
+    for more in ({"aspects": shares(no_reason=RISEN)}, {"awards_days": 3}):
+        (told,) = [x for x in verdict(moved(events=(WEEKEND,), **more)).held_back if "free to" in x]
+        assert told.endswith("That can bring in other players.")
+
+
+def test_the_reason_in_the_title_is_told_first() -> None:
+    more = moved(flags=("after_awards", *BURST), window=share(65.0, sale=2), events=(WEEKEND,))
+    found = verdict(more)
+    assert "the free weekend" in found.title
+    assert len(found.held_back) == 3
+    assert "free to play" in found.held_back[0]
+
+
+def test_the_awards_week_is_told_once() -> None:
+    both = verdict(moved(flags=("after_awards", *BURST), awards_days=3))
+    assert {"after_awards", "awards_week"} <= set(both.doubts)
+    assert sum("Steam Awards" in line for line in both.held_back) == 1
+
+
+def test_two_events_are_both_told() -> None:
+    launch = event("free_to_play", "2026-10-20")
+    found = verdict(moved(events=(event("new_price", "2026-10-19"), launch)))
+    assert found.title == "A clear change: the update, or the game going free to play"
+    assert found.named == ["free_to_play", "new_price"]
+    assert len(found.held_back) == 2
+
+
 def test_nothing_is_named_when_there_is_nothing_to_explain() -> None:
-    quiet = moved(85.0, 84.0, confirmed=False, aspects=shares(no_reason=RISEN), awards_days=3)
+    quiet = moved(
+        85.0, 84.0, confirmed=False, aspects=shares(no_reason=RISEN), awards_days=3,
+        events=(WEEKEND,),
+    )  # fmt: skip
     assert verdict(quiet).named == []
     assert verdict(quiet).also == []
+    assert verdict(quiet).events == []
 
 
 def test_too_little_data_is_a_missing_answer() -> None:
@@ -369,7 +496,7 @@ def test_every_combination_keeps_the_promises() -> None:
     for flags in itertools.chain.from_iterable(
         itertools.combinations(FLAGS, n) for n in range(len(FLAGS) + 1)
     ):
-        for after, confirmed, bomb, awards, sale, effect, start in itertools.product(
+        for after, confirmed, bomb, awards, sale, effect, start, others in itertools.product(
             (65.0, 83.0),
             (True, False, None),
             (True, False),
@@ -377,11 +504,13 @@ def test_every_combination_keeps_the_promises() -> None:
             (0, 2),
             ((-25.0, -10.0), (-9.0, 3.0), (2.0, 8.0), None),
             (None, Start(date(2026, 10, 25), 5, on_time=False)),
+            ((), (WEEKEND,)),
         ):
             evidence = moved(
                 85.0, after, confirmed=confirmed, effect=effect, flags=flags, awards_days=awards,
                 window=share(after, sale=sale),
                 aspects=shares(no_reason=RISEN) if bomb else shares(), start=start,
+                events=others,
             )  # fmt: skip
             hypotheses = decide(evidence, CONFIG)
             found = decide_verdict(evidence, hypotheses, CONFIG, UPDATE)
@@ -393,8 +522,39 @@ def test_every_combination_keeps_the_promises() -> None:
                 assert change_in(evidence).clear
             assert bool(found.held_back) or found.level not in ("likely", "clear")
             assert len(verdict_text(found).split()) <= 120
+            assert not others or found.level not in ("established", "likely")
             assert "H1" not in words
     assert levels == {"established", "likely", "clear", "none", "no_data"}
+
+
+def test_an_event_only_ever_takes_the_credit_away() -> None:
+    """The same evidence with and without a free weekend: a credit becomes a clear change, and no
+    other level moves."""
+    credited = 0
+    for flags, after, confirmed, bomb, awards, effect in itertools.product(
+        (BURST, (), ("after_awards", *BURST), ("close_update", *BURST)),
+        (65.0, 83.0),
+        (True, False, None),
+        (True, False),
+        (0, 3),
+        ((-25.0, -10.0), (-9.0, 3.0), (2.0, 8.0), None),
+    ):
+        without, beside = (
+            verdict(
+                moved(
+                    85.0, after, confirmed=confirmed, effect=effect, flags=flags,
+                    awards_days=awards, events=events,
+                    aspects=shares(no_reason=RISEN) if bomb else shares(),
+                )
+            )
+            for events in ((), (WEEKEND,))
+        )  # fmt: skip
+        credit = without.level in ("established", "likely")
+        credited += credit
+        assert beside.level == ("clear" if credit else without.level)
+        assert beside.before == without.before
+        assert beside.after == without.after
+    assert credited > 0
 
 
 def test_every_update_with_estimates_gets_tonights_verdict() -> None:

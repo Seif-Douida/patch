@@ -192,6 +192,7 @@ class Tools:
             "estimate_patch_effect": self._estimate,
             "decompose_change": self._decompose,
             "update_mentions": self._mentions,
+            "other_events": self._other_events,
             "search_reviews": self._search_reviews,
             "get_patch_notes": self._patch_notes,
         }
@@ -291,6 +292,10 @@ class Tools:
                 "baseline_window": [_iso(d) for d in baseline_window],
             },
         )
+
+    def other_events(self, appid: int, window: Window) -> Result:
+        """Free days, going free to play and new prices that the game's own posts tell of."""
+        return self._call("other_events", {"appid": appid, "window": [_iso(d) for d in window]})
 
     def search_reviews(
         self,
@@ -593,6 +598,26 @@ class Tools:
             "baseline_window": args["baseline_window"],
             "negative": shares("negative"),
             "positive": shares("positive"),
+        }
+
+    def _other_events(self, args: dict[str, Any]) -> Result:
+        """Those with a day in the window. A new price, going free to play and free days nobody
+        gave an end for count on their first day."""
+        game = self._game(args["appid"])
+        first, last = _window(args["window"])
+        return {
+            "appid": game.appid,
+            "window": args["window"],
+            "events": [
+                {
+                    "kind": e.kind.value,
+                    "first": _iso(e.first),
+                    "last": None if e.last is None else _iso(e.last),
+                    "gid": e.gid,
+                }
+                for e in game.events
+                if e.first <= last and (e.last or e.first) >= first
+            ],
         }
 
     def _served(self, args: dict[str, Any]) -> tuple[str, list[StoredEstimate]]:

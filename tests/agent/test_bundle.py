@@ -24,6 +24,7 @@ from patchpulse.agent.bundle import (
 )
 from patchpulse.causal.config import CausalConfig
 from patchpulse.causal.store import StoredEstimate
+from patchpulse.ingest.events import EventKind, GameEvent
 
 DAY = date(2026, 10, 1)
 STORED_AT = datetime(2026, 10, 9, 2, 30, tzinfo=UTC)
@@ -105,6 +106,10 @@ def sample_bundle() -> Bundle:
         mentions=(
             MentionRow(DAY, negative=28, negative_mentions=9, positive=118, positive_mentions=4),
         ),
+        events=(
+            GameEvent(EventKind.FREE_DAYS, date(2026, 10, 2), date(2026, 10, 5), "5003"),
+            GameEvent(EventKind.NEW_PRICE, date(2026, 10, 6), None, "5004"),
+        ),
     )
     return Bundle(
         data_version=41,
@@ -137,14 +142,15 @@ def test_bundle_refuses_fields_outside_the_allowlist() -> None:
         dump_bundle(leaky)
 
 
-def test_a_bundle_from_before_the_mentions_still_loads() -> None:
+@pytest.mark.parametrize("added", ["mentions", "events"])
+def test_a_bundle_from_before_a_field_still_loads(added: str) -> None:
     """The API reads the last night's bundle until the next one: a deploy never waits for it."""
     document = json.loads(gzip.decompress(dump_bundle(sample_bundle())))
-    del document["games"][0]["mentions"]
+    del document["games"][0][added]
 
     (game,) = load_bundle(gzip.compress(json.dumps(document).encode())).games
 
-    assert game.mentions == ()
+    assert getattr(game, added) == ()
 
 
 def test_unknown_bundle_schema_is_refused() -> None:

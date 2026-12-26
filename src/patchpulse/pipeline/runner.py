@@ -5,7 +5,9 @@ publish.
 2. Upsert the games from config/games.yaml.
 3. Per tracked game: reviews in the incremental window (the last 3 days to now); then news for
    every game, comparison games too, classified. A game that fails is recorded and skipped; the
-   others carry on.
+   others carry on. Then the events (ADR-030): free days, going free to play and new prices, read
+   in the tracked games' own posts (pipeline/events.py). A failure is an `events_skipped` warning,
+   and the reports keep what was read before.
 4. Prices for every tracked game, in batches. Then the comparison games' review counts per day
    (Phase 4, design D4): the days after each one's last stored or seeded day through yesterday,
    at most 4 a night. If Steam stops answering, the stage stops with a `counts_stopped` warning
@@ -103,6 +105,7 @@ from patchpulse.ingest.load import (
     upsert_reviews,
     write_coverage,
 )
+from patchpulse.ingest.models import NewsItem
 from patchpulse.ingest.news import NewsFetch, fetch_news, fetch_news_history
 from patchpulse.ingest.patches import CLASSIFIER_VERSION, classify
 from patchpulse.ingest.prices import PriceFetch, fetch_prices
@@ -297,6 +300,7 @@ class _Run:
         self.night_end = night_end
         self.stages: dict[str, Any] = {"durations_s": {}}
         self.errors: dict[int, str] = {}
+        self.posts: list[NewsItem] = []  # tonight's news, for the events stage
         # Phase 7: the reports written tonight with their run records (for the online evals,
         # never stored), and whether the drift stage opened a new drift issue.
         self.scored: tuple[Any, ...] = ()
@@ -615,6 +619,9 @@ def _run_stages(
                 _news_history(run, steam, game, news)
         run.stages["news"] = news
 
+    with run.stage("events"):
+        run.stages["events"] = _events(run, tracked, settings)
+
     with run.stage("prices"):
         try:
             prices = fetch_prices(steam, [g.appid for g in tracked])
@@ -795,6 +802,19 @@ def _score(run: _Run, settings: Settings, clock: Callable[[], float]) -> dict[st
             )
         return {"skipped": detail[:500]}
     return asdict(stats)
+
+
+def _events(run: _Run, tracked: Sequence[Game], settings: Settings) -> dict[str, Any]:
+    """The events stage's record for ops.pipeline_run.stages; never raises."""
+    try:
+        from patchpulse.pipeline.events import read_events
+
+        names = {g.appid: g.name for g in tracked}
+        return dict(read_events(run.engine, posts=run.posts, names=names, run_id=run.run_id))
+    except Exception as error:  # the reports keep what was read before; the site goes on
+        detail = scrub_secrets(f"{type(error).__name__}: {error}", settings)
+        _warn(run, "events_skipped", detail)
+        return {"skipped": detail[:500]}
 
 
 def _mentions(
@@ -1167,6 +1187,7 @@ def _store_news(run: _Run, fetched: NewsFetch, counts: dict[str, int]) -> None:
             connection, {i.gid: classify(i) for i in fetched.items}, run_id=run.run_id
         )
     counts["items"] += len(fetched.items)
+    run.posts += fetched.items
 
 
 def _news_history(run: _Run, steam: SteamHttp, game: Game, counts: dict[str, int]) -> None:

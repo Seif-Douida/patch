@@ -44,6 +44,7 @@ from patchpulse.agent.gate import (
     NOT_VALIDATED,
     OPPOSITE,
     OTHER_DAYS,
+    OTHER_EVENT,
     OTHER_START,
     PLACEBO_FAILED,
     RANGE_INCLUDES_ZERO,
@@ -124,6 +125,8 @@ HEDGE_REASONS = {
     OPPOSITE: "the share itself moved the other way",
     OTHER_START: "the change started on other days than the update",
     BUSY_WINDOW: "a sale, a discount or the Steam Awards week ran on those days",
+    OTHER_EVENT: "free days or a new price came with it, which the method can't tell apart from "
+    "the patch",
     NOT_MENTIONED: "nothing shows that the reviews mention an update much more than before",
     NOT_ESTABLISHED: "the estimate behind the report's verdict doesn't pass every check",
 }

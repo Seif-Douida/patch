@@ -12,7 +12,8 @@ from the checkout, so a change to any of them shows. Nothing here calls a model 
 
 The files are public and hold counts per game and day: no review text, author or review id. They
 were counted from the reviews up to the last day they hold, and stay as they are: the dates are
-spent, new proof needs new updates.
+spent, new proof needs new updates. Beside them, the free days, new prices and free-to-play launches
+those games had, read by hand in the studios' own posts.
 """
 
 from __future__ import annotations
@@ -47,6 +48,7 @@ from patchpulse.causal.seeds import CALENDAR_PATH, SEED_PATH, sale_days, series_
 from patchpulse.causal.series import from_counts
 from patchpulse.causal.store import StoredEstimate
 from patchpulse.evals.frozen import DATES_DIR
+from patchpulse.ingest.events import EventKind, GameEvent
 from patchpulse.ingest.games import GAMES_FILE, load_games
 from patchpulse.labeling.taxonomy import ASPECTS, NO_REASON
 from patchpulse.labeling.update_words import WORDS_VERSION
@@ -64,6 +66,8 @@ _ABOUT = """\
 #                   pretend one, so a verdict that credits it is wrong. `hides`: the real update
 #                   left out of a `late` case, which came out 4 to 10 days after the date.
 # updates.csv       the days each game got an update, comparison games included
+# events.csv        free days, new prices and going free to play, from the studios' own Steam posts
+#                   (`gid`: Steam's id of the post). `last`: empty when no last day was given.
 # daily.parquet     reviews, positive ones, and the discount in percent (empty: not recorded)
 # playtime.parquet  the same by hours played when the review was written
 # topics.parquet    reviews scored by the topic model, and how many mention each topic
@@ -127,9 +131,11 @@ def write_dates(folder: Path, dates: Dates) -> None:
         }
         frame.astype(whole).to_parquet(folder / f"{name}.parquet", index=False, compression="zstd")
     updates = [(appid, day) for appid in sorted(dates.updates) for day in dates.updates[appid]]
+    events = [(g.appid, e.kind, e.first, e.last, e.gid) for g in games for e in g.events]
     cases = [(c.group, c.appid, c.start, c.hides) for c in dates.cases]
     for name, columns, values in (
         ("updates", ["appid", "date"], updates),
+        ("events", ["appid", "kind", "first", "last", "gid"], events),
         ("cases", ["group", "appid", "start", "hides"], cases),
     ):
         table = pd.DataFrame(values, columns=columns)
@@ -180,6 +186,11 @@ def read_dates(folder: Path = DATES_DIR) -> Dates:
         name: dict(list(frame.groupby("appid"))) for name, frame in frames.items()
     }
 
+    events: dict[int, tuple[GameEvent, ...]] = {}
+    for appid, kind, first, last, gid in _csv(folder / "events.csv"):
+        event = GameEvent(EventKind(kind), date.fromisoformat(first), _day_or_none(last), gid)
+        events[int(appid)] = (*events.get(int(appid), ()), event)
+
     def rows(name: str, appid: int) -> Iterable[Any]:
         table = by_game[name].get(appid)
         return () if table is None else table.itertuples(index=False)
@@ -216,6 +227,7 @@ def read_dates(folder: Path = DATES_DIR) -> Dates:
                 )
                 for r in rows("mentions", appid)
             ),
+            events=events.get(appid, ()),
         )
         for appid in (int(a) for a in sorted(by_game["daily"]))
     )
@@ -223,11 +235,14 @@ def read_dates(folder: Path = DATES_DIR) -> Dates:
     for appid, day in _csv(folder / "updates.csv"):
         updates[int(appid)] = (*updates.get(int(appid), ()), date.fromisoformat(day))
     cases = tuple(
-        DateCase(group, int(appid), date.fromisoformat(start),
-                 date.fromisoformat(hides) if hides else None)
+        DateCase(group, int(appid), date.fromisoformat(start), _day_or_none(hides))
         for group, appid, start, hides in _csv(folder / "cases.csv")
-    )  # fmt: skip
+    )
     return Dates(games, updates, cases)
+
+
+def _day_or_none(text: str) -> date | None:
+    return date.fromisoformat(text) if text else None
 
 
 def _csv(path: Path) -> Iterable[Any]:

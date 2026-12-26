@@ -81,7 +81,8 @@ class CoreEvidence:
     days in a Steam Awards week; `same_days` says the estimate covers exactly the window's days,
     which a visitor's question may not ask for. `start` is when the change started (None without
     an update, or with too few days to tell). `mentions` is update_mentions over the same days
-    (None without an update; an error while a day isn't counted)."""
+    (None without an update; an error while a day isn't counted). `events` is other_events from
+    3 days before the start to the window's last day."""
 
     estimate: StoredEstimate | None
     window: Result
@@ -94,6 +95,7 @@ class CoreEvidence:
     same_days: bool = True
     start: Start | None = None
     mentions: Result | None = None
+    events: tuple[Result, ...] = ()
 
 
 def is_supported(hypotheses: Sequence[HypothesisResult], code: str) -> bool:
@@ -153,6 +155,7 @@ def change_in(evidence: CoreEvidence) -> Change:
         same_days=evidence.same_days,
         on_time=evidence.start is None or evidence.start.on_time,
         mentioned=_mentioned(evidence),
+        other_event=bool(evidence.events),
     )
 
 
@@ -206,7 +209,9 @@ def _h2(evidence: CoreEvidence) -> HypothesisResult:
     mix_moved = new_players_up or _excludes_zero(comp_lo, comp_hi) is True
     share_moved = _excludes_zero(*_interval(evidence.decomposition, "total"))
     status: Status
-    if not on_sale and near["price_unknown_days"] == 0:
+    if not on_sale and evidence.events:  # free days and a new price are a change of price too
+        status, rule = "inconclusive", "H2.other_event"
+    elif not on_sale and near["price_unknown_days"] == 0:
         status, rule = "rejected", "H2.no_sale"
     elif not on_sale:
         status, rule = "inconclusive", "H2.discounts_unknown"

@@ -19,8 +19,8 @@ All must hold, checked in this order; `blocked_by` names the first that fails:
    allows it (`after_awards`; ADR-007 amendment 3);
 9. no supported review bomb (H3) in the window: the estimate can't tell it apart from the patch
    (`review_bomb`; Seif, 3 Nov 2026, after Cities: Skylines II's 1.6.2f1 report).
-Given what the page shows of the change itself (`Change`, ADR-030), seven more must hold, checked
-between 4 and 5 except the last two, after 8 and after 9:
+Given what the page shows of the change itself (`Change`, ADR-030), eight more must hold, checked
+between 4 and 5 except the last three: two after 8 and one after 9:
 - the estimate covers the days shown (`other_days`);
 - the share moved by CLEAR_PTS or more, on the whole percentages shown (`small_change`): at dates
   without an update, every estimate that passed 1 to 9 was a smaller change than that;
@@ -28,6 +28,8 @@ between 4 and 5 except the last two, after 8 and after 9:
 - the estimate points the same way (`opposite_direction`);
 - the change could have started with the update (`other_start`; `agent/timing.py`);
 - no sale, discount or Steam Awards day in the window (`busy_window`);
+- no free days, new price or going free to play beside the update (`other_event`): other players
+  come with them, and nothing measured tells the two apart;
 - the reviews mention an update much more than before (`not_mentioned`; `agent/rules.py`).
 An estimate allowed by itself on a spike window carries SPIKE_CAVEAT, one soon after another update
 CLOSE_CAVEAT, one after a Steam Awards week AWARDS_CAVEAT, and one from before discounts were
@@ -63,6 +65,7 @@ NOT_CONFIRMED = "not_confirmed"
 OPPOSITE = "opposite_direction"
 OTHER_START = "other_start"
 BUSY_WINDOW = "busy_window"
+OTHER_EVENT = "other_event"
 NOT_MENTIONED = "not_mentioned"
 BLOCKERS = (
     NO_ESTIMATE,
@@ -80,6 +83,7 @@ BLOCKERS = (
     CLOSE_UPDATE,
     AFTER_AWARDS,
     BUSY_WINDOW,
+    OTHER_EVENT,
     REVIEW_BOMB,
     NOT_MENTIONED,
 )
@@ -127,6 +131,7 @@ class Change:
     same_days: bool = True  # the estimate covers exactly these days
     on_time: bool = True  # False: the data rule out a start with the update
     mentioned: bool | None = None  # the reviews mention an update much more than before
+    other_event: bool = False  # free days, a new price or going free to play came beside it
 
     @classmethod
     def of(
@@ -141,6 +146,7 @@ class Change:
         same_days: bool = True,
         on_time: bool = True,
         mentioned: bool | None = None,
+        other_event: bool = False,
     ) -> Change:
         return cls(
             _whole(before),
@@ -152,6 +158,7 @@ class Change:
             same_days=same_days,
             on_time=on_time,
             mentioned=mentioned,
+            other_event=other_event,
         )
 
     @property
@@ -223,6 +230,8 @@ def _blocker(
         return AFTER_AWARDS
     if change is not None and change.busy:
         return BUSY_WINDOW
+    if change is not None and change.other_event:
+        return OTHER_EVENT
     if review_bomb:
         return REVIEW_BOMB
     if change is not None and change.mentioned is not True:

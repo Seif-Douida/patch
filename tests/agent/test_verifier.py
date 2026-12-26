@@ -316,6 +316,7 @@ BLOCKED_BY_MORE: dict[str, dict[str, Any]] = {
     "opposite_direction": {"change": Change.of(73.0, 85.0, True)},
     "other_start": {"change": Change.of(85.0, 73.0, True, on_time=False)},
     "busy_window": {"change": Change.of(85.0, 73.0, True, sale_days=2)},
+    "other_event": {"change": Change.of(85.0, 73.0, True, other_event=True)},
     "not_mentioned": {"change": Change.of(85.0, 73.0, True, mentioned=False)},
 }
 

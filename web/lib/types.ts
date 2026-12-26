@@ -159,6 +159,15 @@ export type Verdict = PatchVerdict & {
   also: string[]; // what else was going on
   doubts: string[]; // codes
   named: string[]; // codes: the other causes it names
+  events: OtherEvent[]; // of those, what the studio announced
+};
+
+// Free days, going free to play or a new price beside the update, from the studio's own Steam post.
+export type OtherEvent = {
+  kind: "free_days" | "free_to_play" | "new_price";
+  first: string; // ISO dates
+  last: string | null; // null when the studio gave none
+  gid: string; // Steam's id of the post
 };
 
 export type HypothesisCode = "H1" | "H2" | "H3" | "H4" | "H5";
