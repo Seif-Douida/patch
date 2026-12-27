@@ -32,7 +32,7 @@ jobs:
         env:
           LAST_DAY: ${{ inputs.last_day }}
         run: >-
-          uv run --no-default-groups --group pipeline --group causal
+          uv run --no-default-groups --group pipeline --group causal --group retrieval
           patchpulse-pipeline donor-history plan --last "$LAST_DAY" >> "$GITHUB_OUTPUT"
 
   fetch:
@@ -53,7 +53,7 @@ jobs:
           FIRST: ${{ matrix.donor.first }}
           LAST: ${{ needs.plan.outputs.last_day }}
         run: >-
-          uv run --no-default-groups --group pipeline --group causal
+          uv run --no-default-groups --group pipeline --group causal --group retrieval
           patchpulse-pipeline donor-history fetch
           --appid "$APPID" --first "$FIRST" --last "$LAST" --out "donor-$APPID.csv"
       - uses: actions/upload-artifact@v7
@@ -79,7 +79,7 @@ jobs:
       - env:
           LAST: ${{ needs.plan.outputs.last_day }}
         run: >-
-          uv run --no-default-groups --group pipeline --group causal
+          uv run --no-default-groups --group pipeline --group causal --group retrieval
           patchpulse-pipeline donor-history merge donor-history
           --last "$LAST" --out donor_daily_counts.csv
       - uses: actions/upload-artifact@v7

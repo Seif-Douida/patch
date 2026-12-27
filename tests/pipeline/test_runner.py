@@ -9,7 +9,7 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field, replace
 from datetime import UTC, date, datetime, time, timedelta
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 from urllib.parse import parse_qs, urlsplit
 
 import numpy as np
@@ -34,6 +34,7 @@ from patchpulse.db.engine import make_engine
 from patchpulse.db.migrate import upgrade_to_head
 from patchpulse.export.site import AspectModel
 from patchpulse.ingest.coverage import REREAD, start_of_day
+from patchpulse.ingest.http import SteamHttp
 from patchpulse.ingest.patches import CLASSIFIER_VERSION
 from patchpulse.labeling.taxonomy import ASPECTS
 from patchpulse.models.artifact import record_metrics
@@ -50,9 +51,11 @@ from patchpulse.pipeline.runner import (
     HISTORY_RESERVE_S,
     NIGHT_RESERVE_S,
     NIGHT_SECONDS,
+    REPORTS_RESERVE_S,
     SCORE_RESERVE_S,
     TOPICS_PENDING,
     PipelineError,
+    run_due_reports,
     run_history,
     run_nightly,
     run_score,
@@ -369,6 +372,20 @@ def test_steam_refusing_prices_is_recorded_not_fatal(env: Env) -> None:
     assert result.stages["prices"]["error"].startswith("SteamUnavailableError")
     checks = {(r.check_name, r.severity) for r in env.rows("SELECT * FROM ops.data_quality_result")}
     assert ("prices_unavailable", "warn") in checks
+
+
+def test_a_malformed_post_or_price_costs_a_warning_never_the_night(env: Env) -> None:
+    env.steam.add_news(GAME_A, "901", "Patch 1.2.4", NOW - timedelta(days=1))
+    env.steam.news[GAME_A][-1]["title"] = None
+    env.steam.prices[GAME_A] = {"currency": "USD", "initial": 3999, "discount_percent": 0}
+
+    result = env.run(dbt=ok_dbt, export=stub_export)
+
+    assert result.status == "succeeded"
+    assert result.stages["prices"]["failed"] == [GAME_A]
+    assert [r.gid for r in env.rows("SELECT gid FROM raw.steam_news")] == ["900"]
+    checks = {(r.check_name, r.severity) for r in env.rows("SELECT * FROM ops.data_quality_result")}
+    assert {("invalid_news", "warn"), ("price_unavailable", "warn")} <= checks
 
 
 def test_publisher_hears_the_outcome_of_every_run(env: Env) -> None:
@@ -823,6 +840,31 @@ def test_index_stage_gets_its_budget_within_the_night(
     assert index.deadlines == [deadline]
 
 
+def test_the_index_leaves_the_reports_their_time(env: Env, tmp_path: Path) -> None:
+    # A new list of topics left the index 990,000 reviews behind (Dec 2026): it would have taken
+    # every night's last minutes, and the reports none.
+    settings = with_gemini(with_qdrant(env.settings, tmp_path), reports_budget_minutes=3)
+    late, too_late = FakeIndex([outcome()]), FakeIndex([outcome()])
+
+    def night(index: FakeIndex, later: float) -> Any:
+        return env.run(
+            settings=settings,
+            dbt=ok_dbt,
+            export=stub_export,
+            index=index,
+            bundle=fixture_bundle,
+            reports=FakeReports([tonight()]),
+            clock=LateClock(later),
+        )
+
+    night(late, NIGHT_END - 200)
+    skipped = night(too_late, NIGHT_END - 180)
+
+    assert late.deadlines == [NIGHT_END - 180]
+    assert too_late.deadlines == []
+    assert skipped.stages["index"] == {"skipped": "no time left tonight"}
+
+
 @pytest.mark.parametrize(
     ("update", "reason"),
     [
@@ -1263,6 +1305,44 @@ class FakeReports:
         if isinstance(next_outcome, Exception):
             raise next_outcome
         return next_outcome
+
+
+def reports_only(env: Env, reports: FakeReports, settings: Settings, **changes: Any) -> Any:
+    return run_due_reports(
+        settings,
+        engine=env.engine,
+        steam=cast(SteamHttp, None),  # the agent's, which FakeReports replaces
+        now=NOW,
+        bundle=fixture_bundle,
+        reports=reports,
+        **changes,
+    )
+
+
+def test_a_reports_run_writes_the_due_reports_and_nothing_else(env: Env) -> None:
+    # A new kind of report makes every one due: a night's three minutes write about 25.
+    reports = FakeReports([tonight(due=293, written=250, remaining=43)])
+    settings = with_gemini(env.settings, reports_budget_minutes=3)
+
+    result = reports_only(env, reports, settings, clock=lambda: 0.0)
+
+    assert (result.stages["reports"]["written"], result.stages["reports"]["remaining"]) == (250, 43)
+    assert reports.deadlines == [NIGHT_SECONDS - REPORTS_RESERVE_S]
+    assert (env.steam.requests, env.publisher.calls) == ([], [])
+    (run,) = env.rows("SELECT kind, status FROM ops.pipeline_run")
+    assert tuple(run) == ("reports", "succeeded")
+
+
+def test_a_reports_run_fails_when_it_cant_write(env: Env) -> None:
+    settings = with_gemini(env.settings)
+
+    with pytest.raises(PipelineError, match="RuntimeError: boom"):
+        reports_only(env, FakeReports([RuntimeError("boom")]), settings)
+    with pytest.raises(SettingsError, match="PP_GEMINI_API_KEY"):
+        reports_only(env, FakeReports([]), env.settings)
+
+    (run,) = env.rows("SELECT kind, status FROM ops.pipeline_run")
+    assert tuple(run) == ("reports", "failed")
 
 
 def test_bundle_and_reports_run_after_effects(env: Env) -> None:

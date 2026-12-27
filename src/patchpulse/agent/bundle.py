@@ -112,6 +112,8 @@ class GameData:
     estimates: tuple[StoredEstimate, ...]
     mentions: tuple[MentionRow, ...] = ()  # none in a bundle built before they were counted
     events: tuple[GameEvent, ...] = ()  # what else happened, from the studio's own posts
+    # The last day whose reviews are all in; None in a bundle built before it was recorded.
+    full_through: date | None = None
 
 
 @dataclass(frozen=True)
@@ -219,6 +221,9 @@ def _game(g: dict[str, Any]) -> GameData:
             )
             for e in g.get("events", [])
         ),
+        full_through=(
+            None if g.get("full_through") is None else date.fromisoformat(g["full_through"])
+        ),
     )
 
 
@@ -243,6 +248,12 @@ def _key(day: date) -> int:
     return day.year * 10_000 + day.month * 100 + day.day
 
 
+def last_full_day(covered_to: datetime | None) -> date | None:
+    """The last day a game's reviews are all in, from when they were last fetched: yesterday, or
+    earlier for a game Steam refused tonight, whose last days hold some of their reviews or none."""
+    return None if covered_to is None else covered_to.date() - timedelta(days=1)
+
+
 def build_bundle(
     connection: Connection,
     *,
@@ -250,9 +261,20 @@ def build_bundle(
     today: date,
     causal_config_path: Path = CAUSAL_CONFIG_PATH,
 ) -> Bundle:
-    """The bundle for the night `run_id`: the tracked games' marts up to yesterday, their patches
-    and the latest row of every stored estimate key, with config/causal.yaml."""
-    through = {"last": _key(today - timedelta(days=1))}
+    """The bundle for the night `run_id`: the tracked games' marts up to yesterday (each game's
+    up to its last full day), their patches and the latest row of every stored estimate key, with
+    config/causal.yaml."""
+    yesterday = today - timedelta(days=1)
+    through = {"last": _key(yesterday)}
+    full = {
+        int(r.appid): last_full_day(r.covered_to)
+        for r in connection.execute(text("SELECT appid, covered_to FROM ops.ingest_state")).all()
+    }
+
+    def is_full(appid: int, day: date) -> bool:
+        last = full.get(appid)
+        return day <= (yesterday if last is None else last)
+
     games = {
         int(r.appid): (str(r.name), str(r.genres))
         for r in connection.execute(
@@ -283,7 +305,7 @@ def build_bundle(
     days: dict[int, list[DayRow]] = {}
     for appid, rows in with_today.items():
         filled = fill_one_day_gaps({d.date: d.discount for d in rows})
-        days[appid] = [replace(d, discount=filled[d.date]) for d in rows if d.date < today]
+        days[appid] = [replace(d, discount=filled[d.date]) for d in rows if is_full(appid, d.date)]
     aspects: dict[int, list[AspectRow]] = {a: [] for a in games}
     for r in connection.execute(
         text(
@@ -294,7 +316,7 @@ def build_bundle(
         ),
         through,
     ).all():
-        if int(r.game_key) not in aspects:
+        if int(r.game_key) not in aspects or not is_full(int(r.game_key), _day(r.date_key)):
             continue
         counts = [(str(r.aspect_key), r.n_neg_mentions, r.n_pos_mentions)]
         if r.aspect_key == ASPECTS[0]:  # the day's own count, the same on each of its rows
@@ -313,7 +335,7 @@ def build_bundle(
         ),
         through,
     ).all():
-        if int(r.game_key) in buckets:
+        if int(r.game_key) in buckets and is_full(int(r.game_key), _day(r.date_key)):
             buckets[int(r.game_key)].append(
                 BucketRow(
                     date=_day(r.date_key),
@@ -401,6 +423,7 @@ def build_bundle(
                 ),
                 mentions=tuple(sorted(mentions[appid], key=lambda m: m.date)),
                 events=events.get(appid, ()),
+                full_through=full.get(appid),
             )
             for appid, (name, genres) in sorted(games.items())
         ),

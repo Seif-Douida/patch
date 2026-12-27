@@ -137,6 +137,19 @@ def test_price_failure_is_recorded_not_raised() -> None:
     assert fetched.snapshots[1091500] is not None
 
 
+def test_a_price_steam_sends_malformed_is_that_games_failure_only() -> None:
+    def response(request: httpx2.Request) -> dict[str, Any]:
+        body = price_response(request)
+        del body["1091500"]["data"]["price_overview"]["final"]
+        return body
+
+    fetched = fetch_prices(http_for(Recorder(response)), [1091500, 1091501])
+
+    assert fetched.snapshots[1091500] is None
+    assert fetched.failed == fetched.malformed == frozenset({1091500})
+    assert fetched.snapshots[1091501] is not None
+
+
 def test_free_game_has_no_price_but_is_not_a_failure() -> None:
     fetched = fetch_prices(http_for(Recorder(price_response)), [999])
 

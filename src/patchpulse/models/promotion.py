@@ -11,7 +11,7 @@ The challenger and the champion are compared on the same reviews:
   trained on by neither, no more than `holdout_drop` lower;
 - **reviews_per_second:** at least `min_reviews_per_second` on one thread;
 - **test_scores_recorded:** its test-set scores are in its model.json, whatever they are;
-- **reference_agreement:** the current labeller has recent-holdout labels to anchor its weekly
+- **reference_agreement:** the current labeller has labels on held-out reviews to anchor its weekly
   agreement line on (ADR-025).
 
 Macro-F1 on teacher labels is over the aspects the teacher labeled at least once (Task 6's
@@ -164,14 +164,14 @@ def decide_promotion(
     return Decision(promote=all(check.passed for check in checks), checks=checks)
 
 
-def reference_check(agreement: float, labeller: str) -> Check:
+def reference_check(agreement: float, labeller: str, reviews: int) -> Check:
     """ADR-025: a promoted challenger's reference anchors the weekly agreement line, measured on
-    the current labeller's recent-holdout rows. With none of them there is no anchor (its 0 would
-    switch the agreement alert off), so the challenger is not promoted."""
+    the current labeller's `reviews` held-out labels. With none of them there is no anchor (its 0
+    would switch the agreement alert off), so the challenger is not promoted."""
     if np.isnan(agreement):
-        detail = f"no recent holdout labels from {labeller}"
+        detail = f"no held-out labels from {labeller}"
         return Check("reference_agreement", None, None, None, False, detail)
-    detail = f"on {labeller}'s recent holdout labels"
+    detail = f"on {reviews} held-out labels from {labeller}"
     return Check("reference_agreement", None, agreement, None, True, detail)
 
 

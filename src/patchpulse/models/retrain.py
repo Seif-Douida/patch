@@ -156,10 +156,9 @@ def run_retrain(
     train_seconds = time.perf_counter() - started
     challenger = load_scorer(model_dir)  # through its checksums, as the jobs image will load it
 
-    held_champion, held_challenger = (
-        assessable_macro_f1(data.holdout.labels, _labels(scorer, data.holdout))
-        for scorer in (champion, challenger)
-    )
+    held_labels = _labels(challenger, data.holdout)
+    held_champion = assessable_macro_f1(data.holdout.labels, _labels(champion, data.holdout))
+    held_challenger = assessable_macro_f1(data.holdout.labels, held_labels)
     speed = reviews_per_second(challenger, data.train.texts)
     recent = PairedSet(
         y_true=data.recent.labels,
@@ -167,12 +166,18 @@ def run_retrain(
         challenger=_labels(challenger, data.recent),
         languages=data.languages["recent"],
     )
-    # The reference's agreement is measured on the current labeller's rows only, so the weekly line
-    # it anchors compares one labeller with itself (ADR-025); the promotion uses every row, but a
-    # challenger with none of the labeller's rows has no reference and is not promoted.
+    # The reference's agreement is measured on every review the current labeller labelled that the
+    # challenger never trained on: one labeller compared with itself (ADR-025), on thousands of
+    # reviews. The recent ones alone are a few dozen, and an alert line drawn from 44 of them raised
+    # a false alarm (issue #60, Dec 2026). With none of the labeller's rows a challenger has no
+    # reference and is not promoted.
     labeller = current_labeller(load_model_config())
+    held_out_by = [*data.recent_labellers, *data.holdout_labellers]
     agreement = labeller_agreement(
-        recent.y_true, recent.challenger, data.recent_labellers, labeller
+        np.vstack([recent.y_true, data.holdout.labels]),
+        np.vstack([recent.challenger, held_labels]),
+        held_out_by,
+        labeller,
     )
     decision = decide_promotion(
         recent,
@@ -182,7 +187,9 @@ def run_retrain(
         rule=rule,
     )
     decision = with_check(decision, recorded_check(len(data.test.ids)))
-    decision = with_check(decision, reference_check(agreement, labeller))
+    decision = with_check(
+        decision, reference_check(agreement, labeller, held_out_by.count(labeller))
+    )
     test_champion, test_challenger = _test_scores(champion, data), _test_scores(challenger, data)
     if test_challenger is not None:
         # Into its model.json before it is registered: its pin covers them.
@@ -215,8 +222,8 @@ def run_retrain(
         probs=probs,
         thresholds=np.asarray(challenger.artifact.cuts()),
         ids=[data.train.ids[i] for i in ordinary],
-        # The weekly agreement is the spot-check teacher's on new reviews; the recent holdout is
-        # the same teacher on held-out ones. 0 when there is none: reference_check then fails.
+        # The weekly agreement is the spot-check teacher's on new reviews; this one is the same
+        # teacher's on held-out ones. 0 when there is none: reference_check then fails.
         holdout_agreement=0.0 if np.isnan(agreement) else agreement,
         teacher_model=labeller,
     )

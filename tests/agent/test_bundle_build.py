@@ -4,7 +4,7 @@ Two tracked games and a comparison game: reviews over three days and today, aspe
 patches in one bundle and an event post, price snapshots every other day, and estimates stored over
 two runs. The bundle must hold the marts' rows up to yesterday (a day between two equal prices
 takes theirs) and the latest estimate of each key, for the tracked games only, and never a review's
-text.
+text. Steam refused the second game's last fetches: its days stop before the last one that worked.
 """
 
 from __future__ import annotations
@@ -30,6 +30,7 @@ from patchpulse.db import tables
 from patchpulse.db.engine import make_engine
 from patchpulse.db.migrate import upgrade_to_head
 from patchpulse.db.provision import WRITER_USER, provision_writer
+from patchpulse.ingest.coverage import Coverage
 from patchpulse.ingest.events import Event, EventKind
 from patchpulse.ingest.games import Game, Role
 from patchpulse.ingest.load import (
@@ -39,6 +40,7 @@ from patchpulse.ingest.load import (
     upsert_news,
     upsert_prices,
     upsert_reviews,
+    write_coverage,
 )
 from patchpulse.ingest.models import NewsItem, PriceSnapshot, ReviewRecord
 from patchpulse.ingest.patches import classify
@@ -97,7 +99,11 @@ REVIEWS = [
     review(5, GAME_A, DAY3, voted_up=False, minutes=13000),
     review(6, GAME_A, TODAY, voted_up=False, minutes=60),  # today: not in the bundle
     review(7, GAME_B, DAY2, voted_up=True, minutes=400),
+    review(8, GAME_B, DAY3, voted_up=False, minutes=400),  # its day was never fetched to the end
 ]
+# When each game's reviews were last fetched, and its last full day.
+FETCHED = {GAME_A: TODAY, GAME_B: DAY3}
+FULL = {GAME_A: (TODAY - timedelta(days=1)).date(), GAME_B: DAY2.date()}
 
 
 def score(rid: int, created: datetime, positives: set[str]) -> dict[str, Any]:
@@ -195,6 +201,8 @@ def built(new_database: Callable[[], Settings], tmp_path_factory: pytest.TempPat
         provision_writer(connection, password=WRITER_PASSWORD)
         upsert_games(connection, games, run_id=1)
         upsert_reviews(connection, REVIEWS, run_id=1)
+        for appid, fetched in FETCHED.items():
+            write_coverage(connection, appid, Coverage(DAY1, fetched), run_id=1)
         upsert_news(connection, NEWS, run_id=1)
         upsert_classifications(connection, {i.gid: classify(i) for i in NEWS}, run_id=1)
         # Every other day, as the nightly takes them since 5 Nov 2026: DAY2, three days ago and
@@ -307,6 +315,7 @@ def test_bundle_matches_the_marts(built: Built) -> None:
         (GAME_B, "Cities: Skylines II", "Simulation"),
     ]
     games = {g.appid: g for g in bundle.games}
+    assert {appid: g.full_through for appid, g in games.items()} == FULL
 
     # Through today: today's price fills yesterday, then the bundle stops at yesterday.
     days = by_game(
@@ -326,7 +335,7 @@ def test_bundle_matches_the_marts(built: Built) -> None:
         assert {(d.date, d.positives, d.totals, d.sale, d.discount) for d in game.days} == {
             (day, positives, totals, bool(sale), filled[day])
             for day, positives, totals, sale, _ in days[appid]
-            if day < TODAY.date()
+            if day <= FULL[appid]
         }
     mart_a = {row[0]: row[-1] for row in days[GAME_A]}
     assert [mart_a[day] for day in UNPRICED_DAYS] == [None, None, None]
@@ -356,7 +365,7 @@ def test_bundle_matches_the_marts(built: Built) -> None:
             (a.date, a.aspect, a.neg_mentions, a.neg_scored, a.pos_mentions, a.pos_scored)
             for a in game.aspects
             if a.aspect != NO_REASON
-        } == {(day_of(key), *rest) for key, *rest in aspects[appid]}
+        } == {(day_of(key), *rest) for key, *rest in aspects[appid] if day_of(key) <= FULL[appid]}
     performance = next(
         a for a in games[GAME_A].aspects if (a.date, a.aspect) == (DAY1.date(), "performance")
     )
@@ -381,8 +390,9 @@ def test_bundle_matches_the_marts(built: Built) -> None:
     )
     for appid, game in games.items():
         assert {(b.date, b.bucket, b.positives, b.totals) for b in game.buckets} == {
-            (day_of(key), *rest) for key, *rest in buckets[appid]
+            (day_of(key), *rest) for key, *rest in buckets[appid] if day_of(key) <= FULL[appid]
         }
+    assert {b.date for b in games[GAME_B].buckets} == {DAY2.date()}  # review 8 waits
     day1 = {
         b.bucket: (b.positives, b.totals) for b in games[GAME_A].buckets if b.date == DAY1.date()
     }

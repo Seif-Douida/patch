@@ -180,6 +180,9 @@ def test_container_apps_scale_to_zero_with_capped_size(resources: list[dict[str,
         template = app["properties"]["template"]
         assert literal_number(template["scale"]["minReplicas"]) == 0
         assert literal_number(template["scale"]["maxReplicas"]) <= 1
+        # One revision at a time, of one container: two would run, and be metered, side by side.
+        assert app["properties"]["configuration"]["activeRevisionsMode"] == "Single"
+        assert len(template["containers"]) == 1
         for container in template["containers"]:
             assert literal_number(container["resources"]["cpu"]) <= 0.5
             assert container["resources"]["memory"] == "1Gi"
@@ -194,6 +197,7 @@ def test_jobs_have_capped_size_timeout_and_no_retries(resources: list[dict[str, 
         assert literal_number(config["replicaRetryLimit"]) == 0, job["name"]
         assert literal_number(trigger_config(job)["parallelism"]) == 1, job["name"]
         assert literal_number(trigger_config(job)["replicaCompletionCount"]) == 1, job["name"]
+        assert len(job["properties"]["template"]["containers"]) == 1, job["name"]
         for container in job["properties"]["template"]["containers"]:
             assert literal_number(container["resources"]["cpu"]) <= 1, job["name"]
             assert gibibytes(container["resources"]["memory"]) <= 2, job["name"]

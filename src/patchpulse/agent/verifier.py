@@ -156,10 +156,16 @@ _LABELS = re.compile(
     re.IGNORECASE,
 )
 _NUMBER = re.compile(r"(?<![\w.])(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?")
+# Whole month names with their capital: "40 declined" and "35 may have" aren't dates.
 _EXEMPT_AFTER = re.compile(
     r"\s*-?\s*(?:days?\b|weeks?\b|% (?:range|interval)\b|"
-    r"(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\b)",
+    r"(?-i:Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|June?|July?|Aug(?:ust)?|"
+    r"Sept?(?:ember)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)\b)",
     re.IGNORECASE,
+)
+_YEAR = re.compile(r"(?:19|20)\d\d")
+_COUNTED = re.compile(
+    r"\s*(?:%|percent|points?\b|reviews?\b|players?\b|mentions?\b)", re.IGNORECASE
 )
 
 
@@ -579,9 +585,9 @@ def _stated(text: str) -> list[tuple[float, int]]:
         token = match.group()
         if _EXEMPT_AFTER.match(text, match.end()):
             continue
-        value = float(token.replace(",", ""))
-        if "." not in token and 1990 <= value <= 2100:  # a year
+        if _YEAR.fullmatch(token) and not _COUNTED.match(text, match.end()):
             continue
+        value = float(token.replace(",", ""))
         values.append((value, len(token.partition(".")[2])))
     return values
 
