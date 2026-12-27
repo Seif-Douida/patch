@@ -64,6 +64,7 @@ class RetrainData:
     missing: int  # labeled reviews no longer in SQL, dropped
     teachers: dict[str, int]  # training labels per teacher model
     recent_labellers: list[str]  # each recent row's teacher model, in `recent`'s order
+    holdout_labellers: list[str]  # the same for the held-out training reviews
 
 
 def _read_csv(path: Path) -> list[dict[str, str]]:
@@ -107,6 +108,7 @@ def load_retrain_data(
     labeled = {int(r["review_id"]): parse_aspects(r["aspects"]) for r in rows}
     holdout = sorted(int(r["review_id"]) for r in rows if r["split"] == "holdout")
     train = {i: aspects for i, aspects in labeled.items() if i not in set(holdout)}
+    labelled_by = {int(r["review_id"]): r["model"] for r in rows}
     ordinary = {int(r["review_id"]) for r in rows if r["source"] == RANDOM}
     teachers = Counter(r["model"] for r in rows if r["split"] == "train")
 
@@ -153,4 +155,5 @@ def load_retrain_data(
         missing=len(wanted - set(texts)),
         teachers=dict(sorted(teachers.items())),
         recent_labellers=[recent[i].model for i in splits["recent"][0].ids],
+        holdout_labellers=[labelled_by[i] for i in splits["holdout"][0].ids],
     )

@@ -176,6 +176,20 @@ def test_a_question_the_scope_cant_place_is_refused(
     assert model.steps == ["scope"]  # at most the scope call spent
 
 
+def test_a_patch_outside_the_days_asked_about_is_left_out(tmp_path: Path) -> None:
+    # The model may pair a patch with other days: the answer keeps the days, never another
+    # update's findings beside them.
+    answer = {"appid": GAME, "start": "2026-09-12", "end": "2026-09-18", "patch_id": "p1"}
+    model = Scripted({**ANSWERS, "scope": lambda _: answer})
+
+    report = report_of(
+        World(tmp_path, model).run(ReportRequest.for_question("How were mid-September reviews?"))
+    )
+
+    assert (report.window.start, report.window.end) == (date(2026, 9, 12), date(2026, 9, 18))
+    assert report.bundle_id is None
+
+
 def test_an_empty_or_long_question_is_refused_without_a_model_call(tmp_path: Path) -> None:
     model = Scripted()
     world = World(tmp_path, model)

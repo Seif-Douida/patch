@@ -111,6 +111,7 @@ def test_training_joins_the_committed_labels_and_the_spotchecks(
     assert data.ordinary.tolist() == [True, False, *[True] * len(spot_train)]
     assert data.teachers == {TEACHER: 2 + len(spot_train)}
     assert data.holdout.ids == [3]
+    assert data.holdout_labellers == [TEACHER]
     assert data.holdout.labels[0, ASPECTS.index("content")]
 
 

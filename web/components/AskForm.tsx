@@ -111,7 +111,10 @@ export function AskForm({
     }
   }
 
-  const status = busy ? WORKING : message;
+  // The status is what a screen reader hears: the wait, then that the answer has come.
+  const status = busy ? WORKING : answer ? "The answer is below." : message;
+  const heardOnly = busy || answer !== null;
+  const answered = games.find((game) => game.appid === answer?.report.appid)?.name;
 
   return (
     <div className="ask">
@@ -185,15 +188,17 @@ export function AskForm({
           a minute.
         </p>
       )}
-      {/* While busy it speaks to screen readers only: the wait below shows the same to the eye. */}
-      <p className={busy ? "ask-status visually-hidden" : "ask-status"} role="status">
+      {/* The wait and the answer show the same to the eye. */}
+      <p className={heardOnly ? "ask-status visually-hidden" : "ask-status"} role="status">
         {status}
       </p>
       {busy && <AskWait />}
 
       {answer && (
         <section className="ask-answer" aria-label="Answer">
-          <p className="ask-asked">{answer.question}</p>
+          <p className="ask-asked">
+            {answered ? `About ${answered}: ${answer.question}` : answer.question}
+          </p>
           <ReportView report={answer.report} />
         </section>
       )}

@@ -183,6 +183,21 @@ describe("AskForm", () => {
     });
   });
 
+  it("the_answer_names_its_game_and_is_announced", async () => {
+    const { fetcher } = api({});
+    render(<AskForm games={GAMES} apiUrl={API} fetcher={fetcher} />);
+    ask("Did the latest patch help?");
+    const answer = await screen.findByRole("region", { name: "Answer" });
+
+    // Picking another game for the next question leaves this answer's own.
+    fireEvent.change(screen.getByLabelText("Game"), { target: { value: "900001" } });
+
+    expect(
+      within(answer).getByText("About Example Colony (sample data): Did the latest patch help?"),
+    ).toBeTruthy();
+    expect(screen.getByRole("status").textContent).toBe("The answer is below.");
+  });
+
   it("shows_limits_and_refusals_in_plain_words", async () => {
     const cases: [() => Promise<Response>, string][] = [
       [

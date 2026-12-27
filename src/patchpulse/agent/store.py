@@ -179,10 +179,12 @@ def horizons_of(start: date, others: Collection[date], last_day: date) -> list[i
 
 
 def _candidates(bundle: Bundle) -> list[tuple[str, int, date]]:
-    """(bundle id, horizon, the window's last day) for every horizon a report is due at."""
+    """(bundle id, horizon, the window's last day) for every horizon a report is due at: one whose
+    days are all in, for its own game."""
     found: list[tuple[str, int, date]] = []
-    last_day = max((g.days[-1].date for g in bundle.games if g.days), default=date.min)
+    latest = max((g.days[-1].date for g in bundle.games if g.days), default=date.min)
     for game in bundle.games:
+        last_day = latest if game.full_through is None else game.full_through
         starts: dict[str, date] = {}
         for patch in game.patches:
             if patch.bundle_id is not None:

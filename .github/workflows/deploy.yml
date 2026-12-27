@@ -24,7 +24,15 @@ on:
       - "Dockerfile"
       - "Dockerfile.jobs"
       - ".dockerignore"
+      # What Dockerfile.jobs copies besides the code: the champion's pin and drift reference, the
+      # judge's rubrics, and the labels a retrain reads.
       - "models/champion.yaml"
+      - "models/reference.json"
+      - "evals/judge/rubric.md"
+      - "evals/judge/rubric-decision.md"
+      - "data/gold/v2/sample.csv"
+      - "data/gold/v2/labels_claude.csv"
+      - "data/silver/v2/labels.csv"
       - ".github/workflows/deploy.yml"
   workflow_dispatch:
 
