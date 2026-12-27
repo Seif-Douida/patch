@@ -6,8 +6,10 @@ import { cleanup, fireEvent, render, screen, within } from "@testing-library/rea
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { reviewDays } from "@/lib/level.fixture";
+import { dayName } from "@/lib/levelWords";
 import { addDays } from "@/lib/series";
-import type { AspectModel, AspectSeries, DayPoint } from "@/lib/types";
+import type { AspectModel, AspectSeries, DayPoint, Patch, Verdict } from "@/lib/types";
+import { quietVerdict, sampleVerdict } from "@/lib/verdict.fixture";
 
 // The charts need a browser layout engine (recharts measures its container); these tests are about
 // the page's data, so they only leave a mark here.
@@ -33,9 +35,33 @@ function topics(share: number[]): AspectSeries {
   };
 }
 
-type Data = { series?: DayPoint[]; aspects?: AspectSeries | null; model?: AspectModel | null };
+type Data = {
+  series?: DayPoint[];
+  aspects?: AspectSeries | null;
+  model?: AspectModel | null;
+  updates?: Patch[];
+  verdicts?: Record<string, Verdict>; // in each report's file
+};
 
-function siteData(schema: number, { series = [], aspects = null, model = null }: Data): string {
+function update(date: string, extra: Partial<Patch> = {}): Patch {
+  return {
+    date,
+    title: `Update of ${dayName(date)}`,
+    url: `https://example.com/${date}`,
+    type: "major_update",
+    treatment: true,
+    effect: null,
+    bundle: date,
+    report: null,
+    verdict: null,
+    ...extra,
+  };
+}
+
+function siteData(
+  schema: number,
+  { series = [], aspects = null, model = null, updates = [], verdicts = {} }: Data,
+): string {
   const dir = mkdtempSync(path.join(tmpdir(), "site-data-"));
   const header = {
     schema_version: schema,
@@ -63,10 +89,17 @@ function siteData(schema: number, { series = [], aspects = null, model = null }:
       ...header,
       ...game,
       series,
-      patches: [{ ...post, effect: null, report: null }],
+      patches: [...updates, { ...post, effect: null, report: null }],
       aspects,
     }),
   );
+  mkdirSync(path.join(dir, "reports"));
+  for (const [bundle, verdict] of Object.entries(verdicts)) {
+    writeFileSync(
+      path.join(dir, "reports", `${bundle}.json`),
+      JSON.stringify({ ...header, report: { bundle_id: bundle }, verdict }),
+    );
+  }
   return dir;
 }
 
@@ -121,9 +154,47 @@ describe("GamePage", () => {
       );
       expect(screen.getByText("No reviews in the last 30 days.")).toBeTruthy();
       expect(screen.queryByText(/Negative reviews mention/)).toBeNull();
-      expect(screen.getByRole("heading", { level: 2, name: "What the reviews did after each update" })).toBeTruthy();
+      expect(screen.queryByRole("list", { name: "What happened" })).toBeNull();
+      expect(screen.getByText("See every post")).toBeTruthy();
       cleanup();
     }
+  });
+
+  it("numbers_what_came_out_and_says_when_a_change_started_late", async () => {
+    const fell = sampleVerdict({ start_first: "2026-10-28", start_last: "2026-10-28" });
+    await renderGame(6, {
+      series: FELL,
+      updates: [
+        update("2026-12-08", { verdict: quietVerdict() }),
+        update("2026-10-20", { report: "7001", verdict: fell }),
+      ],
+      verdicts: { "7001": fell },
+    });
+    const rows = within(screen.getByRole("list", { name: "What happened" })).getAllByRole("listitem");
+    expect(rows.map((row) => row.textContent)).toEqual([
+      "1Update of 20 October20 October 2026. Fell from 85% to 65%, starting 8 days after the " +
+        "update.Clear change",
+      "2Steam Awards week23 to 30 November 2026. 95% that week, 45% the week after. Reviews earn " +
+        "a Steam badge then, so most games rise.Not about the game",
+      "3Update of 8 December8 December 2026. Rose from 62% to 63%.No clear change",
+    ]);
+    expect(screen.getByText("See all 2 updates")).toBeTruthy();
+  });
+
+  it("a_report_written_before_the_verdicts_gives_no_start", async () => {
+    const dir = siteData(6, {
+      series: FELL,
+      updates: [update("2026-10-20", { report: "7001", verdict: sampleVerdict() })],
+    });
+    writeFileSync(
+      path.join(dir, "reports", "7001.json"),
+      JSON.stringify({ schema_version: 6, report: { bundle_id: "7001" } }),
+    );
+    vi.stubEnv("SITE_DATA_DIR", dir);
+    vi.resetModules();
+    const { default: GamePage } = await import("./page");
+    render(await GamePage({ params: Promise.resolve({ appid: "900001" }) }));
+    expect(screen.getByText("20 October 2026. Fell from 85% to 65%.")).toBeTruthy();
   });
 
   it("the_proof_is_one_click_away", async () => {
@@ -149,18 +220,21 @@ describe("GamePage", () => {
     expect(tests?.textContent).toBe("How we test our reports");
   });
 
-  it("nothing_above_the_patches_uses_a_method_word", async () => {
-    const { container } = await renderGame(5, {
+  it("nothing_before_a_click_uses_a_method_word", async () => {
+    const days = ["2026-09-05", "2026-09-20", "2026-10-05", "2026-10-20", "2026-11-10"];
+    const { container } = await renderGame(6, {
       series: FELL,
       aspects: topics([20, 56, 70]),
       model: MODEL,
+      updates: days.map((day) => update(day, { verdict: sampleVerdict() })),
     });
+    expect(container.querySelectorAll(".update-rows li")).toHaveLength(5);
     const parts = [...container.querySelectorAll(".answer, .picture, .topics")];
     expect(parts).toHaveLength(3);
     const above = parts
       .map((part) => part.textContent)
       .join(" ");
     expect(above).not.toMatch(/F1|90% range|estimate|interval|caus|patch/i);
-    expect(above.split(/\s+/).length).toBeLessThanOrEqual(150);
+    expect(above.split(/\s+/).length).toBeLessThanOrEqual(300); // site design, rule 3
   });
 });
