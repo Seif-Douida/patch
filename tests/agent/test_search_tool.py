@@ -89,6 +89,72 @@ def test_the_filter_carries_the_game_window_and_data_version() -> None:
     assert call["limit"] == 8
 
 
+def indexed(*topics: list[str]) -> QdrantClient:
+    """A real index in memory: one review per list of topics, all in the game and the window."""
+    client = QdrantClient(":memory:")
+    client.create_collection(
+        "reviews",
+        vectors_config={"dense": models.VectorParams(size=4, distance=models.Distance.COSINE)},
+    )
+    fields = {"appid": GAME, "day": 20260910, "first_seen_run_id": 1, "text": "Mods broke"}
+    client.upsert(
+        "reviews",
+        [
+            models.PointStruct(id=i, vector={"dense": [1.0] * 4}, payload={**fields, "aspects": t})
+            for i, t in enumerate(topics, start=1)
+        ],
+    )
+    return client
+
+
+def by_topic(client: Any, topic: str | None) -> dict[str, Any]:
+    search = ReviewSearch(client, "reviews", FakeEmbedder())
+    tools = Tools(make_bundle(), Trace(), search=search, search_mode="dense")
+    return tools.search_reviews(GAME, "mods", WINDOW, aspect=topic)
+
+
+def test_an_index_still_in_earlier_topics_is_searched_without_the_topic() -> None:
+    """The night of 27 Dec 2026: the site's data had the 15 topics, but the index waited for a
+    night with time left, so a search about mods found nothing."""
+    client = indexed(["performance"], ["gameplay_balance", "content"])
+
+    found = by_topic(client, "mods")
+
+    assert [h["review_id"] for h in found["hits"]] == [1, 2]
+    assert found["aspect_filter"] == "not applied: the index still has an earlier list of topics"
+    assert "aspect_filter" not in by_topic(client, None)
+
+
+def test_an_index_in_todays_topics_is_filtered() -> None:
+    found = by_topic(indexed(["performance"], ["mods", "content"], []), "mods")
+
+    assert [h["review_id"] for h in found["hits"]] == [2]
+    assert "aspect_filter" not in found
+
+
+def test_the_topics_check_asks_the_index_once_and_never_ends_a_run() -> None:
+    client = indexed(["mods"])
+    asked: list[str] = []
+
+    class Counting:
+        def __getattr__(self, name: str) -> Any:
+            if name == "scroll":
+                asked.append(name)
+            return getattr(client, name)
+
+    class Down(Counting):
+        def scroll(self, *_: Any, **__: Any) -> Any:
+            raise ConnectionError("https://secret.invalid is down")
+
+    search = ReviewSearch(Counting(), "reviews", FakeEmbedder())
+    tools = Tools(make_bundle(), Trace(), search=search, search_mode="dense")
+    for topic in ("mods", "content"):
+        tools.search_reviews(GAME, "mods", WINDOW, aspect=topic)
+
+    assert asked == ["scroll"]
+    assert [h["review_id"] for h in by_topic(Down(), "mods")["hits"]] == [1]
+
+
 def test_snippets_are_cut_and_the_trace_keeps_the_full_text() -> None:
     long_text = " ".join(f"word{i}" for i in range(300))  # about 2,000 characters
     client = FakeQdrant([(11, 0.5, long_text), (12, 0.3333333, "Short and fine")])

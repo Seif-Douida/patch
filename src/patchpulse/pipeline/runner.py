@@ -21,6 +21,8 @@ publish.
    everything but the two aspect tables, then stops there with a `topics_pending` warning and an
    alert: the site and the API keep the last complete night. The night after the last of them is
    scored rebuilds both tables (dbt's `rebuild_aspects`) and goes on as usual.
+   The teacher's spot-check (Phase 7, design D3) starts here and runs beside step 7: it mostly
+   waits for the labeller, within PP_SPOTCHECK_BUDGET_MINUTES. A failure is a warning.
 7. dbt build (models and data tests). One that fails on a transient Azure SQL error runs once
    more after DBT_RETRY_WAIT_S. Only if it succeeds is each healthy game's coverage advanced, so
    a failed night leaves no gap: the next one re-reads from the old watermark.
@@ -67,6 +69,7 @@ import logging
 import os
 import time
 from collections.abc import Callable, Iterator, Mapping, Sequence
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from dataclasses import asdict, dataclass, replace
 from datetime import UTC, date, datetime, timedelta
@@ -341,6 +344,16 @@ class _Run:
                     )
         counters["pages"] += 1
         counters["reviews"] += len(page.records)
+
+
+@contextmanager
+def _beside(work: Callable[[], None]) -> Iterator[None]:
+    """Run `work` in a thread while the body runs. Both have ended when this exits, whether the
+    body raised or not, so no stage outlives the run it belongs to."""
+    with ThreadPoolExecutor(max_workers=1, thread_name_prefix="beside") as pool:
+        task = pool.submit(work)
+        yield
+    task.result()
 
 
 def run_nightly(
@@ -633,10 +646,13 @@ def _run_stages(
     with run.stage("score"):
         run.stages["score"] = _score(run, settings, clock)
 
-    with run.stage("spotcheck"):
-        run.stages["spotcheck"] = _spotcheck(run, settings, publisher, spotcheck, now, clock)
+    def check_labels() -> None:
+        with run.stage("spotcheck"):
+            run.stages["spotcheck"] = _spotcheck(run, settings, publisher, spotcheck, now, clock)
 
-    with run.stage("dbt"):
+    # Side by side: one after the other they took 24 of the night's 45 minutes with 15 games, and
+    # the estimates, the index and the reports got no time (run 96, 27 Dec 2026).
+    with _beside(check_labels), run.stage("dbt"):
         waiting, build = _taxonomy_switch(run)
         target_path = target_root / f"run-{run.run_id}"
         result = dbt(build, settings=settings, target_path=target_path)
@@ -650,6 +666,10 @@ def _run_stages(
             run.stages["dbt_retried"] = first
             result = dbt(build, settings=settings, target_path=target_path)
         run.stages["dbt"] = result.counts
+        run.stages["dbt_slowest_s"] = result.slowest
+        if result.slowest:
+            nodes = (f"{node} {seconds:.0f} s" for node, seconds in result.slowest.items())
+            log.info("dbt's slowest: %s", ", ".join(nodes))
         if not result.ok:
             raise PipelineError("dbt build failed: " + " | ".join(result.failures)[:3000])
         if build[-1] == REBUILD_ASPECTS[-1]:

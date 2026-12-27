@@ -1804,7 +1804,7 @@ def test_the_new_stages_run_in_order(env: Env) -> None:
 
     assert result.status == "succeeded"
     order = list(result.stages["durations_s"])
-    names = ["score", "spotcheck", "dbt", "index", "monitor", "reports", "online_eval", "export"]
+    names = ["score", "dbt", "index", "monitor", "reports", "online_eval", "export"]
     assert [order.index(n) for n in names] == sorted(order.index(n) for n in names)
     assert result.stages["spotcheck"] == {
         "drawn": 100,
