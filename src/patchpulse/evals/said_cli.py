@@ -354,7 +354,9 @@ def _score(settings: LabSettings) -> int:
     )
     REPORT_FILE.parent.mkdir(parents=True, exist_ok=True)
     REPORT_FILE.write_text(
-        render(checks, document["sections"], made=document["made"]), encoding="utf-8", newline="\n"
+        render(checks, document["sections"], made=document["made"], read=len(read)),
+        encoding="utf-8",
+        newline="\n",
     )
     _print(checks)
     return 0 if all(c.passed for c in checks) else 1

@@ -52,6 +52,7 @@ from patchpulse.agent.said import (
     writer_prompt,
 )
 from patchpulse.agent.said_live import UnfinishedError, writer
+from patchpulse.agent.verdict import COMPLAINT_PTS
 from patchpulse.agent.verifier import leaks, retrieved_runs
 from patchpulse.evals.verdict_dates import DateCase, Outcome, Replay
 from patchpulse.models.text import clean_text
@@ -600,9 +601,12 @@ def score(
     ]  # fmt: skip
 
 
-def render(checks: Sequence[Check], results: Sequence[Mapping[str, Any]], *, made: str) -> str:
-    """The public report."""
+def render(
+    checks: Sequence[Check], results: Sequence[Mapping[str, Any]], *, made: str, read: int
+) -> str:
+    """The public report. `read`: how many sentences the reader was given, the shown ones first."""
     passed = all(c.passed for c in checks)
+    shows = sum(s["outcome"] in ON_PAGE for r in results for s in r["sentences"])
     lines = [
         "# What players say: the test",
         "",
@@ -616,11 +620,20 @@ def render(checks: Sequence[Check], results: Sequence[Mapping[str, Any]], *, mad
         ),
         "",
         "The pairs and the sentences were read by an AI agent that didn't see the counter's "
-        "answers. No person checked them.",
+        f"answers. It read {min(read, shows)} of the {shows} sentences the page would show. No "
+        "person checked them.",
         "",
         "## What was found in each fall",
         "",
-        "When no complaint grew, the most common ones are shown, and the page says so.",
+        "When no complaint grew, the most common ones are shown, and the page says so. The mark "
+        "for falls counts those too: it was made easier on the day of the test, before any review "
+        "of these games was read (evals/said/marks.yaml); at first only a complaint that grew "
+        "counted.",
+        "",
+        '"Grew" is measured on all reviews, not only the negative ones: at least '
+        f"{COMPLAINT_PTS:.0f} more in every 100 of them must make it, as in the verdict. So when "
+        "few reviews are negative, a complaint can take a bigger part of those and still not count "
+        "as grown.",
         "",
         "| Game | From | Sentence | In 100 negative reviews | Before | Grew |",
         "|---|---|---|---|---|---|",

@@ -367,10 +367,13 @@ def test_a_missing_answer_gives_no_score() -> None:
 
 def test_the_report_says_who_checked_and_what_was_found() -> None:
     text = render(score(RESULTS, [{"shown": 0}], [Pair(1, "a", CRASH, 1, True)], {1: True}, [], {},
-                        MARKS), RESULTS, made="2026-12-27")  # fmt: skip
+                        MARKS), RESULTS, made="2026-12-27", read=0)  # fmt: skip
 
     assert text.startswith("# What players say: the test\n\nFailed, 2026-12-27.")
     assert "No person checked them." in text
+    assert "It read 0 of the 1 sentences the page would show." in text
+    assert "at least 3 more in every 100 of them must make it" in text
+    assert "at first only a complaint that grew counted." in text  # the mark that was made easier
     assert f"| Lantern Hollow | 2026-09-01 | {CRASH} | 50 | 4 | yes |" in text
     assert "1 of 1, 1 with one that grew" in text
 
@@ -426,6 +429,7 @@ def test_pairs_then_score(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> No
     assert main(["said", "score", "--data-dir", str(data)]) == 1  # no quiet fortnight in it
     report = (tmp_path / "report.md").read_text("utf-8")
     assert "| The counter's yes is right | 150 of 150 | at least 85 in 100 | pass |" in report
+    assert "It read 1 of the 1 sentences the page would show." in report
     assert COUNT > READ
 
 
