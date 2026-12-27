@@ -48,6 +48,22 @@ aspects as (
     group by review_id
 ),
 
+-- Each review version's latest score, by the scoring stage's own rule. Every score is read once, in
+-- order: a lookup per review reads the same table page by page, which took 8 to 10 minutes a night
+-- once the table outgrew the database's memory (runs 95 and 96, Dec 2026, by the server's metrics).
+scores as (
+    select
+        sc.recommendation_id,
+        sc.timestamp_updated,
+        sc.model_version,
+        row_number() over (
+            partition by sc.recommendation_id, sc.timestamp_updated
+            order by sc.scored_run_id desc, sc.scored_at desc, sc.model_version desc
+        ) as score_rank
+    from {{ source('raw', 'review_aspect_score') }} as sc
+    where {{ in_current_taxonomy('sc') }}
+),
+
 fields as (
     select
         k.review_id,
@@ -60,21 +76,17 @@ fields as (
         k.first_seen_run_id,
         k.updated_at as [version],
         cast(coalesce(a.aspects, '') as nvarchar(400)) as aspects,
-        -- The latest score's model, by the scoring stage's own rule, so a review scored with no
-        -- positive label still names the model that said so; null while unscored.
+        -- From the scores, not the labels, so a review scored with no positive label still names
+        -- the model that said so; null while unscored.
         cast(s.model_version as nvarchar(64)) as aspect_model_version,
         cast('{{ var("index_rules_version") }}' as nvarchar(8)) as rules_version
     from eligible as k
     left join aspects as a on a.review_id = k.review_id
-    outer apply (
-        select top 1 sc.model_version
-        from {{ source('raw', 'review_aspect_score') }} as sc
-        where
-            sc.recommendation_id = k.review_id
-            and sc.timestamp_updated = k.updated_at
-            and {{ in_current_taxonomy('sc') }}
-        order by sc.scored_run_id desc, sc.scored_at desc, sc.model_version desc
-    ) as s
+    left join scores as s
+        on
+            s.recommendation_id = k.review_id
+            and s.timestamp_updated = k.updated_at
+            and s.score_rank = 1
 )
 
 -- The fingerprint covers every field but the version (null fields count as empty).

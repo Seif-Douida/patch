@@ -9,15 +9,19 @@ must be one of the buckets' lower bounds.
 
 from __future__ import annotations
 
+import logging
 from dataclasses import dataclass
 from datetime import date
+from functools import cached_property
 from pathlib import Path
 from typing import Any, Literal
 
 from pydantic import SecretStr
 
-from patchpulse.labeling.taxonomy import ASPECTS
+from patchpulse.labeling.taxonomy import ASPECTS, V1_ASPECTS
 from patchpulse.retrieval.search import Hit, QueryEmbedder, SearchFilters, search
+
+log = logging.getLogger("patchpulse.agent.search")
 
 SNIPPET_CHARS = 400
 DEFAULT_HITS = 8
@@ -42,6 +46,38 @@ class ReviewSearch:
     client: Any
     collection: str
     embedder: QueryEmbedder
+
+    @cached_property
+    def earlier_topics(self) -> bool:
+        """Whether some review still carries a topic only the earlier list had: the nightly index
+        stage rewrites them within its time, over several nights. Asked once per search opened;
+        an error is raised, and asked again the next time."""
+        # Imported here, as below: the agent's other users don't need the client.
+        from qdrant_client import models
+
+        gone = [topic for topic in V1_ASPECTS if topic not in ASPECTS]
+        found, _ = self.client.scroll(
+            self.collection,
+            scroll_filter=models.Filter(
+                must=[models.FieldCondition(key="aspects", match=models.MatchAny(any=gone))]
+            ),
+            limit=1,
+            with_payload=False,
+        )
+        return bool(found)
+
+
+def index_has_earlier_topics(search: ReviewSearch | None) -> bool:
+    """Whether a search must leave its topic out, since today's topics match few reviews or none;
+    False when it can't be told: the search that follows reports an index that is down."""
+    if search is None:
+        return False
+    try:
+        return search.earlier_topics
+    except Exception as error:
+        # The error's type only: a message can carry the cluster's URL, a secret.
+        log.warning("the index's topics weren't checked (%s)", type(error).__name__)
+        return False
 
 
 def open_pinned_search(

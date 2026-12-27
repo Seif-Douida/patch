@@ -162,6 +162,20 @@ function Claim({ claim }: { claim: ReportClaim }) {
   );
 }
 
+function writerNote({ basic, scope }: PublicReport): string {
+  if (!basic) {
+    return (
+      "A language model wrote these sentences, and a program checked each one against the data " +
+      "before it was shown."
+    );
+  }
+  return scope === "question"
+    ? "No language model answered this question, so it gives the core numbers only. Ask it again " +
+        "in a while."
+    : "No language model answered when this report was due, so it gives the core numbers only. " +
+        "It is written again at the next update.";
+}
+
 /** Each verified claim under its finding, and what the verifier withheld, as counts only. */
 function Claims({ report }: { report: PublicReport }) {
   const { filed, unfiled } = fileClaims(report);
@@ -173,11 +187,7 @@ function Claims({ report }: { report: PublicReport }) {
     <>
       <p className="method-note">
         {cutNote(report)}
-        {report.basic
-          ? "No language model answered when this report was due, so it gives the core numbers " +
-            "only. It is written again at the next update."
-          : "A language model wrote these sentences, and a program checked each one against the " +
-            "data before it was shown."}
+        {writerNote(report)}
       </p>
       {groups.map(({ title, claims }) => (
         <section key={title} className="report-claims">

@@ -23,6 +23,8 @@ publish.
    everything but the two aspect tables, then stops there with a `topics_pending` warning and an
    alert: the site and the API keep the last complete night. The night after the last of them is
    scored rebuilds both tables (dbt's `rebuild_aspects`) and goes on as usual.
+   The teacher's spot-check (Phase 7, design D3) starts here and runs beside step 7: it mostly
+   waits for the labeller, within PP_SPOTCHECK_BUDGET_MINUTES. A failure is a warning.
 7. dbt build (models and data tests). One that fails on a transient Azure SQL error runs once
    more after DBT_RETRY_WAIT_S. Only if it succeeds is each healthy game's coverage advanced, so
    a failed night leaves no gap: the next one re-reads from the old watermark.
@@ -70,8 +72,9 @@ Raw data is committed page by page, so what was fetched is kept even when a late
 `run_history` is the nightly's step 5 alone, for a new game's history: started by hand, back to
 back, between two nights. It spends the job's whole time on Steam and changes nothing on the site.
 `run_score` is step 6 alone, in the same way: a new model scores the whole history in a few runs
-instead of a week of nights. `run_said` is step 12 alone, for the first sections of the falls
-already on the site: a night has room for one or two.
+instead of a week of nights. `run_due_reports` is steps 10 and 11 alone: a new kind of report makes
+every one due, and a night writes about 25. `run_said` is step 12 alone, for the first sections of
+the falls already on the site: a night has room for one or two.
 """
 
 from __future__ import annotations
@@ -80,6 +83,7 @@ import logging
 import os
 import time
 from collections.abc import Callable, Iterator, Mapping, Sequence
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from dataclasses import asdict, dataclass, replace
 from datetime import UTC, date, datetime, timedelta
@@ -161,6 +165,7 @@ BUNDLE_GRACE_S = NIGHT_RESERVE_S - JOB_START_S - LAST_STAGES_S
 # A history run has nothing to do after its download but record it: this covers the job's start
 # (about 90 s before the run's clock) and the last page.
 HISTORY_RESERVE_S = 240
+REPORTS_RESERVE_S = 240  # the same, and the last report
 SCORE_RESERVE_S = 240  # the same, and the last page of scores
 SAID_RESERVE_S = 240
 # dbt meeting a transient Azure SQL error (one a failover or a resume can give) runs once more
@@ -383,6 +388,16 @@ class _Run:
         counters["reviews"] += len(page.records)
 
 
+@contextmanager
+def _beside(work: Callable[[], None]) -> Iterator[None]:
+    """Run `work` in a thread while the body runs. Both have ended when this exits, whether the
+    body raised or not, so no stage outlives the run it belongs to."""
+    with ThreadPoolExecutor(max_workers=1, thread_name_prefix="beside") as pool:
+        task = pool.submit(work)
+        yield
+    task.result()
+
+
 def run_nightly(
     settings: Settings,
     *,
@@ -460,6 +475,40 @@ def run_nightly(
     if run.errors:
         raise PipelineError(f"run {run_id}: {len(run.errors)} game(s) failed: {error_text}")
     return RunResult(run_id, status, run.stages)
+
+
+def run_due_reports(
+    settings: Settings,
+    *,
+    engine: Engine,
+    steam: SteamHttp,
+    now: datetime,
+    clock: Callable[[], float] = time.monotonic,
+    bundle: BundleBuilder | None = None,
+    reports: ReportsStage | None = None,
+) -> RunResult:
+    """Write the reports that are due until the job's time runs out; the next night puts them on
+    the site, and rewrites any that came out basic (Google's free quota is about 1,000 answers a
+    day, two or three a report)."""
+    if settings.gemini_api_key is None:
+        raise SettingsError("the reports need PP_GEMINI_API_KEY: the models that write them")
+    with engine.begin() as connection:
+        run_id = start_run(connection, kind="reports", image_version=os.environ.get("APP_VERSION"))
+    run = _Run(engine, run_id, "", night_end=clock() + NIGHT_SECONDS - REPORTS_RESERVE_S)
+    log.info("reports run %d started", run_id)
+    whole_run = settings.model_copy(update={"reports_budget_minutes": NIGHT_SECONDS // 60})
+    with run.stage("bundle"):
+        built, _, run.stages["bundle"] = _bundle(run, bundle, now, settings, clock)
+    with run.stage("reports"):
+        run.stages["reports"] = _reports(
+            run, whole_run, NoPublisher(), reports, built, steam, clock
+        )
+    error = run.stages["reports"].get("skipped")
+    unrecorded = _finish(run, "failed" if error else "succeeded", error)
+    if error or unrecorded:
+        raise PipelineError(f"reports run {run_id} failed: {error or unrecorded}")
+    log.info("reports run %d succeeded: %d left", run_id, run.stages["reports"]["remaining"])
+    return RunResult(run_id, "succeeded", run.stages)
 
 
 def run_history(
@@ -710,10 +759,13 @@ def _run_stages(
     with run.stage("score"):
         run.stages["score"] = _score(run, settings, clock)
 
-    with run.stage("spotcheck"):
-        run.stages["spotcheck"] = _spotcheck(run, settings, publisher, spotcheck, now, clock)
+    def check_labels() -> None:
+        with run.stage("spotcheck"):
+            run.stages["spotcheck"] = _spotcheck(run, settings, publisher, spotcheck, now, clock)
 
-    with run.stage("dbt"):
+    # Side by side: one after the other they took 24 of the night's 45 minutes with 15 games, and
+    # the estimates, the index and the reports got no time (run 96, 27 Dec 2026).
+    with _beside(check_labels), run.stage("dbt"):
         waiting, build = _taxonomy_switch(run)
         target_path = target_root / f"run-{run.run_id}"
         result = dbt(build, settings=settings, target_path=target_path)
@@ -727,6 +779,10 @@ def _run_stages(
             run.stages["dbt_retried"] = first
             result = dbt(build, settings=settings, target_path=target_path)
         run.stages["dbt"] = result.counts
+        run.stages["dbt_slowest_s"] = result.slowest
+        if result.slowest:
+            nodes = (f"{node} {seconds:.0f} s" for node, seconds in result.slowest.items())
+            log.info("dbt's slowest: %s", ", ".join(nodes))
         if not result.ok:
             raise PipelineError("dbt build failed: " + " | ".join(result.failures)[:3000])
         if build[-1] == REBUILD_ASPECTS[-1]:
@@ -1187,7 +1243,10 @@ def _index(
     if reason:
         log.info("index stage skipped: %s", reason)
         return {"skipped": reason}
-    if clock() >= run.night_end:  # reconciling takes minutes too; Qdrant is fine, so no alert
+    # The reports come next, and with a backlog the index would take all the time that is left.
+    kept = settings.reports_budget_minutes * 60 if settings.gemini_api_key is not None else 0
+    end = run.night_end - kept
+    if clock() >= end:  # reconciling takes minutes too; Qdrant is fine, so no alert
         return _too_late(run, "index_skipped")
     try:
         if index is None:
@@ -1201,7 +1260,7 @@ def _index(
             run_id=run.run_id,
             health_appid=health_appid,
             clock=clock,
-            deadline=run.deadline(settings.index_budget_minutes * 60, clock),
+            deadline=min(run.deadline(settings.index_budget_minutes * 60, clock), end),
         )
     except Exception as error:  # the index lags a night; the site goes on
         detail = scrub_secrets(f"{type(error).__name__}: {error}", settings)
@@ -1302,6 +1361,15 @@ def _store_news(run: _Run, fetched: NewsFetch, counts: dict[str, int]) -> None:
         upsert_classifications(
             connection, {i.gid: classify(i) for i in fetched.items}, run_id=run.run_id
         )
+        if fetched.invalid:
+            record_dq(
+                connection,
+                run_id=run.run_id,
+                check="invalid_news",
+                appid=fetched.raw.appid,
+                severity="warn",
+                detail=f"{fetched.invalid} unusable post(s)",
+            )
     counts["items"] += len(fetched.items)
     run.posts += fetched.items
 
@@ -1343,7 +1411,9 @@ def _store_prices(run: _Run, prices: PriceFetch, now: datetime) -> None:
                 check="price_unavailable",
                 appid=appid,
                 severity="warn",
-                detail="appdetails answered success: false",
+                detail="appdetails sent a price we can't read"
+                if appid in prices.malformed
+                else "appdetails answered success: false",
             )
     run.stages["prices"] = {
         "ok": len(prices.snapshots) - len(prices.failed),

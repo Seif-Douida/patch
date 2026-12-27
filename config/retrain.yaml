@@ -8,7 +8,7 @@
 #   model) is no more than `holdout_drop` lower;
 # - it scores at least `min_reviews_per_second` reviews a second on one thread;
 # - its test-set scores are recorded in its model.json, where the site reads them;
-# - the current labeller has recent-holdout labels to anchor its agreement line on (ADR-025).
+# - the current labeller has labels on held-out reviews to anchor its agreement line on (ADR-025).
 # How well it does on the test set is reported only: deciding on it would make it a tuning set.
 margin: 0.01
 language_drop: 0.02

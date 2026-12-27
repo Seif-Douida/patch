@@ -4,6 +4,9 @@
                      (PP_DB_USER / PP_DB_PASSWORD) and needs PP_WRITER_PASSWORD. Run by pp-migrate.
     nightly          The nightly run, as pp_writer. Run by pp-nightly on its cron with --publish,
                      which sends the site data and the run's outcome to GitHub (ADR-018).
+    reports          Write the reports that are due and nothing else, as pp_writer: every one after
+                     a new kind of report, started by hand like `history`. The next night puts
+                     them on the site.
     history          Download the tracked games' missing review history and nothing else, as
                      pp_writer: a new game's, started by hand on pp-nightly between two nights.
     score            Score reviews with the champion (PP_MODEL_DIR) and nothing else, as pp_writer:
@@ -49,6 +52,7 @@ from patchpulse.pipeline.runner import (
     NoPublisher,
     PipelineError,
     Publisher,
+    run_due_reports,
     run_history,
     run_nightly,
     run_said,
@@ -154,6 +158,23 @@ def _nightly(settings: Settings, export_dir: Path | None, games_file: Path, publ
                 publisher=publisher,
                 target_root=Path(target),
                 games_file=games_file,
+            )
+        except PipelineError as error:
+            log.error("%s", error)
+            return 1
+    return 0
+
+
+def _reports(settings: Settings) -> int:
+    engine = make_engine(settings)
+    connect_with_resume_retry(engine).close()  # wake a paused database first
+    with httpx2.Client() as client:
+        try:
+            run_due_reports(
+                settings,
+                engine=engine,
+                steam=SteamHttp(client, limiter=RateLimiter()),
+                now=datetime.now(UTC).replace(microsecond=0),
             )
         except PipelineError as error:
             log.error("%s", error)
@@ -304,6 +325,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         action="store_true",
         help="publish to the site-data branch and report the outcome on GitHub (Azure)",
     )
+    commands.add_parser("reports", help="write the reports that are due only (pp_writer)")
     missing = commands.add_parser(
         "history", help="download the tracked games' missing history only (pp_writer)"
     )
@@ -352,6 +374,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             return _migrate(settings)
         if args.command == "nightly":
             return _nightly(settings, args.export_dir, args.games_file, args.publish)
+        if args.command == "reports":
+            return _reports(settings)
         if args.command == "history":
             return _history(settings, args.games_file)
         if args.command == "score":

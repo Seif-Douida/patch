@@ -272,6 +272,8 @@ class _Nodes:
             patch = next((p for p in game.patches if p.patch_id == data["patch_id"]), None)
             if patch is None:
                 return Refusal(f"Patch {data['patch_id']} isn't one of {game.name}'s patches.")
+            if not window[0] <= patch.day <= window[1]:
+                patch = None  # the days are what was asked: another update's findings aren't theirs
         start = window[0]
         baseline_start = max(first, first_day_before(start, BASELINE_DAYS))
         horizon = None

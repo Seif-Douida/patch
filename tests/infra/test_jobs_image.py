@@ -59,6 +59,34 @@ def test_deploy_downloads_the_champion_before_building_the_jobs_image() -> None:
     )
 
 
+def test_a_push_that_changes_what_an_image_holds_deploys_it() -> None:
+    # Dec 2026: the reference, the judge's rubrics and the retrain's label files were in the jobs
+    # image but not in the workflow's paths, so a change to them alone waited for another one.
+    paths = deploy()[True]["push"]["paths"]
+    for name in ("Dockerfile", "Dockerfile.jobs"):
+        assert name in paths
+        text = (ROOT / name).read_text(encoding="utf-8")
+        for line in re.findall(r"^COPY (?!--from)(.+)$", text, re.M):
+            for source in line.split()[:-1]:
+                if source == "README.md" or source.startswith("build/"):
+                    continue  # the package's description; what this workflow downloads itself
+                assert source in paths or f"{source}/**" in paths, f"{name}: {source}"
+
+
+def test_the_donor_download_runs_with_only_its_groups() -> None:
+    # 26 Dec: the pipeline's command had come to import packages this workflow didn't install.
+    text = (ROOT / ".github" / "workflows" / "donor-history.yml").read_text(encoding="utf-8")
+    runs = re.findall(r"uv run --no-default-groups ((?:--group \w+ )+)", " ".join(text.split()))
+    assert len(runs) == 3
+    for run in runs:
+        result = run_with_only(
+            set(re.findall(r"--group (\w+)", run)),
+            "from patchpulse.pipeline.cli import main\n"
+            "sys.exit(main(['donor-history', '--help']))\n",
+        )
+        assert result.returncode == 0, result.stderr[-1500:]
+
+
 def test_champion_credentials_reach_the_step_only_through_env() -> None:
     # DagsHub serves a public repo's registered models without a token (checked 2026-10-13), so
     # no DagsHub token reaches a job that installs a hundred packages from PyPI.

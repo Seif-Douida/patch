@@ -288,6 +288,15 @@ describe("ReportView", () => {
     expect(text).not.toContain("A language model wrote these sentences");
   });
 
+  it("a_basic_answer_says_to_ask_again", () => {
+    const basic = report({ basic: true, model_ids: {}, scope: "question" });
+    render(<ReportView report={basic} />);
+    const text = detailsOf("What the numbers and reviews say").textContent;
+    expect(text).toContain("No language model answered this question");
+    expect(text).toContain("Ask it again in a while");
+    expect(text).not.toContain("next update");
+  });
+
   it("the_words_before_a_click_stay_under_300", () => {
     const { container } = render(<ReportView report={report()} verdict={sampleVerdict()} />);
     for (const details of container.querySelectorAll("details")) details.remove();

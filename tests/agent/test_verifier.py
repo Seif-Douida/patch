@@ -200,6 +200,33 @@ def test_a_claims_numbers_must_come_from_its_evidence() -> None:
     assert withheld_rules(checked) == ["V2", "V2", "V2", "V2"]
 
 
+@pytest.mark.parametrize(
+    "invented",
+    [
+        "Of these, 40 declined to say why.",  # read as "40 Dec..."
+        "Players want 25 marked maps fixed.",  # read as "25 Mar..."
+        "About 35 may have stopped playing.",
+        "It rests on 2,015 reviews.",  # read as the year 2015
+        "It rests on 2015 reviews.",
+    ],
+)
+def test_a_number_that_only_looks_like_a_date_is_checked(invented: str) -> None:
+    run = Run()
+    change = performance_change(run)
+
+    assert withheld_rules(run.verify(claim(invented, value=change))) == ["V2"]
+
+
+@pytest.mark.parametrize("dated", ["on 12 May", "on 3 Sept", "in 2025", "in the 2025 season"])
+def test_dates_and_years_are_not_figures(dated: str) -> None:
+    run = Run()
+    change = performance_change(run)
+
+    checked = run.verify(claim(f"Performance mentions changed {dated}.", value=change))
+
+    assert withheld_rules(checked) == []
+
+
 def test_a_claim_stating_a_number_in_words_fails_v2() -> None:
     """A number in words escapes V2's sentence check as it did V6's (night 46, 3 Nov 2026)."""
     run = Run()
