@@ -3,7 +3,7 @@
 Locally those are the compose containers (`docker compose up -d sql qdrant`); in CI they're
 containers on the runner. Each test session works in its own throwaway database, and each Qdrant
 test in its own collections. Without a reachable server the tests skip on a dev machine but fail in
-CI, so the integration suite can never silently not run.
+CI, so the integration suite can never silently not run. `--group 1/4` runs a quarter of them.
 """
 
 from __future__ import annotations
@@ -16,6 +16,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 from dotenv import dotenv_values
+from split import parse_group, split
 from sqlalchemy import Engine, text
 from sqlalchemy.exc import DBAPIError
 
@@ -28,6 +29,24 @@ if TYPE_CHECKING:
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 GOOGLE_API = "generativelanguage.googleapis.com"
+
+
+def pytest_addoption(parser: pytest.Parser) -> None:
+    parser.addoption("--group", help="run one group of the chosen test files, such as 2/4")
+
+
+@pytest.hookimpl(trylast=True)  # after -m has dropped the tests that weren't asked for
+def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item]) -> None:
+    if not (value := config.getoption("--group")):
+        return
+    try:
+        number, total = parse_group(value)
+    except ValueError as error:
+        raise pytest.UsageError(f"--group: {error}") from None
+    files = {item: item.path.relative_to(REPO_ROOT).as_posix() for item in items}
+    mine = split(files.values(), total)[number - 1]
+    config.hook.pytest_deselected(items=[i for i in items if files[i] not in mine])
+    items[:] = [i for i in items if files[i] in mine]
 
 
 @pytest.fixture(autouse=True)

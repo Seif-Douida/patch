@@ -162,6 +162,18 @@ export const DATA_CHECKS: Record<string, DataCheck> = {
     name: "A price missing",
     meaning: "Steam's store gave no price for one game that night",
   },
+  events_skipped: {
+    name: "Other events not read",
+    meaning: "The free weekends and prices the studios announce couldn't be read that night",
+  },
+  mentions_skipped: {
+    name: "Mentions not counted",
+    meaning: "How many reviews mention an update couldn't be counted, so the count waited",
+  },
+  verdicts_skipped: {
+    name: "Verdicts not updated",
+    meaning: "The site kept the verdicts its reports were written with",
+  },
   effects_skipped: {
     name: "Patch estimates not updated",
     meaning: "The patches couldn't be re-estimated that night, so the night before's estimates stayed",
@@ -197,6 +209,10 @@ export const DATA_CHECKS: Record<string, DataCheck> = {
   invalid_review: {
     name: "Unusable reviews",
     meaning: "Some reviews from Steam lacked what PatchPulse needs, so they were left out",
+  },
+  invalid_news: {
+    name: "Unusable posts",
+    meaning: "Some of a studio's posts on Steam lacked what PatchPulse needs, so they were left out",
   },
   topics_pending: {
     name: "Site waited for new topics",
@@ -272,7 +288,7 @@ export const WITHHELD_WORDS: Record<string, string> = {
   V1: "Cited data it hadn't fetched",
   V2: "A number didn't match the data",
   V3: "A quote didn't match the review",
-  V4: 'Said "caused" without an estimate to back it',
+  V4: "Named a cause",
   V5: "Used causal words in a descriptive claim",
   V6: "The summary didn't match the checked claims",
   V7: "Repeated a review's words",

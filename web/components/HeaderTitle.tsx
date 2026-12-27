@@ -11,7 +11,7 @@ import {
 } from "react";
 
 // The header names the game once the page's own title has scrolled away under it (design F1).
-// The game page wraps its title in `WatchedTitle`; the header reads the name with `useHeaderTitle`.
+// A game's pages wrap their title in `WatchedTitle`; the header reads the name with `useHeaderTitle`.
 
 export const BAR_HEIGHT_PX = 56; // the header's height (globals.css .site-header)
 

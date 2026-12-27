@@ -146,7 +146,6 @@ class Scripted:
         step = self.by_prompt[system]
         answers: dict[str, Any] = {
             "gather": {"calls": []},
-            "summary": {"summary": "The positive share in the window is reported below."},
         }
         answer = self.draft(user) if step == "draft" else answers[step]
         return LLMResponse(json.dumps(answer), 900, 120, "STOP")

@@ -6,7 +6,8 @@ a tool result shows how many reviews its figure was computed from (`based_on`, N
 result has no review count, as an estimate's), a claim resting on reviews alone how many support
 it (`supported_by`, None for the others), withheld claims appear as counts by the rule that
 withheld them, and findings keep only their verified claims. The model drafts findings and claims
-(DRAFT_SCHEMA) and never the summary, the confidence or the hypotheses' statuses.
+(DRAFT_SCHEMA) and never the verdict, the summary (the verdict's sentences), the confidence or
+the hypotheses' statuses.
 """
 
 from __future__ import annotations
@@ -17,6 +18,7 @@ from typing import Any, Literal
 from pydantic import BaseModel, ConfigDict, model_validator
 
 from patchpulse.agent.rules import HypothesisResult
+from patchpulse.agent.verdict import Verdict
 
 ClaimType = Literal["descriptive", "comparative", "causal"]
 Hypothesis = Literal["H1", "H2", "H3", "H4", "H5"]
@@ -145,7 +147,8 @@ class Report(_Model):
     data_version: int
     model_ids: dict[str, str]  # step -> the model that answered it
     prompt_version: str
-    summary: str
+    verdict: Verdict | None = None  # None in reports written before ADR-030
+    summary: str  # the verdict's sentences; a model's before ADR-030
     findings: list[Finding]
     hypotheses: list[HypothesisResult]
     claims: list[Claim]  # verified only
@@ -193,6 +196,7 @@ def public_copy(report: Report) -> dict[str, Any]:
         "data_version": report.data_version,
         "model_ids": dict(report.model_ids),
         "prompt_version": report.prompt_version,
+        **({"verdict": report.verdict.model_dump(mode="json")} if report.verdict else {}),
         "summary": report.summary,
         "confidence": report.confidence,
         "basic": report.basic,

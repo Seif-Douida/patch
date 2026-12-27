@@ -38,7 +38,7 @@ from patchpulse.api.settings import ApiSettings
 from patchpulse.config import LabSettings, Settings
 from patchpulse.pipeline.reports import _live_agent
 
-STEPS = ["scope", "core_evidence", "rules", "gather", "draft", "verify", "summarize", "finalize"]
+STEPS = ["scope", "core_evidence", "rules", "gather", "draft", "verify", "finalize"]
 QUESTION = "Why did Helldivers 2 reviews drop after patch 1.1.0?"
 OCTOBER = datetime(2026, 10, 11, 3, 0, tzinfo=UTC)
 
@@ -150,7 +150,7 @@ def test_a_report_trace_has_every_step(tmp_path: Path, capture: Capture) -> None
     generations = [s for s in spans if attribute(s, "observation.type") == "generation"]
     assert [(g.name, g.parent and g.parent.span_id) for g in generations] == [
         (prompt, next(s for s in steps if s.name == step).context.span_id)
-        for prompt, step in (("gather", "gather"), ("draft", "draft"), ("summary", "summarize"))
+        for prompt, step in (("gather", "gather"), ("draft", "draft"))
     ]
     for generation in generations:
         assert attribute(generation, "observation.model.name") == CHAIN[0]

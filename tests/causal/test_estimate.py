@@ -69,8 +69,18 @@ def find(
     return matches[0]
 
 
+def uneven_world() -> EffectInputs:
+    """The world with a number of reviews that varies from day to day, at the same share. With the
+    same number every day the error of the volume and topic estimates is rounding alone, which some
+    processors round to exactly 0: no quiet date is left, and no estimate."""
+    own = world().series[TREATED]
+    extra = np.random.default_rng(8).integers(0, 30, len(own.totals))
+    positives = own.positives + np.round(extra * own.positives / own.totals).astype(np.int64)
+    return world(treated=replace(own, totals=own.totals + extra, positives=positives))
+
+
 def test_a_full_bundle_gets_every_row() -> None:
-    rows = estimate_bundle(BUNDLE, world())
+    rows = estimate_bundle(BUNDLE, uneven_world())
 
     assert_clean(rows)
     # Per horizon: ITS for share, volume, one aspect and established players; synth for share and
@@ -96,6 +106,12 @@ def test_a_full_bundle_gets_every_row() -> None:
     }
 
 
+def test_one_outcome_alone_gives_the_same_rows() -> None:
+    whole = [row for row in estimate_bundle(BUNDLE, world()) if row.outcome == POSITIVE_SHARE]
+
+    assert estimate_bundle(BUNDLE, world(), outcomes={POSITIVE_SHARE}) == whole
+
+
 def test_estimates_handle_odd_series() -> None:
     gaps = steady(TREATED, seed=1, shift=-0.05)
     totals, positives = gaps.totals.copy(), gaps.positives.copy()
@@ -113,7 +129,7 @@ def test_estimates_handle_odd_series() -> None:
 
     launched = steady(TREATED, first=PATCH_DAY - timedelta(days=20), days=40)
     rows = estimate_bundle(BUNDLE, world(treated=launched))
-    assert find(rows, POSITIVE_SHARE, Method.ITS).reason == "pre-period under 28 days with reviews"
+    assert find(rows, POSITIVE_SHARE, Method.ITS).reason == "pre-period under 21 days with reviews"
     assert find(rows, POSITIVE_SHARE, Method.SYNTH).effect is None
 
     from_day_one = steady(TREATED, first=PATCH_DAY, days=40)
@@ -155,6 +171,23 @@ def test_each_flag() -> None:
 
     rows = estimate_bundle(BUNDLE, world(treated=steady(TREATED, per_day=15, seed=1)))
     assert "binned" in find(rows, POSITIVE_SHARE, Method.ITS).flags
+
+
+def test_an_update_shortly_before_flags_a_close_update() -> None:
+    def close(*offsets: int, appid: int = TREATED) -> bool:
+        patches = [Patch("p1", TREATED, PATCH_DAY)]
+        patches += [Patch(f"o{o}", appid, day(o)) for o in offsets]
+        by_game = {a: [p for p in patches if p.appid == a] for a in (TREATED, appid)}
+        return "close_update" in flags_for(BUNDLE, 14, replace(world(), patches=by_game))
+
+    assert not close()
+    assert close(-1)
+    assert close(-13)
+    assert not close(-14)
+    assert not close(3)  # the bundle's own later patches
+    assert not close(-5, appid=DONORS[0])  # another game's
+    # The day of the last patch before counts, not its bundle's first day.
+    assert close(-16, -12)
 
 
 def test_volume_spike_is_a_day_three_sds_above_the_month_before() -> None:
@@ -337,8 +370,57 @@ def test_bundles_to_estimate_skips_unchanged() -> None:
 
 
 def test_volume_rows_are_percent_changes() -> None:
-    rows = estimate_bundle(BUNDLE, world())
+    rows = estimate_bundle(BUNDLE, uneven_world())
 
     volume = find(rows, VOLUME, Method.ITS)
     assert volume.effect is not None
     assert abs(volume.effect) < 15  # volume didn't change in this world
+
+
+def test_an_update_after_an_awards_week_is_flagged() -> None:
+    def flagged(start: date) -> bool:
+        return "after_awards" in flags_for(Bundle(TREATED, start, ("p1",), True), 7, world())
+
+    assert flagged(date(2025, 12, 12))
+    assert not flagged(date(2025, 12, 30))
+    assert not flagged(PATCH_DAY)
+
+
+def test_an_awards_week_isnt_a_volume_spike() -> None:
+    first, days = date(2025, 10, 1), 80
+    totals = np.full(days, 100, dtype=np.int64)
+    for k in range(8):
+        totals[(date(2025, 11, 24) - first).days + k] = 900
+    series = DailySeries(TREATED, first, totals // 2, totals, np.ones(days, dtype=bool))
+    jump = series.totals.copy()
+    jump[series.index_of(date(2025, 12, 7))] = 400
+    jumped = replace(series, totals=jump)
+
+    assert not volume_spike(series, date(2025, 11, 20), 7)  # the week falls in its horizon
+    # Hidden before by the week's own peak in the days before.
+    assert volume_spike(jumped, date(2025, 12, 5), 7)
+
+
+def test_the_fingerprint_covers_the_days_an_awards_week_adds() -> None:
+    # A year before the start plus 28 days lands after the week of 2025: 8 more days are read.
+    start = date(2026, 12, 15)
+    first = date(2025, 10, 1)
+    days = (date(2026, 12, 31) - first).days + 1
+    base = steady(TREATED, first=first, days=days, seed=3)
+    bundle = Bundle(TREATED, start, ("p1",), True)
+
+    def print_of(changed: date | None) -> str:
+        series = base
+        if changed is not None:
+            positives = base.positives.copy()
+            positives[base.index_of(changed)] -= 5
+            series = replace(base, positives=positives)
+        inputs = replace(
+            world(treated=series, patches=[Patch("p1", TREATED, start)]),
+            last_complete_day=date(2026, 12, 31),
+        )
+        return find(estimate_bundle(bundle, inputs), POSITIVE_SHARE, Method.ITS, 7).fingerprint
+
+    earliest = date(2025, 11, 10)  # 28 days outside the week before 16 December 2025
+    assert print_of(earliest) != print_of(None)
+    assert print_of(earliest - timedelta(days=1)) == print_of(None)

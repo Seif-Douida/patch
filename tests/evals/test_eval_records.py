@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 from agent_fixtures import GAME
-from agent_world import ANSWERS, Scripted, World
+from agent_world import Scripted, World
 
 from patchpulse.agent.graph import Refusal, ReportRequest, run_recorded
 from patchpulse.evals.records import StoredCase, load_arm, load_case, save_case
@@ -22,9 +22,8 @@ def runs(tmp_path: Path) -> Path:
 
 
 def test_a_case_round_trips(tmp_path: Path) -> None:
-    model = Scripted({**ANSWERS, "summary": lambda _: {"summary": "Reviews moved 99 points."}})
     record = run_recorded(
-        ReportRequest.for_question(QUESTION, appid=GAME), World(tmp_path, model).deps
+        ReportRequest.for_question(QUESTION, appid=GAME), World(tmp_path, Scripted()).deps
     )
     stored = StoredCase.from_record(
         record, case="c1", arm="main", data_version=52, misses=[], indexed_reviews=1234
@@ -36,7 +35,6 @@ def test_a_case_round_trips(tmp_path: Path) -> None:
 
     assert again.result == record.result
     assert again.draft == record.draft
-    assert again.raw_summary == record.raw_summary == "Reviews moved 99 points."
     assert again.window == record.window
     assert again.hypotheses == record.hypotheses
     assert again.trace.retrieved == record.trace.retrieved
@@ -83,9 +81,8 @@ def test_records_refuse_a_folder_outside_data_local(tmp_path: Path) -> None:
 def test_a_run_that_no_longer_fits_fails_without_its_text(tmp_path: Path) -> None:
     """A later schema change makes old runs fail to load; the error (printed, and in CI's public
     log) names where, never the text (Final review C1)."""
-    model = Scripted({**ANSWERS, "summary": lambda _: {"summary": "SENTINEL-TEXT summary"}})
     record = run_recorded(
-        ReportRequest.for_question(QUESTION, appid=GAME), World(tmp_path, model).deps
+        ReportRequest.for_question(QUESTION, appid=GAME), World(tmp_path, Scripted()).deps
     )
     stored = StoredCase.from_record(
         record, case="c1", arm="main", data_version=52, misses=[], indexed_reviews=None

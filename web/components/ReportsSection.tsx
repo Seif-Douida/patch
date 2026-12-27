@@ -177,12 +177,11 @@ export function ReportsSection({
   return (
     <QuestionSection id="reports" question={QUESTIONS.reports} chip={chip}>
       <p className="section-text">
-        Gemini drafts each patch report from the data. Before it&apos;s published, a verifier
-        re-checks every claim: its numbers against the data, its quotes against the reviews, and
-        any &quot;caused&quot; against the patch&apos;s estimate. A claim that fails is withheld; one
-        that says &quot;caused&quot; where the patch&apos;s estimate doesn&apos;t back it is
-        reworded to drop &quot;caused&quot; instead. So what&apos;s published has passed. An alert
-        opens when fewer than{" "}
+        Fixed rules write each report&apos;s conclusion, and Gemini drafts the rest from the data.
+        Before it&apos;s published, a verifier re-checks every claim: its numbers against the data
+        and its quotes against the reviews. A claim that fails is withheld, and so is one that names
+        a cause, because no report does. So what&apos;s published has passed. An alert opens when
+        fewer than{" "}
         {Math.round(threshold * 100)}% of the claims in the last 10 reports pass, because reports
         then lose too much.
       </p>

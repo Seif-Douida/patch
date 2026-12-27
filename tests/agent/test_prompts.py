@@ -22,14 +22,14 @@ from patchpulse.agent.untrusted import DATA_NOT_INSTRUCTIONS, wrap_patch_notes, 
 
 def test_prompt_version_changes_with_any_prompt_file() -> None:
     texts = prompt_texts()
-    assert set(texts) == set(PROMPT_NAMES) == {"scope", "gather", "draft", "summary"}
+    assert set(texts) == set(PROMPT_NAMES) == {"scope", "gather", "draft"}
     assert version_of(texts) == PROMPT_VERSION
 
     for name in PROMPT_NAMES:
         edited = {**texts, name: texts[name] + " "}
         assert version_of(edited) != PROMPT_VERSION, name
     assert load_prompt("draft").text == texts["draft"]
-    assert load_prompt("draft").version != load_prompt("summary").version
+    assert load_prompt("draft").version != load_prompt("gather").version
 
 
 def test_an_unknown_prompt_is_refused() -> None:
@@ -46,7 +46,7 @@ def fields_of(schema: dict[str, Any]) -> set[str]:
     return names
 
 
-@pytest.mark.parametrize("name", ["scope", "gather", "draft", "summary"])
+@pytest.mark.parametrize("name", ["scope", "gather", "draft"])
 def test_prompts_ask_for_json_matching_the_schemas(name: str) -> None:
     text = load_prompt(name).text
 

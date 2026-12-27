@@ -63,12 +63,15 @@ jobs:
 
   # Integration tests against SQL Server and Qdrant on the runner. These are throwaway containers;
   # CI never connects to Azure SQL (spec §5) or the Qdrant cluster.
-  integration:
+  # In one job they took 15 minutes, so each group runs a share of the files on its own containers
+  # (tests/support/split.py).
+  integration-group:
     runs-on: ubuntu-24.04
-    # 10.6 min on main before Phase 7. Phase 7's first run hit 20 min: 13 runner tests asked Google
-    # for real and waited out its rate limit (fixed; tests/conftest.py now fails any such request).
-    # The durations below keep naming the slowest tests.
-    timeout-minutes: 25
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        group: [1, 2, 3, 4]
     steps:
       - uses: actions/checkout@v7
         with:
@@ -114,7 +117,20 @@ jobs:
           exit 1
 
       - run: uv sync --locked
-      - run: uv run pytest -m "integration or qdrant" --durations=30
+      # The durations keep naming the slowest tests.
+      - run: uv run pytest -m "integration or qdrant" --group ${{ matrix.group }}/${{ strategy.job-total }} --durations=10
+
+  # The check that main requires: green only when every group is. It always runs, because GitHub
+  # counts a skipped check as passed.
+  integration:
+    runs-on: ubuntu-24.04
+    needs: integration-group
+    if: always()
+    timeout-minutes: 5
+    steps:
+      - run: test "$RESULT" = success
+        env:
+          RESULT: ${{ needs.integration-group.result }}
 
   # The dashboard (Task 14). It builds against the invented sample in web/fixtures, never live data.
   web:

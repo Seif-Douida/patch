@@ -1,4 +1,4 @@
-"""Rules-first patch classifier (spec §6.1). Version `rules-v3` (22 Dec 2026).
+"""Rules-first patch classifier (spec §6.1). Version `rules-v4` (26 Dec 2026).
 
 A treatment candidate is a public release of a game update, on its release day. Rules, first
 match wins; only the title, the tags, the feed and the game are read to decide what a post is:
@@ -31,11 +31,15 @@ number after a word is a name ("Economy 2.0", "Photo Mode Challenge 3.0"), and a
 build ("1.2M copies sold", "1.5x rewards", "1.5 million players").
 
 A general "out now" or "Introducing" rule was tried and dropped: on the comparison games it
-marked other games' launches, soundtracks, DLC and merchandise as patches (8 Nov 2026).
+marked other games' launches, soundtracks, DLC and merchandise as patches (8 Nov 2026). Such a
+title still shows beside an update in a report's list of what came out (`launches_content`), which
+is never tested for an effect.
 
-Two studios post before they ship: Battlefield 6's notes come out 1 to 5 days early. For them the
-body is read once a post counts as a patch, for the day it names (`release_day`); a post that names
-none ships on the day it was posted.
+Some posts come out before the update ships. Once a post counts as a patch, its first lines are
+read for the day they give as the release's ("Release Date Monday June 30", "lands tomorrow"):
+`release_day`. Two studios always post early (Battlefield 6's notes come out 1 to 5 days before),
+so for them any day named in the notes counts. A post that gives none ships on the day it was
+posted.
 
 Only `major_update` and `patch` are treatment candidates for the causal analysis. Changing a
 rule or a studio's style changes the version: the nightly reclassifies every stored post once.
@@ -51,7 +55,7 @@ from enum import StrEnum
 
 from patchpulse.ingest.models import NewsItem
 
-CLASSIFIER_VERSION = "rules-v3"
+CLASSIFIER_VERSION = "rules-v4"
 OFFICIAL_FEED = "steam_community_announcements"
 
 
@@ -150,6 +154,18 @@ _NAMED_DAY = re.compile(
     rf"|\b(?P<day_first>\d{{1,2}})(?:st|nd|rd|th)? (?P<month_last>{_MONTH})\b"
 )
 _TOMORROW = re.compile(r"\btomorrow\b", re.IGNORECASE)
+# The words that give a day as the release's own, and how much of a post they are looked for in: a
+# patch's notes name the days of events and of later content further down.
+_SHIPS = re.compile(
+    r"\b(?:releas(?:es|ing)(?: on)?|release date|launch(?:es|ing)(?: on)?|launch date|lands"
+    r"|arriv(?:es|ing)|goes live|rolls out"
+    r"|will (?:be )?(?:releas|launch|arriv|deploy|go live)\w*)\b",
+    re.IGNORECASE,
+)
+_FIRST_LINES = 600
+_THEN = re.compile(r".{0,45}\S*")  # as far after those words as the day can be, in whole words
+_ELSEWHERE = re.compile(r"\b(?:xbox|playstation|ps[45]|consoles?|switch|mac)\b", re.IGNORECASE)
+_MARKUP = re.compile(r"\[/?[^\]\n]{1,80}\]|<[^>]{1,300}>|\{STEAM_CLAN_IMAGE\}\S*|https?://\S+")
 _DAYS = (
     "monday|tuesday|wednesday|thursday|friday|saturday|sunday|january|february|march|april|may"
     "|june|july|august|september|october|november|december"
@@ -205,12 +221,56 @@ def _named_release_day(body: str, posted: date) -> date | None:
     return posted + timedelta(days=1) if _TOMORROW.search(body) else None
 
 
+def _stated_release_day(body: str, posted: date) -> date | None:
+    """The day the first lines give as the release's own, when it is a later one: the soonest, if
+    they give several (a day in UTC and in the studio's time zone, or one for each of two parts)."""
+    lines = " ".join(_MARKUP.sub(" ", body[: 4 * _FIRST_LINES]).split())[:_FIRST_LINES]
+    for match in _SHIPS.finditer(lines):
+        sentence = re.split(r"(?<=[a-z])[.!?]\s", lines[match.end() :], maxsplit=1)[0]
+        near = _THEN.match(sentence)
+        day = None if near is None else _named_release_day(near.group(), posted)
+        if day is not None and near is not None and not _ELSEWHERE.search(near.group()):
+            return day if day > posted else None
+    return None
+
+
 def classify(item: NewsItem) -> Classification:
     result = _classify(item)
-    if result.is_treatment_candidate and item.appid in RELEASE_DAY_GAMES:
-        day = _named_release_day(item.contents, item.published_at.date())
-        return replace(result, release_day=day)
-    return result
+    if not result.is_treatment_candidate:
+        return result
+    early = item.appid in RELEASE_DAY_GAMES
+    find = _named_release_day if early else _stated_release_day
+    return replace(result, release_day=find(item.contents, item.published_at.date()))
+
+
+_LAUNCH = re.compile(
+    r"\b(?:out now|(?:is|are) out|now live|live now|(?:is|are) (?:now )?live|available now"
+    r"|now available|(?:is|are) (?:now )?(?:here|available)|(?:has|have) arrived"
+    r"|launch(?:es)? today|out today)\b",
+    re.IGNORECASE,
+)
+# What a studio also launches and no player would call new content; and its other games.
+_NOT_CONTENT = re.compile(
+    r"\bsales?\b|% off|\bdeals?\b|\bdiscount|\bpromotion|\bmerch|\bplush|\bdisplate|\bvinyl"
+    r"|\bmugs?\b|\bfigur|\bboutique|\bbooks?\b|\bcomics?\b|\bboard game|\bkickstarter"
+    r"|\bmicrotransaction"
+    r"|\bsoundtrack|\bmusic|\btrailer|\bvideo|\bwallpaper|\bartbook|\bdemo\b|\bbeta\b"
+    r"|\btest(?:ing)?\b"
+    r"|\bbenchmark|\bfree (?:trial|weekend)|\btwitch|\bdrops\b|\bstream|\bdiscord|\bsurvey"
+    r"|\bvot(?:e|ing)|\bnominat|\bawards?\b|\bcontest|\bchallenge|\bon steam\b|\bon (?:mac"
+    r"|switch|console)"
+    r"|\bpre-?order|\bwishlist|\breveal|\bblog\b|\bletter\b|\binterview|\breplica|\bprice\b"
+    r"|\btimings?\b|\brelease date|\bschedule|\broadmap|\bicymi\b|\breigns\b",
+    re.IGNORECASE,
+)
+
+
+def launches_content(title: str) -> bool:
+    """Whether an official post's title says that something new for the game is out: a DLC, a
+    season, an event. Only for a list of what came out; such a post isn't a patch."""
+    if _ANNOUNCEMENT.search(title) or _NOT_CONTENT.search(title) or _TEST_BUILD.search(title):
+        return False
+    return _LAUNCH.search(title) is not None
 
 
 def _classify(item: NewsItem) -> Classification:

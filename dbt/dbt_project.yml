@@ -13,7 +13,7 @@ clean-targets: ["target"]
 
 vars:
   # The patch classifier version whose labels feed core.fact_patch.
-  classifier_version: rules-v3
+  classifier_version: rules-v4
   # Aspect taxonomy v2 in its fixed order (patchpulse.labeling.taxonomy.ASPECTS, seeds/aspects.csv):
   # the p_<code> and l_<code> columns of raw.review_aspect_score. The scores given under v1 stay in
   # that table and are never read (macros/aspect_changes.sql).

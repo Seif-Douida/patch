@@ -61,7 +61,7 @@ def scored_run(report_id: str = "p1-7d", trace_id: str | None = "t1") -> ScoredR
     )
     result = result.model_copy(update={"report_id": report_id})
     trace = Trace(calls=[aspects_call(2.0, 1.0)], retrieved={101: SENTINEL_REVIEW})
-    record = RunRecord(result, None, result.hypotheses, None, None, trace, False, trace_id)
+    record = RunRecord(result, None, result.hypotheses, None, trace, False, trace_id)
     return ScoredRun(report_id, record, trace_id)
 
 

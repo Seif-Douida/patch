@@ -4,7 +4,7 @@ Two tracked games and a comparison game: reviews over three days and today, aspe
 patches in one bundle and an event post, price snapshots every other day, and estimates stored over
 two runs. The bundle must hold the marts' rows up to yesterday (a day between two equal prices
 takes theirs) and the latest estimate of each key, for the tracked games only, and never a review's
-text.
+text. Steam refused the second game's last fetches: its days stop before the last one that worked.
 """
 
 from __future__ import annotations
@@ -20,7 +20,7 @@ import pytest
 from pydantic import SecretStr
 from sqlalchemy import Engine, insert, text
 
-from patchpulse.agent.bundle import Bundle, build_bundle, dump_bundle
+from patchpulse.agent.bundle import Bundle, MentionRow, build_bundle, dump_bundle
 from patchpulse.causal.config import CausalConfig, read_causal_config, write_causal_config
 from patchpulse.causal.estimate import EFFECTS_VERSION, Estimate, Method, Sample
 from patchpulse.causal.its import POSITIVE_SHARE, VOLUME, aspect_outcome
@@ -30,18 +30,23 @@ from patchpulse.db import tables
 from patchpulse.db.engine import make_engine
 from patchpulse.db.migrate import upgrade_to_head
 from patchpulse.db.provision import WRITER_USER, provision_writer
+from patchpulse.ingest.coverage import Coverage
+from patchpulse.ingest.events import Event, EventKind
 from patchpulse.ingest.games import Game, Role
 from patchpulse.ingest.load import (
     upsert_classifications,
+    upsert_events,
     upsert_games,
     upsert_news,
     upsert_prices,
     upsert_reviews,
+    write_coverage,
 )
 from patchpulse.ingest.models import NewsItem, PriceSnapshot, ReviewRecord
 from patchpulse.ingest.patches import classify
 from patchpulse.ingest.prices import fill_one_day_gaps
 from patchpulse.labeling.taxonomy import ASPECTS, NO_REASON
+from patchpulse.labeling.update_words import WORDS_VERSION
 from patchpulse.pipeline.dbt import run_dbt
 
 pytestmark = pytest.mark.integration
@@ -94,7 +99,11 @@ REVIEWS = [
     review(5, GAME_A, DAY3, voted_up=False, minutes=13000),
     review(6, GAME_A, TODAY, voted_up=False, minutes=60),  # today: not in the bundle
     review(7, GAME_B, DAY2, voted_up=True, minutes=400),
+    review(8, GAME_B, DAY3, voted_up=False, minutes=400),  # its day was never fetched to the end
 ]
+# When each game's reviews were last fetched, and its last full day.
+FETCHED = {GAME_A: TODAY, GAME_B: DAY3}
+FULL = {GAME_A: (TODAY - timedelta(days=1)).date(), GAME_B: DAY2.date()}
 
 
 def score(rid: int, created: datetime, positives: set[str]) -> dict[str, Any]:
@@ -192,6 +201,8 @@ def built(new_database: Callable[[], Settings], tmp_path_factory: pytest.TempPat
         provision_writer(connection, password=WRITER_PASSWORD)
         upsert_games(connection, games, run_id=1)
         upsert_reviews(connection, REVIEWS, run_id=1)
+        for appid, fetched in FETCHED.items():
+            write_coverage(connection, appid, Coverage(DAY1, fetched), run_id=1)
         upsert_news(connection, NEWS, run_id=1)
         upsert_classifications(connection, {i.gid: classify(i) for i in NEWS}, run_id=1)
         # Every other day, as the nightly takes them since 5 Nov 2026: DAY2, three days ago and
@@ -236,10 +247,31 @@ def built(new_database: Callable[[], Settings], tmp_path_factory: pytest.TempPat
         estimate(7, Method.ITS, 6.5, outcome=aspect_outcome("performance")),
         estimate(7, Method.ITS, 1.5, outcome=aspect_outcome("off_topic")),  # an old taxonomy's
     ]
+    counted = [
+        (GAME_A, DAY1, WORDS_VERSION, (2, 2, 2, 1)),
+        (GAME_A, DAY3, WORDS_VERSION, (1, 1, 0, 0)),
+        (GAME_A, DAY2, "w0", (9, 9, 9, 9)),  # an earlier list of words
+        (GAME_A, TODAY, WORDS_VERSION, (1, 1, 0, 0)),  # today: not in the bundle
+        (DONOR, DAY1, WORDS_VERSION, (1, 0, 0, 0)),
+    ]
+    names = ("negative", "negative_mentions", "positive", "positive_mentions")
     later = [estimate(7, Method.ITS, -2.0, salt="new inputs")]  # supersedes the first ITS row
     with admin.begin() as connection:
         write_estimates(connection, first, run_id=1, computed_at=TODAY - timedelta(days=1))
         write_estimates(connection, later, run_id=2, computed_at=TODAY)
+        connection.execute(
+            insert(tables.update_mentions),
+            [
+                {"appid": appid, "day": day.date(), "words_version": words,
+                 "counted_on": day.date(), "run_id": 2, **dict(zip(names, counts, strict=True))}
+                for appid, day, words, counts in counted
+            ],
+        )  # fmt: skip
+        gid: str = connection.execute(
+            text("SELECT MIN(gid) FROM raw.steam_news WHERE appid = :a"), {"a": GAME_A}
+        ).scalar_one()
+        free = Event(EventKind.FREE_DAYS, DAY1.date(), DAY3.date())
+        upsert_events(connection, {gid: (free,)}, run_id=2)
         bundle = build_bundle(
             connection, run_id=2, today=TODAY.date(), causal_config_path=config_path
         )
@@ -257,6 +289,23 @@ def day_of(key: int) -> date:
     return datetime.strptime(str(key), "%Y%m%d").date()
 
 
+def test_the_bundle_holds_tonights_count_of_mentions(built: Built) -> None:
+    game, other = built.bundle.games
+    assert game.mentions == (
+        MentionRow(DAY1.date(), 2, 2, 2, 1),
+        MentionRow(DAY3.date(), 1, 1, 0, 0),
+    )
+    assert other.mentions == ()
+
+
+def test_the_bundle_holds_what_else_happened(built: Built) -> None:
+    game, other = built.bundle.games
+    (event,) = game.events
+    assert (event.kind, event.first, event.last) == ("free_days", DAY1.date(), DAY3.date())
+    assert event.gid in {p.gid for p in game.patches}
+    assert other.events == ()
+
+
 def test_bundle_matches_the_marts(built: Built) -> None:
     bundle = built.bundle
     yesterday = int((TODAY - timedelta(days=1)).strftime("%Y%m%d"))
@@ -266,6 +315,7 @@ def test_bundle_matches_the_marts(built: Built) -> None:
         (GAME_B, "Cities: Skylines II", "Simulation"),
     ]
     games = {g.appid: g for g in bundle.games}
+    assert {appid: g.full_through for appid, g in games.items()} == FULL
 
     # Through today: today's price fills yesterday, then the bundle stops at yesterday.
     days = by_game(
@@ -285,7 +335,7 @@ def test_bundle_matches_the_marts(built: Built) -> None:
         assert {(d.date, d.positives, d.totals, d.sale, d.discount) for d in game.days} == {
             (day, positives, totals, bool(sale), filled[day])
             for day, positives, totals, sale, _ in days[appid]
-            if day < TODAY.date()
+            if day <= FULL[appid]
         }
     mart_a = {row[0]: row[-1] for row in days[GAME_A]}
     assert [mart_a[day] for day in UNPRICED_DAYS] == [None, None, None]
@@ -315,7 +365,7 @@ def test_bundle_matches_the_marts(built: Built) -> None:
             (a.date, a.aspect, a.neg_mentions, a.neg_scored, a.pos_mentions, a.pos_scored)
             for a in game.aspects
             if a.aspect != NO_REASON
-        } == {(day_of(key), *rest) for key, *rest in aspects[appid]}
+        } == {(day_of(key), *rest) for key, *rest in aspects[appid] if day_of(key) <= FULL[appid]}
     performance = next(
         a for a in games[GAME_A].aspects if (a.date, a.aspect) == (DAY1.date(), "performance")
     )
@@ -340,8 +390,9 @@ def test_bundle_matches_the_marts(built: Built) -> None:
     )
     for appid, game in games.items():
         assert {(b.date, b.bucket, b.positives, b.totals) for b in game.buckets} == {
-            (day_of(key), *rest) for key, *rest in buckets[appid]
+            (day_of(key), *rest) for key, *rest in buckets[appid] if day_of(key) <= FULL[appid]
         }
+    assert {b.date for b in games[GAME_B].buckets} == {DAY2.date()}  # review 8 waits
     day1 = {
         b.bucket: (b.positives, b.totals) for b in games[GAME_A].buckets if b.date == DAY1.date()
     }

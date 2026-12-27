@@ -6,9 +6,10 @@ from __future__ import annotations
 import gzip
 import json
 from dataclasses import asdict, dataclass, replace
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 
 import pytest
+from agent_fixtures import PATCH_DAY, make_bundle
 
 from patchpulse.agent.bundle import (
     BUNDLE_SCHEMA,
@@ -17,12 +18,16 @@ from patchpulse.agent.bundle import (
     Bundle,
     DayRow,
     GameData,
+    MentionRow,
     PatchRow,
     dump_bundle,
+    last_full_day,
     load_bundle,
 )
+from patchpulse.agent.store import reports_due
 from patchpulse.causal.config import CausalConfig
 from patchpulse.causal.store import StoredEstimate
+from patchpulse.ingest.events import EventKind, GameEvent
 
 DAY = date(2026, 10, 1)
 STORED_AT = datetime(2026, 10, 9, 2, 30, tzinfo=UTC)
@@ -101,6 +106,14 @@ def sample_bundle() -> Bundle:
             stored(7, "synth", -2.5),
             stored(14, "synth", None),
         ),
+        mentions=(
+            MentionRow(DAY, negative=28, negative_mentions=9, positive=118, positive_mentions=4),
+        ),
+        events=(
+            GameEvent(EventKind.FREE_DAYS, date(2026, 10, 2), date(2026, 10, 5), "5003"),
+            GameEvent(EventKind.NEW_PRICE, date(2026, 10, 6), None, "5004"),
+        ),
+        full_through=date(2026, 10, 8),
     )
     return Bundle(
         data_version=41,
@@ -131,6 +144,47 @@ def test_bundle_refuses_fields_outside_the_allowlist() -> None:
 
     with pytest.raises(ValueError, match="'text'"):
         dump_bundle(leaky)
+
+
+@pytest.mark.parametrize("added", ["mentions", "events", "full_through"])
+def test_a_bundle_from_before_a_field_still_loads(added: str) -> None:
+    """The API reads the last night's bundle until the next one: a deploy never waits for it."""
+    document = json.loads(gzip.decompress(dump_bundle(sample_bundle())))
+    del document["games"][0][added]
+
+    (game,) = load_bundle(gzip.compress(json.dumps(document).encode())).games
+
+    assert getattr(game, added) == (None if added == "full_through" else ())
+
+
+@pytest.mark.parametrize(
+    ("covered_to", "expected"),
+    [
+        (datetime(2026, 10, 9, 3, 4), date(2026, 10, 8)),  # tonight's reviews: up to yesterday
+        (datetime(2026, 10, 7, 3, 2), date(2026, 10, 6)),  # Steam refused the game tonight
+        (None, None),  # a game whose reviews were never fetched
+    ],
+)
+def test_a_games_last_full_day_is_the_day_before_its_last_fetch(
+    covered_to: datetime | None, expected: date | None
+) -> None:
+    assert last_full_day(covered_to) == expected
+
+
+def test_a_report_waits_for_its_own_games_days() -> None:
+    """Steam refused this game for a night while the other games went on: its last days are
+    missing, so a window that ends in them isn't over yet."""
+    bundle = make_bundle()
+    assert reports_due(bundle, {}) == [("p1", 14), ("p1", 7)]
+
+    def until(day: date) -> Bundle:
+        game, *others = bundle.games
+        return replace(bundle, games=(replace(game, full_through=day), *others))
+
+    last = PATCH_DAY + timedelta(days=13)
+    assert reports_due(until(last), {}) == [("p1", 14), ("p1", 7)]
+    assert reports_due(until(last - timedelta(days=1)), {}) == [("p1", 7)]
+    assert reports_due(until(PATCH_DAY + timedelta(days=5)), {}) == []
 
 
 def test_unknown_bundle_schema_is_refused() -> None:

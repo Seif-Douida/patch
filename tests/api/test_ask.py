@@ -75,7 +75,7 @@ def test_ask_answers_and_caches_by_data_version(tmp_path: Path) -> None:
     assert [c["claim_id"] for c in body["report"]["claims"]] == ["c1"]
     # The same answer, without the count: the second came from the cache, so it wasn't counted.
     assert again.json() == {k: v for k, v in body.items() if not k.startswith("questions_")}
-    assert model.steps == ["scope", "gather", "draft", "summary"]
+    assert model.steps == ["scope", "gather", "draft"]
 
     ask.published.publish(replace(make_bundle(), data_version=53), sample_report("p1", 7))
     ask.clock.now += 301

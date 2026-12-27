@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { askableGames } from "@/lib/ask";
 import type { GameSummary, PublicReport, SiteIndex } from "@/lib/types";
+import { quietVerdict } from "@/lib/verdict.fixture";
 
 import { AskForm } from "./AskForm";
 
@@ -46,6 +47,7 @@ const REPORT: PublicReport = {
   ],
   withheld: {},
   rule_pass_rates: {},
+  verdict: quietVerdict(),
 };
 
 function json(status: number, body: unknown, headers: Record<string, string> = {}): Response {
@@ -170,7 +172,7 @@ describe("AskForm", () => {
     ask("Did the latest patch help?");
 
     const answer = await screen.findByRole("region", { name: "Answer" });
-    expect(within(answer).getByRole("list", { name: "Explanations checked" })).toBeTruthy();
+    expect(within(answer).getByRole("heading", { name: "No clear change" })).toBeTruthy();
     expect(within(answer).getByText(/doubled during the sale/)).toBeTruthy();
     expect(screen.getByText("2 of 3 questions left this hour")).toBeTruthy();
     const post = calls.find((call) => call.url === `${API}/ask`);
@@ -179,6 +181,21 @@ describe("AskForm", () => {
       appid: 900002,
       question: "Did the latest patch help?",
     });
+  });
+
+  it("the_answer_names_its_game_and_is_announced", async () => {
+    const { fetcher } = api({});
+    render(<AskForm games={GAMES} apiUrl={API} fetcher={fetcher} />);
+    ask("Did the latest patch help?");
+    const answer = await screen.findByRole("region", { name: "Answer" });
+
+    // Picking another game for the next question leaves this answer's own.
+    fireEvent.change(screen.getByLabelText("Game"), { target: { value: "900001" } });
+
+    expect(
+      within(answer).getByText("About Example Colony (sample data): Did the latest patch help?"),
+    ).toBeTruthy();
+    expect(screen.getByRole("status").textContent).toBe("The answer is below.");
   });
 
   it("shows_limits_and_refusals_in_plain_words", async () => {

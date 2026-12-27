@@ -1,0 +1,14 @@
+# Dates the verdict rules are checked on, with and without an update (`patchpulse-evals
+# verdict-dates`). Counts per game and day, from public Steam reviews: no text, author or review id.
+#
+# cases.csv         one date per row. Group `update`: a real update. `quiet`, `awards` and `late`: a
+#                   pretend one, so a verdict that credits it is wrong. `hides`: the real update
+#                   left out of a `late` case, which came out 4 to 10 days after the date.
+# updates.csv       the days each game got an update, comparison games included
+# events.csv        free days, new prices and going free to play, from the studios' own Steam posts
+#                   (`gid`: Steam's id of the post). `last`: empty when no last day was given.
+# daily.parquet     reviews, positive ones, and the discount in percent (empty: not recorded)
+# playtime.parquet  the same by hours played when the review was written
+# topics.parquet    reviews scored by the topic model, and how many mention each topic
+# mentions.parquet  negative and positive reviews, and how many mention an update
+words_version: w1

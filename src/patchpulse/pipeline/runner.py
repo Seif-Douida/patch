@@ -5,7 +5,9 @@ publish.
 2. Upsert the games from config/games.yaml.
 3. Per tracked game: reviews in the incremental window (the last 3 days to now); then news for
    every game, comparison games too, classified. A game that fails is recorded and skipped; the
-   others carry on.
+   others carry on. Then the events (ADR-030): free days, going free to play and new prices, read
+   in the tracked games' own posts (pipeline/events.py). A failure is an `events_skipped` warning,
+   and the reports keep what was read before.
 4. Prices for every tracked game, in batches. Then the comparison games' review counts per day
    (Phase 4, design D4): the days after each one's last stored or seeded day through yesterday,
    at most 4 a night. If Steam stops answering, the stage stops with a `counts_stopped` warning
@@ -26,10 +28,15 @@ publish.
 7. dbt build (models and data tests). One that fails on a transient Azure SQL error runs once
    more after DBT_RETRY_WAIT_S. Only if it succeeds is each healthy game's coverage advanced, so
    a failed night leaves no gap: the next one re-reads from the old watermark.
+   Then the mentions (ADR-030): how many reviews of each finished day mention an update, newest days
+   first, for at most MENTIONS_BUDGET_S (pipeline/mentions.py). A failure is a `mentions_skipped`
+   warning: until a day is counted, the reports around it don't say how many mention one.
 8. Effects (Phase 4, design D10): estimate the patch bundles whose window has ended or whose
    inputs changed, newest first, for PP_EFFECTS_BUDGET_MINUTES once its inputs are read
-   (pipeline/effects.py); what's left waits a night. A budget of 0 is an INFO line; any failure
-   is an `effects_skipped` warning, the stored estimates stay as they were, and the night goes on.
+   (pipeline/effects.py); what's left waits a night. A budget of 0, or `names_causes: false` in
+   config/causal.yaml (no report names a cause, so nothing reads an estimate), is an INFO line; any
+   failure is an `effects_skipped` warning, the stored estimates stay as they were, and the night
+   goes on.
 9. Index (Phase 3, design D5): keep the Qdrant collection in step with core.review_index within
    PP_INDEX_BUDGET_MINUTES, reconcile the counts per game and day, and check that a search
    answers (pipeline/indexing.py). No PP_QDRANT_URL or PP_ENCODER_DIR, or a budget of 0, is an
@@ -45,7 +52,9 @@ publish.
     an alert, closed by a night that leaves no basic report shown.
 12. Publish the agent's data to the orphan `agent-data` branch for the API: the bundle and the
     reports each bundle shows. A failure is an `agent_data_skipped` warning.
-13. Export the site JSON and publish it; purge raw payloads older than 30 days; finish the run.
+13. Export the site JSON, with every update's verdict from tonight's bundle (a failure there is a
+    `verdicts_skipped` warning, and the site keeps the verdicts its reports were written with),
+    and publish it; purge raw payloads older than 30 days; finish the run.
 14. Report the outcome to the publisher (in Azure: a GitHub issue on failure, closed by the next
     success). A failure to report is logged and never changes the run's own result. A run that
     can't be recorded in ops.pipeline_run (the database gone for good mid-run) is still reported,
@@ -60,7 +69,8 @@ Raw data is committed page by page, so what was fetched is kept even when a late
 `run_history` is the nightly's step 5 alone, for a new game's history: started by hand, back to
 back, between two nights. It spends the job's whole time on Steam and changes nothing on the site.
 `run_score` is step 6 alone, in the same way: a new model scores the whole history in a few runs
-instead of a week of nights.
+instead of a week of nights. `run_due_reports` is steps 10 and 11 alone: a new kind of report makes
+every one due, and a night writes about 25.
 """
 
 from __future__ import annotations
@@ -101,6 +111,7 @@ from patchpulse.ingest.load import (
     upsert_reviews,
     write_coverage,
 )
+from patchpulse.ingest.models import NewsItem
 from patchpulse.ingest.news import NewsFetch, fetch_news, fetch_news_history
 from patchpulse.ingest.patches import CLASSIFIER_VERSION, classify
 from patchpulse.ingest.prices import PriceFetch, fetch_prices
@@ -111,6 +122,7 @@ from patchpulse.pipeline.taxonomy_switch import scored_in_old_taxonomy_only, swi
 
 if TYPE_CHECKING:
     from patchpulse.agent.bundle import Bundle
+    from patchpulse.agent.verdict import Verdict
     from patchpulse.pipeline.effects import EffectsOutcome
     from patchpulse.pipeline.indexing import IndexOutcome
     from patchpulse.pipeline.reports import ReportsOutcome
@@ -122,6 +134,9 @@ log = logging.getLogger("patchpulse.pipeline")
 NEWS_HISTORY_PAGES = 2
 
 RAW_RETENTION = timedelta(days=30)
+# A night has a few days to count, in seconds. The two years of history, about 3 million reviews,
+# take what this allows each night until they're done.
+MENTIONS_BUDGET_S = 180
 # Days a comparison game's counts may catch up a night: one request a day, so 30 games behind by
 # weeks cost at most 120 requests (~5 minutes at the pipeline's pace) and close the gap in a few
 # nights; a game up to date costs one.
@@ -144,6 +159,7 @@ BUNDLE_GRACE_S = NIGHT_RESERVE_S - JOB_START_S - LAST_STAGES_S
 # A history run has nothing to do after its download but record it: this covers the job's start
 # (about 90 s before the run's clock) and the last page.
 HISTORY_RESERVE_S = 240
+REPORTS_RESERVE_S = 240  # the same, and the last report
 SCORE_RESERVE_S = 240  # the same, and the last page of scores
 # dbt meeting a transient Azure SQL error (one a failover or a resume can give) runs once more
 # after this pause; its adapter retries a failed connection only seconds apart, and not at all
@@ -270,6 +286,7 @@ class Exporter(Protocol):
         data_version: int,
         generated_at: datetime,
         aspect_model: AspectModel | None = None,
+        verdicts: Mapping[str, Verdict] | None = None,
     ) -> dict[str, bytes]: ...
 
 
@@ -290,6 +307,7 @@ class _Run:
         self.night_end = night_end
         self.stages: dict[str, Any] = {"durations_s": {}}
         self.errors: dict[int, str] = {}
+        self.posts: list[NewsItem] = []  # tonight's news, for the events stage
         # Phase 7: the reports written tonight with their run records (for the online evals,
         # never stored), and whether the drift stage opened a new drift issue.
         self.scored: tuple[Any, ...] = ()
@@ -431,6 +449,40 @@ def run_nightly(
     if run.errors:
         raise PipelineError(f"run {run_id}: {len(run.errors)} game(s) failed: {error_text}")
     return RunResult(run_id, status, run.stages)
+
+
+def run_due_reports(
+    settings: Settings,
+    *,
+    engine: Engine,
+    steam: SteamHttp,
+    now: datetime,
+    clock: Callable[[], float] = time.monotonic,
+    bundle: BundleBuilder | None = None,
+    reports: ReportsStage | None = None,
+) -> RunResult:
+    """Write the reports that are due until the job's time runs out; the next night puts them on
+    the site, and rewrites any that came out basic (Google's free quota is about 1,000 answers a
+    day, two or three a report)."""
+    if settings.gemini_api_key is None:
+        raise SettingsError("the reports need PP_GEMINI_API_KEY: the models that write them")
+    with engine.begin() as connection:
+        run_id = start_run(connection, kind="reports", image_version=os.environ.get("APP_VERSION"))
+    run = _Run(engine, run_id, "", night_end=clock() + NIGHT_SECONDS - REPORTS_RESERVE_S)
+    log.info("reports run %d started", run_id)
+    whole_run = settings.model_copy(update={"reports_budget_minutes": NIGHT_SECONDS // 60})
+    with run.stage("bundle"):
+        built, _, run.stages["bundle"] = _bundle(run, bundle, now, settings, clock)
+    with run.stage("reports"):
+        run.stages["reports"] = _reports(
+            run, whole_run, NoPublisher(), reports, built, steam, clock
+        )
+    error = run.stages["reports"].get("skipped")
+    unrecorded = _finish(run, "failed" if error else "succeeded", error)
+    if error or unrecorded:
+        raise PipelineError(f"reports run {run_id} failed: {error or unrecorded}")
+    log.info("reports run %d succeeded: %d left", run_id, run.stages["reports"]["remaining"])
+    return RunResult(run_id, "succeeded", run.stages)
 
 
 def run_history(
@@ -618,6 +670,9 @@ def _run_stages(
                 _news_history(run, steam, game, news)
         run.stages["news"] = news
 
+    with run.stage("events"):
+        run.stages["events"] = _events(run, tracked, settings)
+
     with run.stage("prices"):
         try:
             prices = fetch_prices(steam, [g.appid for g in tracked])
@@ -689,6 +744,9 @@ def _run_stages(
         _purge(run, now)
         return
 
+    with run.stage("mentions"):
+        run.stages["mentions"] = _mentions(run, settings, now, clock)
+
     with run.stage("effects"):
         run.stages["effects"] = _effects(run, settings, effects, now, clock)
 
@@ -714,17 +772,19 @@ def _run_stages(
         run.stages["agent_data"] = _agent_data(run, publisher, agent_bundle, dumped, settings)
 
     with run.stage("export"):
+        verdicts = _verdicts(run, agent_bundle, settings)
         with run.engine.connect() as connection:
             files = export(
                 connection,
                 data_version=run.run_id,
                 generated_at=now,
                 aspect_model=read_aspect_model(settings.model_dir),
+                verdicts=verdicts,
             )
         monitoring = _monitoring_file(run, settings, monitoring_file, now)
         if monitoring is not None:
             files = {**files, MONITORING_FILE: monitoring}
-        run.stages["export"] = {"files": len(files)}
+        run.stages["export"] = {"files": len(files), "verdicts": len(verdicts)}
 
     with run.stage("publish"):
         publisher.publish(files, data_version=run.run_id)
@@ -802,6 +862,40 @@ def _score(run: _Run, settings: Settings, clock: Callable[[], float]) -> dict[st
     return asdict(stats)
 
 
+def _events(run: _Run, tracked: Sequence[Game], settings: Settings) -> dict[str, Any]:
+    """The events stage's record for ops.pipeline_run.stages; never raises."""
+    try:
+        from patchpulse.pipeline.events import read_events
+
+        names = {g.appid: g.name for g in tracked}
+        return dict(read_events(run.engine, posts=run.posts, names=names, run_id=run.run_id))
+    except Exception as error:  # the reports keep what was read before; the site goes on
+        detail = scrub_secrets(f"{type(error).__name__}: {error}", settings)
+        _warn(run, "events_skipped", detail)
+        return {"skipped": detail[:500]}
+
+
+def _mentions(
+    run: _Run, settings: Settings, now: datetime, clock: Callable[[], float]
+) -> dict[str, Any]:
+    """The mentions stage's record for ops.pipeline_run.stages; never raises."""
+    try:
+        from patchpulse.pipeline.mentions import count_mentions
+
+        outcome = count_mentions(
+            run.engine,
+            run_id=run.run_id,
+            today=now.date(),
+            clock=clock,
+            deadline=run.deadline(MENTIONS_BUDGET_S, clock),
+        )
+    except Exception as error:  # those days' verdicts wait a night; the site goes on
+        detail = scrub_secrets(f"{type(error).__name__}: {error}", settings)
+        _warn(run, "mentions_skipped", detail)
+        return {"skipped": detail[:500]}
+    return asdict(outcome)
+
+
 def _effects(
     run: _Run,
     settings: Settings,
@@ -814,14 +908,19 @@ def _effects(
         reason = "turned off (PP_EFFECTS_BUDGET_MINUTES is 0)"
         log.info("effects stage skipped: %s", reason)
         return {"skipped": reason}
-    if clock() >= run.night_end:  # reading its inputs alone takes minutes
-        return _too_late(run, "effects_skipped")
     try:
         if effects is None:
             # Imported here: the stage needs the `causal` group, which an older image may lack.
+            from patchpulse.causal.config import read_causal_config
             from patchpulse.pipeline.effects import run_effects
 
+            if not read_causal_config().names_causes:
+                reason = "reports name no cause (names_causes in config/causal.yaml)"
+                log.info("effects stage skipped: %s", reason)
+                return {"skipped": reason}
             effects = run_effects
+        if clock() >= run.night_end:  # reading its inputs alone takes minutes
+            return _too_late(run, "effects_skipped")
         outcome = effects(
             run.engine,
             run_id=run.run_id,
@@ -998,6 +1097,23 @@ def _agent_data(
     return {"files": len(files), "bytes": sum(len(content) for content in files.values())}
 
 
+def _verdicts(run: _Run, bundle: Bundle | None, settings: Settings) -> dict[str, Verdict]:
+    """Every update's verdict from tonight's bundle; never raises. Without one the site keeps the
+    verdicts its reports were written with."""
+    if bundle is None:
+        return {}
+    try:
+        from patchpulse.agent.store import bundle_verdicts
+
+        began = time.monotonic()
+        verdicts = bundle_verdicts(bundle)
+    except Exception as error:
+        _warn(run, "verdicts_skipped", scrub_secrets(f"{type(error).__name__}: {error}", settings))
+        return {}
+    log.info("verdicts: %d updates (%.1f s)", len(verdicts), time.monotonic() - began)
+    return verdicts
+
+
 def _index(
     run: _Run,
     settings: Settings,
@@ -1018,7 +1134,10 @@ def _index(
     if reason:
         log.info("index stage skipped: %s", reason)
         return {"skipped": reason}
-    if clock() >= run.night_end:  # reconciling takes minutes too; Qdrant is fine, so no alert
+    # The reports come next, and with a backlog the index would take all the time that is left.
+    kept = settings.reports_budget_minutes * 60 if settings.gemini_api_key is not None else 0
+    end = run.night_end - kept
+    if clock() >= end:  # reconciling takes minutes too; Qdrant is fine, so no alert
         return _too_late(run, "index_skipped")
     try:
         if index is None:
@@ -1032,7 +1151,7 @@ def _index(
             run_id=run.run_id,
             health_appid=health_appid,
             clock=clock,
-            deadline=run.deadline(settings.index_budget_minutes * 60, clock),
+            deadline=min(run.deadline(settings.index_budget_minutes * 60, clock), end),
         )
     except Exception as error:  # the index lags a night; the site goes on
         detail = scrub_secrets(f"{type(error).__name__}: {error}", settings)
@@ -1133,7 +1252,17 @@ def _store_news(run: _Run, fetched: NewsFetch, counts: dict[str, int]) -> None:
         upsert_classifications(
             connection, {i.gid: classify(i) for i in fetched.items}, run_id=run.run_id
         )
+        if fetched.invalid:
+            record_dq(
+                connection,
+                run_id=run.run_id,
+                check="invalid_news",
+                appid=fetched.raw.appid,
+                severity="warn",
+                detail=f"{fetched.invalid} unusable post(s)",
+            )
     counts["items"] += len(fetched.items)
+    run.posts += fetched.items
 
 
 def _news_history(run: _Run, steam: SteamHttp, game: Game, counts: dict[str, int]) -> None:
@@ -1173,7 +1302,9 @@ def _store_prices(run: _Run, prices: PriceFetch, now: datetime) -> None:
                 check="price_unavailable",
                 appid=appid,
                 severity="warn",
-                detail="appdetails answered success: false",
+                detail="appdetails sent a price we can't read"
+                if appid in prices.malformed
+                else "appdetails answered success: false",
             )
     run.stages["prices"] = {
         "ok": len(prices.snapshots) - len(prices.failed),

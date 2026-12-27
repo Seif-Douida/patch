@@ -66,7 +66,7 @@ def stored(
 ) -> StoredCase:
     result = make_report(hypotheses(("H1",)), claims=claims, withheld=withheld)
     trace = Trace(calls=[aspects_call(2.0, 1.0)], retrieved={101: LONG, 102: LONG + "late"})
-    record = RunRecord(result, None, result.hypotheses, None, None, trace, False)
+    record = RunRecord(result, None, result.hypotheses, None, trace, False)
     return StoredCase.from_record(
         record, case=case, arm="main", data_version=60, misses=[], indexed_reviews=None
     )
@@ -133,7 +133,7 @@ def test_a_figure_names_the_reports_window_and_baseline() -> None:
     )  # fmt: skip
     result = make_report(hypotheses(("H1",)), claims=(level,))
     window = (date(2026, 3, 1), date(2026, 3, 7))
-    record = RunRecord(result, window, result.hypotheses, None, None,
+    record = RunRecord(result, window, result.hypotheses, None,
                        Trace(calls=[aspects, series]), False)  # fmt: skip
     case = StoredCase.from_record(
         record, case="p0", arm="main", data_version=60, misses=[], indexed_reviews=None

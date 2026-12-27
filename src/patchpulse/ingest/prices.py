@@ -11,6 +11,8 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date, timedelta
 
+from pydantic import ValidationError
+
 from patchpulse.ingest.http import SteamHttp
 from patchpulse.ingest.models import PriceSnapshot, RawPage
 
@@ -23,13 +25,15 @@ PRICE_COUNTRY = "us"
 class PriceFetch:
     raws: list[RawPage]
     snapshots: dict[int, PriceSnapshot | None]  # None: failed, or free with no price
-    failed: frozenset[int]  # Steam answered success: false
+    failed: frozenset[int]  # Steam answered success: false, or a price we can't read
+    malformed: frozenset[int] = frozenset()  # of those, the prices we can't read
 
 
 def fetch_prices(http: SteamHttp, appids: Sequence[int], *, cc: str = PRICE_COUNTRY) -> PriceFetch:
     raws: list[RawPage] = []
     snapshots: dict[int, PriceSnapshot | None] = {}
     failed: set[int] = set()
+    malformed: set[int] = set()
     for offset in range(0, len(appids), PRICE_BATCH_SIZE):
         batch = appids[offset : offset + PRICE_BATCH_SIZE]
         request: dict[str, str | int] = {
@@ -47,8 +51,12 @@ def fetch_prices(http: SteamHttp, appids: Sequence[int], *, cc: str = PRICE_COUN
                 continue
             data = entry.get("data")
             overview = data.get("price_overview") if isinstance(data, dict) else None
-            snapshots[appid] = PriceSnapshot.model_validate(overview) if overview else None
-    return PriceFetch(raws, snapshots, frozenset(failed))
+            try:
+                snapshots[appid] = PriceSnapshot.model_validate(overview) if overview else None
+            except ValidationError:  # one game's gap, never the night's end
+                malformed.add(appid)
+                snapshots[appid] = None
+    return PriceFetch(raws, snapshots, frozenset(failed | malformed), frozenset(malformed))
 
 
 def fill_one_day_gaps(discounts: Mapping[date, int | None]) -> dict[date, int | None]:

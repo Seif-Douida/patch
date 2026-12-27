@@ -62,8 +62,22 @@ def call_id(user: str, tool: str) -> str:
     return found.group(1)
 
 
+def credits_the_patch(user: str) -> dict[str, Any]:
+    if "estimate_patch_effect" not in user:  # no report may name a cause (`names_causes`)
+        quote = {"review_id": 101, "text": "crashes on load"}
+        return {"text": "The patch led to a fall in the positive share.", "review_ids": [101],
+                "quote_spans": [quote]}  # fmt: skip
+    evidence = {
+        "call_id": call_id(user, "estimate_patch_effect"),
+        "json_path": "horizons.7.effect",
+    }
+    return {"text": "The patch led to a 12-point fall in the positive share.", "value": -12.25,
+            "unit": "pp", "evidence": evidence}  # fmt: skip
+
+
 def draft_answer(user: str) -> dict[str, Any]:
-    aspects, estimate = call_id(user, "aspect_breakdown"), call_id(user, "estimate_patch_effect")
+    """Its second claim credits the patch, citing the estimate when the run has one."""
+    aspects, credits = call_id(user, "aspect_breakdown"), credits_the_patch(user)
     assert '<review id="101">' in user
     return {
         "findings": [
@@ -75,9 +89,7 @@ def draft_answer(user: str) -> dict[str, Any]:
              "claim_type": "comparative", "value": performance_change(), "unit": "pp",
              "evidence": {"call_id": aspects,
                           "json_path": "aspects.performance.negative.change"}},
-            {"claim_id": "c2", "text": "The patch led to a 12-point fall in the positive share.",
-             "claim_type": "causal", "value": -12.25, "unit": "pp",
-             "evidence": {"call_id": estimate, "json_path": "horizons.7.effect"}},
+            {"claim_id": "c2", "claim_type": "causal", **credits},
             {"claim_id": "c3", "text": "A negative review reports crashes on load.",
              "claim_type": "descriptive", "review_ids": [101],
              "quote_spans": [{"review_id": 101, "text": "crashes on load"}]},
@@ -89,16 +101,10 @@ def draft_answer(user: str) -> dict[str, Any]:
     }  # fmt: skip
 
 
-def summary_answer(_: str) -> dict[str, Any]:
-    change = performance_change()
-    return {"summary": f"Performance mentions among negative reviews moved {change:.1f} points."}
-
-
 ANSWERS: dict[str, Callable[[str], dict[str, Any]]] = {
     "scope": scope_answer,
     "gather": gather_answer,
     "draft": draft_answer,
-    "summary": summary_answer,
 }
 
 

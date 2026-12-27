@@ -38,7 +38,6 @@ TODAY = date(2026, 10, 11)
 ANSWERS: dict[str, dict[str, Any]] = {
     "gather": {"calls": []},
     "draft": {"findings": [], "claims": []},
-    "summary": {"summary": "Nothing stood out."},
 }
 
 
@@ -129,7 +128,7 @@ def test_backfill_writes_every_due_report_once(migrated_engine: Engine) -> None:
     assert set(reports) == {("p1", 7), ("p1", 14), ("p0", 7), ("p0", 14)}
     assert reports[("p1", 7)].run_id == 40  # never redone
     assert not any(r.basic for r in reports.values())
-    assert model.calls == 9  # gather, draft and summary for each
+    assert model.calls == 6  # gather and draft for each
     assert lines[:-1] == ["2 of 3 reports done"]
     assert lines[-1] == "3 of 3 due reports written."
     (run,) = migrated_engine.connect().execute(
@@ -141,7 +140,7 @@ def test_backfill_writes_every_due_report_once(migrated_engine: Engine) -> None:
     again = backfill(migrated_engine, model, [])
 
     assert again == BackfillOutcome(due=0, written=0, skipped=0, stopped=None)
-    assert model.calls == 9
+    assert model.calls == 6
 
 
 def test_backfill_rewrites_reports_whose_inputs_changed(migrated_engine: Engine) -> None:
@@ -165,8 +164,8 @@ def test_backfill_rewrites_reports_whose_inputs_changed(migrated_engine: Engine)
 def test_backfill_stops_at_the_quota_and_resumes(migrated_engine: Engine) -> None:
     lines: list[str] = []
 
-    # One report's three calls, then the next report's gather: its draft finds the quota spent.
-    first = backfill(migrated_engine, Scripted(budget=4), lines)
+    # One report's two calls, then the next report's gather: its draft finds the quota spent.
+    first = backfill(migrated_engine, Scripted(budget=3), lines)
 
     assert first == BackfillOutcome(
         due=4, written=1, skipped=0, stopped="the day's model quota is used up"

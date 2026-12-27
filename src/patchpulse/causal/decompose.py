@@ -7,7 +7,8 @@ total = composition + within + interaction, exactly:
 - interaction, sum of (w1 - w0)(s1 - s0).
 w is a bucket's share of the reviews and s its positive share, in points. A bucket empty on one
 side takes the other side's share, so its arrival or departure counts as composition only.
-Intervals resample the counts (multinomial buckets, binomial positives), seeded.
+Each part comes with its sampling error (reviews drawn at random: multinomial buckets, binomial
+positives). Real weeks differ by more than that; `ordinary` says by how much.
 """
 
 from __future__ import annotations
@@ -31,74 +32,67 @@ class Decomposition:
     composition: float
     within: float
     interaction: float
-    intervals: dict[str, tuple[float, float]]
+    errors: dict[str, float]  # each part's sampling standard error, in points
     baseline_n: int
     window_n: int
 
 
-def _parts(p0: FloatArray, n0: FloatArray, p1: FloatArray, n1: FloatArray) -> dict[str, FloatArray]:
-    """The four parts, in points, over the last axis (buckets); leading axes are resamples."""
-    w0 = n0 / n0.sum(axis=-1, keepdims=True)
-    w1 = n1 / n1.sum(axis=-1, keepdims=True)
-    raw0 = np.divide(p0, n0, out=np.zeros_like(p0), where=n0 > 0)
-    raw1 = np.divide(p1, n1, out=np.zeros_like(p1), where=n1 > 0)
-    s0 = np.where(n0 > 0, raw0, np.where(n1 > 0, raw1, 0.0))
-    s1 = np.where(n1 > 0, raw1, s0)
-    composition = 100 * ((w1 - w0) * s0).sum(axis=-1)
-    within = 100 * (w0 * (s1 - s0)).sum(axis=-1)
-    interaction = 100 * ((w1 - w0) * (s1 - s0)).sum(axis=-1)
-    return {
-        "total": composition + within + interaction,
-        "composition": composition,
-        "within": within,
-        "interaction": interaction,
-    }
+def _shares(counts: BucketCounts, buckets: list[str]) -> tuple[FloatArray, FloatArray]:
+    """(positive share, reviews) per bucket; the share of an empty bucket is NaN."""
+    positives = np.array([counts.get(b, (0, 0))[0] for b in buckets], dtype=np.float64)
+    totals = np.array([counts.get(b, (0, 0))[1] for b in buckets], dtype=np.float64)
+    shares = np.divide(positives, totals, out=np.full(len(buckets), np.nan), where=totals > 0)
+    return shares, totals
 
 
-def _resample(
-    positives: FloatArray, totals: FloatArray, resamples: int, rng: np.random.Generator
-) -> tuple[FloatArray, FloatArray]:
-    count = int(totals.sum())
-    counts = rng.multinomial(count, totals / count, size=resamples).astype(np.float64)
-    shares = np.divide(positives, totals, out=np.zeros_like(positives), where=totals > 0)
-    drawn = rng.binomial(counts.astype(np.int64), shares).astype(np.float64)
-    return drawn, counts
+def _variance(
+    mix: FloatArray, share: FloatArray, n: float, by_mix: FloatArray, by_share: FloatArray
+) -> float:
+    """The delta-method variance one period brings to a part, from the part's derivatives by the
+    period's mix (multinomial over its `n` reviews) and by its shares (binomial per bucket)."""
+    spread = float(mix @ by_mix**2 - (mix @ by_mix) ** 2) / n
+    seen = mix > 0
+    noise = by_share[seen] ** 2 * share[seen] * (1 - share[seen]) / (mix[seen] * n)
+    return max(0.0, spread) + float(noise.sum())
 
 
-def decompose(
-    baseline: BucketCounts,
-    window: BucketCounts,
-    *,
-    resamples: int = 2000,
-    seed: int = 20261021,
-    level: float = 0.90,
-) -> Decomposition:
+def decompose(baseline: BucketCounts, window: BucketCounts) -> Decomposition:
     buckets = list(BUCKETS) + sorted((set(baseline) | set(window)) - set(BUCKETS))
-    p0 = np.array([baseline.get(b, (0, 0))[0] for b in buckets], dtype=np.float64)
-    n0 = np.array([baseline.get(b, (0, 0))[1] for b in buckets], dtype=np.float64)
-    p1 = np.array([window.get(b, (0, 0))[0] for b in buckets], dtype=np.float64)
-    n1 = np.array([window.get(b, (0, 0))[1] for b in buckets], dtype=np.float64)
+    raw0, n0 = _shares(baseline, buckets)
+    raw1, n1 = _shares(window, buckets)
     if n0.sum() == 0:
         raise ValueError("no reviews in the baseline window")
     if n1.sum() == 0:
         raise ValueError("no reviews in the window")
-    point = _parts(p0, n0, p1, n1)
-    rng = np.random.default_rng(seed)
-    draws = _parts(*_resample(p0, n0, resamples, rng), *_resample(p1, n1, resamples, rng))
-    tail = (1 - level) / 2 * 100
-    intervals = {
-        name: (
-            float(np.percentile(draws[name], tail)),
-            float(np.percentile(draws[name], 100 - tail)),
-        )
-        for name in PARTS
+    w0, w1 = n0 / n0.sum(), n1 / n1.sum()
+    s0 = np.nan_to_num(np.where(n0 > 0, raw0, raw1))
+    s1 = np.where(n1 > 0, np.nan_to_num(raw1), s0)
+    moved, felt = w1 - w0, s1 - s0
+    # Each part's derivatives by the window's mix, the baseline's mix, and their shares.
+    zero = np.zeros(len(buckets))
+    slopes = {
+        "total": (s1, -s0, w1, -w0),
+        "composition": (s0, -s0, zero, moved),
+        "within": (zero, felt, w0, -w0),
+        "interaction": (felt, -felt, moved, -moved),
     }
+    errors = {}
+    for part, (by_w1, by_w0, by_s1, by_s0) in slopes.items():
+        # A bucket empty on one side has the other side's share, so its noise too.
+        on_1 = np.where(n1 > 0, by_s1, 0.0) + np.where(n0 > 0, 0.0, by_s0)
+        on_0 = np.where(n0 > 0, by_s0, 0.0) + np.where(n1 > 0, 0.0, by_s1)
+        variance = _variance(w1, s1, float(n1.sum()), by_w1, on_1)
+        variance += _variance(w0, s0, float(n0.sum()), by_w0, on_0)
+        errors[part] = 100 * float(np.sqrt(variance))
+    composition = 100 * float(moved @ s0)
+    within = 100 * float(w0 @ felt)
+    interaction = 100 * float(moved @ felt)
     return Decomposition(
-        total=float(point["total"]),
-        composition=float(point["composition"]),
-        within=float(point["within"]),
-        interaction=float(point["interaction"]),
-        intervals=intervals,
+        total=composition + within + interaction,
+        composition=composition,
+        within=within,
+        interaction=interaction,
+        errors=errors,
         baseline_n=int(n0.sum()),
         window_n=int(n1.sum()),
     )

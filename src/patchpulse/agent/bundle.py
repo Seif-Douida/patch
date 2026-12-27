@@ -25,8 +25,11 @@ from patchpulse.causal import bundles as patch_bundles
 from patchpulse.causal.config import CAUSAL_CONFIG_PATH, CausalConfig, read_causal_config
 from patchpulse.causal.its import POSITIVE_SHARE, VOLUME, aspect_outcome
 from patchpulse.causal.store import StoredEstimate, all_latest_estimates
+from patchpulse.ingest.events import EventKind, GameEvent
+from patchpulse.ingest.load import stored_events
 from patchpulse.ingest.prices import fill_one_day_gaps
 from patchpulse.labeling.taxonomy import ASPECTS, NO_REASON
+from patchpulse.labeling.update_words import WORDS_VERSION
 
 BUNDLE_SCHEMA = 1
 # The orphan branch the nightly job publishes the bundle and reports.json to, for the API.
@@ -72,6 +75,18 @@ class BucketRow:
 
 
 @dataclass(frozen=True)
+class MentionRow:
+    """A game's day: its negative and positive reviews, and how many of each mention an update
+    (pipeline/mentions.py, which leaves out a review edited days after it was written)."""
+
+    date: date
+    negative: int
+    negative_mentions: int
+    positive: int
+    positive_mentions: int
+
+
+@dataclass(frozen=True)
 class PatchRow:
     """An official Steam post with its classifier label; `bundle_id` is its estimate bundle's
     (treatment candidates only, bundled as the effects stage bundles them)."""
@@ -95,6 +110,10 @@ class GameData:
     buckets: tuple[BucketRow, ...]
     patches: tuple[PatchRow, ...]
     estimates: tuple[StoredEstimate, ...]
+    mentions: tuple[MentionRow, ...] = ()  # none in a bundle built before they were counted
+    events: tuple[GameEvent, ...] = ()  # what else happened, from the studio's own posts
+    # The last day whose reviews are all in; None in a bundle built before it was recorded.
+    full_through: date | None = None
 
 
 @dataclass(frozen=True)
@@ -116,7 +135,16 @@ def _names(*types: type) -> frozenset[str]:
 
 
 ALLOWED_FIELDS = _names(
-    Bundle, CausalConfig, GameData, DayRow, AspectRow, BucketRow, PatchRow, StoredEstimate
+    Bundle,
+    CausalConfig,
+    GameData,
+    DayRow,
+    AspectRow,
+    BucketRow,
+    MentionRow,
+    PatchRow,
+    StoredEstimate,
+    GameEvent,
 ) | {"schema"}
 
 
@@ -180,6 +208,22 @@ def _game(g: dict[str, Any]) -> GameData:
             for p in g["patches"]
         ),
         estimates=tuple(_estimate(e) for e in g["estimates"]),
+        mentions=tuple(
+            MentionRow(**{**m, "date": date.fromisoformat(m["date"])})
+            for m in g.get("mentions", [])
+        ),
+        events=tuple(
+            GameEvent(
+                kind=EventKind(e["kind"]),
+                first=date.fromisoformat(e["first"]),
+                last=None if e["last"] is None else date.fromisoformat(e["last"]),
+                gid=e["gid"],
+            )
+            for e in g.get("events", [])
+        ),
+        full_through=(
+            None if g.get("full_through") is None else date.fromisoformat(g["full_through"])
+        ),
     )
 
 
@@ -204,6 +248,12 @@ def _key(day: date) -> int:
     return day.year * 10_000 + day.month * 100 + day.day
 
 
+def last_full_day(covered_to: datetime | None) -> date | None:
+    """The last day a game's reviews are all in, from when they were last fetched: yesterday, or
+    earlier for a game Steam refused tonight, whose last days hold some of their reviews or none."""
+    return None if covered_to is None else covered_to.date() - timedelta(days=1)
+
+
 def build_bundle(
     connection: Connection,
     *,
@@ -211,9 +261,20 @@ def build_bundle(
     today: date,
     causal_config_path: Path = CAUSAL_CONFIG_PATH,
 ) -> Bundle:
-    """The bundle for the night `run_id`: the tracked games' marts up to yesterday, their patches
-    and the latest row of every stored estimate key, with config/causal.yaml."""
-    through = {"last": _key(today - timedelta(days=1))}
+    """The bundle for the night `run_id`: the tracked games' marts up to yesterday (each game's
+    up to its last full day), their patches and the latest row of every stored estimate key, with
+    config/causal.yaml."""
+    yesterday = today - timedelta(days=1)
+    through = {"last": _key(yesterday)}
+    full = {
+        int(r.appid): last_full_day(r.covered_to)
+        for r in connection.execute(text("SELECT appid, covered_to FROM ops.ingest_state")).all()
+    }
+
+    def is_full(appid: int, day: date) -> bool:
+        last = full.get(appid)
+        return day <= (yesterday if last is None else last)
+
     games = {
         int(r.appid): (str(r.name), str(r.genres))
         for r in connection.execute(
@@ -244,7 +305,7 @@ def build_bundle(
     days: dict[int, list[DayRow]] = {}
     for appid, rows in with_today.items():
         filled = fill_one_day_gaps({d.date: d.discount for d in rows})
-        days[appid] = [replace(d, discount=filled[d.date]) for d in rows if d.date < today]
+        days[appid] = [replace(d, discount=filled[d.date]) for d in rows if is_full(appid, d.date)]
     aspects: dict[int, list[AspectRow]] = {a: [] for a in games}
     for r in connection.execute(
         text(
@@ -255,7 +316,7 @@ def build_bundle(
         ),
         through,
     ).all():
-        if int(r.game_key) not in aspects:
+        if int(r.game_key) not in aspects or not is_full(int(r.game_key), _day(r.date_key)):
             continue
         counts = [(str(r.aspect_key), r.n_neg_mentions, r.n_pos_mentions)]
         if r.aspect_key == ASPECTS[0]:  # the day's own count, the same on each of its rows
@@ -274,13 +335,31 @@ def build_bundle(
         ),
         through,
     ).all():
-        if int(r.game_key) in buckets:
+        if int(r.game_key) in buckets and is_full(int(r.game_key), _day(r.date_key)):
             buckets[int(r.game_key)].append(
                 BucketRow(
                     date=_day(r.date_key),
                     bucket=str(r.playtime_bucket),
                     positives=int(r.n_positive),
                     totals=int(r.n_reviews),
+                )
+            )
+    mentions: dict[int, list[MentionRow]] = {a: [] for a in games}
+    for r in connection.execute(
+        text(
+            "SELECT appid, day, negative, negative_mentions, positive, positive_mentions "
+            "FROM app.update_mentions WHERE day < :today AND words_version = :words"
+        ),
+        {"today": today, "words": WORDS_VERSION},
+    ).all():
+        if int(r.appid) in mentions:
+            mentions[int(r.appid)].append(
+                MentionRow(
+                    date=r.day,
+                    negative=int(r.negative),
+                    negative_mentions=int(r.negative_mentions),
+                    positive=int(r.positive),
+                    positive_mentions=int(r.positive_mentions),
                 )
             )
     posts = [
@@ -317,6 +396,7 @@ def build_bundle(
                 bundle_id=bundle_of.get(str(r.patch_id)),
             )
         )
+    events = stored_events(connection)
     estimates: dict[int, list[StoredEstimate]] = {a: [] for a in games}
     outcomes = {POSITIVE_SHARE, VOLUME, *map(aspect_outcome, ASPECTS)}
     for e in all_latest_estimates(connection):
@@ -341,6 +421,9 @@ def build_bundle(
                         key=lambda e: (e.bundle_id, e.outcome, e.sample, e.horizon, e.method),
                     )
                 ),
+                mentions=tuple(sorted(mentions[appid], key=lambda m: m.date)),
+                events=events.get(appid, ()),
+                full_through=full.get(appid),
             )
             for appid, (name, genres) in sorted(games.items())
         ),

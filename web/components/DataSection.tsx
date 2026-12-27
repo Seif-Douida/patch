@@ -89,7 +89,7 @@ export function RunStrip({ runs, publishing }: { runs: PipelineRun[]; publishing
 
 const PARAGRAPH =
   "Every other night at 03:00 UTC, PatchPulse fetches new reviews, patch notes and prices from " +
-  "Steam, reads the new reviews, re-estimates each patch and rebuilds this site.";
+  "Steam, reads the new reviews, rewrites the reports that need it and rebuilds this site.";
 
 export function DataSection({
   chip,

@@ -75,6 +75,23 @@ def test_sale_calendar_has_every_season_since_the_earliest_backfill() -> None:
     assert sorted(expected - names) == []
 
 
+def test_sale_calendar_has_the_late_november_week_of_every_year() -> None:
+    # Reviews jump on all of Steam while the Steam Awards take nominations, next to Black Friday
+    # offers. The Autumn Sale covered that week until 2024; since 2025 it has its own row.
+    sales = sale_calendar()
+    last_year = max(
+        int(sale["sale_name"].split()[-1]) for sale in sales if "Winter" in sale["sale_name"]
+    )
+    late_november = {
+        year
+        for year in range(2023, last_year + 1)
+        for sale in sales
+        if sale["start_date"] <= f"{year}-11-27" <= sale["end_date"]
+    }
+
+    assert sorted(late_november) == list(range(2023, last_year + 1))
+
+
 def test_sales_are_in_order_and_cite_valve() -> None:
     sales = sale_calendar()
     starts = [date.fromisoformat(sale["start_date"]) for sale in sales]

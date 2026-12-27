@@ -204,10 +204,6 @@ def report_metrics(run: ScoredRun, verdicts: dict[str, bool]) -> list[MetricRow]
             row(f"withheld.{rule}", float(count)) for rule, count in stats.withheld_by_rule.items()
         ]
         rows.append(row("reworded", float(stats.reworded)))
-    result = run.record.result
-    if isinstance(result, Report):
-        passed = result.rule_pass_rates.get("V6")
-        rows.append(row("summary_passed", None if passed is None else float(passed)))
     if verdicts:
         judged = judge_metrics({run.report_id: _stored(run)}, verdicts)
         for key in METRIC_KEYS.values():

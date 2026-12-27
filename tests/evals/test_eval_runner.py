@@ -35,7 +35,6 @@ QUIET = {
     "scope": scope_answer,
     "gather": lambda _: {"calls": []},
     "draft": lambda _: {"findings": [], "claims": []},
-    "summary": lambda _: {"summary": "Nothing stands out."},
 }
 
 
@@ -107,7 +106,7 @@ def test_an_arm_records_every_case_once(tmp_path: Path) -> None:
 def test_a_run_stopped_by_the_quota_resumes_from_the_cache(tmp_path: Path) -> None:
     world = World(tmp_path, Scripted())
     cache = ReplayCache(tmp_path / "evals.sqlite", "fill")
-    first_model = Budget(6)  # case-a's 4 answers, then case-b's scope and gather
+    first_model = Budget(5)  # case-a's 3 answers, then case-b's scope and gather
 
     first = run(world, ARMS["main"], first_model, cache, root(tmp_path))
 

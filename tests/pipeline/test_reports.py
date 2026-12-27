@@ -135,7 +135,7 @@ def recorded_agent() -> Callable[[ReportRequest], RunRecord]:
     def write(request: ReportRequest) -> RunRecord:
         report = sample_report(str(request.bundle_id), int(request.horizon or 0))
         trace_id = f"trace-{request.bundle_id}-{request.horizon}"
-        return RunRecord(report, None, [], None, None, Trace(run="r1"), False, trace_id)
+        return RunRecord(report, None, [], None, Trace(run="r1"), False, trace_id)
 
     return write
 

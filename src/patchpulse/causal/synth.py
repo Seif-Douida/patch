@@ -15,6 +15,7 @@ game's twin.
   The statistic is the absolute mean residual, aimed at a level shift; the mean absolute residual
   gave intervals three times as wide on simulated panels (median 14.5 points against 5.0, both
   covering ~0.87), and ran off the grid on 1 panel in 10.
+- **Steam Awards weeks** aren't counted, before or after the patch (ADR-007 amendment 3).
 """
 
 from __future__ import annotations
@@ -25,8 +26,9 @@ from dataclasses import dataclass
 from datetime import date, timedelta
 
 import numpy as np
-from scipy.optimize import LinearConstraint, minimize
+from scipy.optimize import nnls
 
+from patchpulse.causal.awards import COVERED, covers_most, first_day_before, without_awards
 from patchpulse.causal.its import Kind, NoEstimate
 from patchpulse.causal.series import DailySeries, FloatArray, too_thin
 
@@ -43,36 +45,19 @@ EMPTY = "interval empty: no effect size passed the conformal test"
 
 def fit_weights(treated_pre: FloatArray, donors_pre: FloatArray) -> FloatArray:
     """Non-negative weights summing to 1 that make the comparison games' demeaned blend track the
-    treated game's demeaned series as closely as possible (least squares, SLSQP from equal
-    weights: deterministic)."""
+    treated game's demeaned series as closely as possible (least squares).
+
+    Exact, in one non-negative least squares step (Haskell and Hanson, 1981): with G each game's gap
+    to the target, minimising |G u|^2 + (sum u - 1)^2 over u >= 0 gives the weights up to scale."""
     target = treated_pre - treated_pre.mean()
     pool = donors_pre - donors_pre.mean(axis=0)
+    gaps = pool - target[:, None]
     count = pool.shape[1]
-    if count == 1:
-        return np.ones(1)
-    scale = 1e4  # SLSQP's tolerance is absolute; daily shares give objectives near 1e-3
-
-    def objective(w: FloatArray) -> float:
-        gap = pool @ w - target
-        return float(scale * (gap @ gap))
-
-    def gradient(w: FloatArray) -> FloatArray:
-        result: FloatArray = 2 * scale * pool.T @ (pool @ w - target)
-        return result
-
-    result = minimize(
-        objective,
-        np.full(count, 1.0 / count),
-        jac=gradient,
-        method="SLSQP",
-        bounds=[(0.0, 1.0)] * count,
-        constraints=LinearConstraint(np.ones((1, count)), 1.0, 1.0),
-        tol=1e-12,
-        options={"maxiter": 500},
-    )
-    weights = np.clip(np.asarray(result.x, dtype=np.float64), 0.0, None)
-    normalised: FloatArray = weights / weights.sum()
-    return normalised
+    size = float(np.linalg.norm(gaps, axis=0).max())
+    system = np.vstack([gaps / size if size > 0 else gaps, np.ones(count)])
+    solution, _ = nnls(system, np.append(np.zeros(len(target)), 1.0), maxiter=30 * count)
+    weights: FloatArray = solution / solution.sum()
+    return weights
 
 
 @dataclass(frozen=True)
@@ -99,7 +84,7 @@ class _Panel:
 def _values(
     series: DailySeries, first: date, end: date, kind: Kind
 ) -> tuple[FloatArray, FloatArray]:
-    part = series.require_span(first, end)
+    part = without_awards(series.require_span(first, end))
     totals = part.totals.astype(np.float64)
     if kind == "share":
         y = part.share()
@@ -159,12 +144,14 @@ def synth_effect(
     """The patch's effect over `horizon` days from `start`: the mean gap between the game and its
     twin after the patch."""
     end = start + timedelta(days=horizon - 1)
-    first = start - timedelta(days=pre_days)
+    first = first_day_before(start, pre_days)
     if end > treated.last_day:
         return NoEstimate("window not complete")
+    if covers_most(start, horizon):
+        return NoEstimate(COVERED)
     if first < treated.first_day:
         return NoEstimate("pre-period under 28 days")
-    if too_thin(treated, first, end):
+    if too_thin(without_awards(treated), first, end):
         return NoEstimate("too few reviews (median under 10 a day)")
     panel = _panel(treated, donors, first, end, start, kind)
     if not panel.appids:
@@ -244,7 +231,7 @@ def conformal_interval(
     panel = _panel(
         treated,
         donors,
-        start - timedelta(days=PRE_DAYS),
+        first_day_before(start, PRE_DAYS),
         start + timedelta(days=horizon - 1),
         start,
         kind,

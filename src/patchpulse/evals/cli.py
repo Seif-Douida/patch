@@ -24,6 +24,9 @@
 - `gate --pr JSON [--base JSON] [--thresholds YAML] --comment MD`: compare with main's baseline
   by main's tolerances (--thresholds; default the checkout's); exits 1 on a breach, after
   writing the comment.
+- `verdict-dates --out JSON --comment MD [--main DIR]`: the verdict rules on the frozen dates
+  (evals/dates/, ADR-031), most of them without an update; no model, database or key. DIR holds
+  main's thresholds.yaml and frozen.sha256: main's marks judge a PR. Exits 1 past a mark.
 - `report`: write reports/evals/<date>.md and .json from the stored runs and the judge's
   cached verdicts (`--mlflow` logs it).
 
@@ -35,6 +38,7 @@ from __future__ import annotations
 import argparse
 import json
 import logging
+import os
 import shutil
 import subprocess
 import sys
@@ -84,7 +88,13 @@ from patchpulse.evals.decision_judge import (
     why_no_verdict,
 )
 from patchpulse.evals.decision_judge import REPORT_PATH as DECISION_JUDGE_REPORT
-from patchpulse.evals.frozen import FROZEN_FILE, freeze, require_frozen
+from patchpulse.evals.frozen import (
+    DATES_DIR,
+    FROZEN_FILE,
+    dates_changed,
+    freeze,
+    require_frozen,
+)
 from patchpulse.evals.gate import changed_tolerances, compare, read_thresholds, render_comment
 from patchpulse.evals.incidents import load_incidents
 from patchpulse.evals.injection import (
@@ -117,6 +127,15 @@ from patchpulse.evals.report import RunInfo, build_results, log_eval_run, write_
 from patchpulse.evals.runner import ArmOutcome, Case, make_router, run_arm
 from patchpulse.evals.scoring import SCORING_VERSION
 from patchpulse.evals.smoke import CHAMPION_DIR, LOCAL_QDRANT, SmokeMetrics, run_smoke
+from patchpulse.evals.verdict_dates import levels_file, replay_all
+from patchpulse.evals.verdict_marks import (
+    KEY,
+    changed_marks,
+    check,
+    read_marks,
+    render_verdict_comment,
+)
+from patchpulse.ingest.games import GAMES_FILE, load_games
 from patchpulse.ingest.http import RateLimiter
 from patchpulse.labeling.decision_labeller import DECISION_MODEL
 from patchpulse.labeling.decisions import DecisionClient
@@ -494,6 +513,32 @@ def _gate(pr: Path, base: Path | None, comment: Path, thresholds: Path) -> int:
     return 0 if result.passed else 1
 
 
+def _verdict_dates(out: Path, comment: Path, main: Path | None, workers: int) -> int:
+    """By main's marks once it has them (`main`); the comment names what the PR changes in them."""
+    require_frozen()
+    own = read_marks()
+    if own is None:
+        raise ValueError(f"{THRESHOLDS_PATH} has no {KEY}: nothing to check the dates against")
+    marks = (None if main is None else read_marks(main / THRESHOLDS_PATH.name)) or own
+    began = time.monotonic()
+    outcomes = replay_all(DATES_DIR, workers=workers)
+    result = check(outcomes, marks)
+    commit = _commit()
+    text = render_verdict_comment(
+        result,
+        {g.appid: g.name for g in load_games(GAMES_FILE)},
+        commit=commit,
+        changed_marks=changed_marks(own, marks),
+        changed_dates=main is not None and dates_changed(main / FROZEN_FILE.name),
+    )
+    for path, content in ((out, levels_file(outcomes, commit=commit)), (comment, text)):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(content, encoding="utf-8", newline="\n")
+    minutes = (time.monotonic() - began) / 60
+    print(f"{text.splitlines()[0].removeprefix('## ')}, {len(outcomes)} dates, {minutes:.1f} min")
+    return 0 if result.passed else 1
+
+
 def _commit() -> str:
     """The checkout's commit, short; "unknown" without git."""
     git = shutil.which("git")
@@ -594,6 +639,13 @@ def main(argv: Sequence[str] | None = None) -> int:
     gate.add_argument("--thresholds", type=Path, default=THRESHOLDS_PATH,
                       help=f"main's thresholds file (default {THRESHOLDS_PATH})")  # fmt: skip
     gate.add_argument("--comment", type=Path, required=True, help="where to write the comment")
+    dates = commands.add_parser("verdict-dates", help="the verdict rules on the frozen dates (CI)")
+    dates.add_argument("--out", type=Path, required=True, help="where to write every date's level")
+    dates.add_argument("--comment", type=Path, required=True, help="where to write the comment")
+    dates.add_argument("--main", type=Path,
+                       help="a folder with main's thresholds.yaml and frozen.sha256")  # fmt: skip
+    dates.add_argument("--workers", type=int, default=min(4, os.cpu_count() or 1),
+                       help="processes (default: one a core, 4 at most)")  # fmt: skip
     decision = commands.add_parser(
         "decision-judge", help="ADR-025's test: Decision 1 against Gemma as judge (Seif runs it)"
     )
@@ -623,6 +675,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             return _pin(args.thresholds)
         if args.command == "gate":
             return _gate(args.pr, args.base, args.comment, args.thresholds)
+        if args.command == "verdict-dates":
+            return _verdict_dates(args.out, args.comment, args.main, args.workers)
         if args.command == "decision-judge":
             return _decision_judge(check=args.check)
         if args.command == "label-sample":

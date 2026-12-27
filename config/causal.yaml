@@ -1,6 +1,9 @@
 # The causal default method (ADR-007), set by `patchpulse-ml causal benchmark`.
-default_method: synth
-effects_version: e2
-report_sha256: ea0bab630e36a6483a5e74c28a51f83c678e4321f52f79a4d85f5380a202d690
+default_method: its
+effects_version: e4
+report_sha256: 4e9596fdbe1b174cbce2f89b05db72b2aacdabba4279ee4cd0ddee1753465f15
 validated: true
-spike_causal_ok: true
+spike_causal_ok: false
+close_causal_ok: true
+awards_causal_ok: false
+names_causes: false

@@ -277,13 +277,18 @@ def test_the_challengers_reference_is_measured_on_the_labellers_rows(world: Worl
     assert reference.teacher_model == TEACHER
     assert (check.name, check.passed) == ("reference_agreement", True)
     assert check.challenger == pytest.approx(reference.teacher_agreement_macro_f1)
+    # Every review held out of the training, not the recent weeks' few alone (issue #60).
+    recent = sum(is_holdout(i) for i in SPOT)
+    assert check.detail == f"on {len(HELD) + recent} held-out labels from {TEACHER}"
 
 
 def test_no_label_of_the_current_labeller_means_no_promotion(world: World) -> None:
     """ADR-025 (plan decision 6): after a change of labeller its weekly line has no anchor until it
-    has labelled some of the recent holdout (a 0 would switch the agreement alert off)."""
+    has labelled some held-out reviews (a 0 would switch the agreement alert off)."""
     with world.engine.begin() as connection:
         connection.exec_driver_sql("UPDATE raw.teacher_label SET model = 'another'")
+    labels = Path("data/silver/v2/labels.csv")
+    labels.write_text(labels.read_text("utf-8").replace(TEACHER, "another"), "utf-8")
 
     result = retrain(world)
 
@@ -292,7 +297,7 @@ def test_no_label_of_the_current_labeller_means_no_promotion(world: World) -> No
     assert result.decision.checks[0].champion is not None
     check = result.decision.checks[-1]
     assert (check.name, check.passed) == ("reference_agreement", False)
-    assert check.detail == f"no recent holdout labels from {TEACHER}"
+    assert check.detail == f"no held-out labels from {TEACHER}"
     assert result.decision.promote is False
 
 

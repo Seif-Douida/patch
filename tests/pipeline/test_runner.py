@@ -9,7 +9,7 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field, replace
 from datetime import UTC, date, datetime, time, timedelta
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 from urllib.parse import parse_qs, urlsplit
 
 import numpy as np
@@ -28,18 +28,20 @@ from patchpulse.agent.bundle import Bundle, load_bundle
 from patchpulse.agent.graph import ReportRequest
 from patchpulse.agent.report import Report
 from patchpulse.agent.store import latest_reports, write_report
+from patchpulse.agent.verdict import Verdict
 from patchpulse.config import Settings, SettingsError
 from patchpulse.db.engine import make_engine
 from patchpulse.db.migrate import upgrade_to_head
 from patchpulse.export.site import AspectModel
 from patchpulse.ingest.coverage import REREAD, start_of_day
+from patchpulse.ingest.http import SteamHttp
 from patchpulse.ingest.patches import CLASSIFIER_VERSION
 from patchpulse.labeling.taxonomy import ASPECTS
 from patchpulse.models.artifact import record_metrics
 from patchpulse.models.s0 import save_s0, train_s0
 from patchpulse.pipeline import runner
 from patchpulse.pipeline.dbt import DbtResult
-from patchpulse.pipeline.effects import EffectsOutcome
+from patchpulse.pipeline.effects import EffectsOutcome, run_effects
 from patchpulse.pipeline.indexing import IndexOutcome, run_index
 from patchpulse.pipeline.reports import ReportsOutcome, run_reports
 from patchpulse.pipeline.runner import (
@@ -49,9 +51,11 @@ from patchpulse.pipeline.runner import (
     HISTORY_RESERVE_S,
     NIGHT_RESERVE_S,
     NIGHT_SECONDS,
+    REPORTS_RESERVE_S,
     SCORE_RESERVE_S,
     TOPICS_PENDING,
     PipelineError,
+    run_due_reports,
     run_history,
     run_nightly,
     run_score,
@@ -118,6 +122,7 @@ def stub_export(
     data_version: int,
     generated_at: datetime,
     aspect_model: AspectModel | None = None,
+    verdicts: Mapping[str, Verdict] | None = None,
 ) -> dict[str, bytes]:
     return {"index.json": b"{}\n"}
 
@@ -125,6 +130,7 @@ def stub_export(
 @dataclass
 class RecordingExport:
     models: list[AspectModel | None] = field(default_factory=list)
+    verdicts: list[dict[str, str]] = field(default_factory=list)  # bundle id -> level, each night
 
     def __call__(
         self,
@@ -133,8 +139,10 @@ class RecordingExport:
         data_version: int,
         generated_at: datetime,
         aspect_model: AspectModel | None = None,
+        verdicts: Mapping[str, Verdict] | None = None,
     ) -> dict[str, bytes]:
         self.models.append(aspect_model)
+        self.verdicts.append({b: v.level for b, v in (verdicts or {}).items()})
         return {"index.json": b"{}\n"}
 
 
@@ -200,7 +208,8 @@ def env(new_database: Callable[[], Settings], tmp_path: Path) -> Env:
 
 
 def test_nightly_end_to_end_with_mocked_steam(env: Env) -> None:
-    result = env.run()
+    # The real estimates too, though config/causal.yaml turns them off (the test below).
+    result = env.run(effects=run_effects)
 
     assert result.status == "succeeded"
     ((files, version),) = env.publisher.calls
@@ -363,6 +372,20 @@ def test_steam_refusing_prices_is_recorded_not_fatal(env: Env) -> None:
     assert result.stages["prices"]["error"].startswith("SteamUnavailableError")
     checks = {(r.check_name, r.severity) for r in env.rows("SELECT * FROM ops.data_quality_result")}
     assert ("prices_unavailable", "warn") in checks
+
+
+def test_a_malformed_post_or_price_costs_a_warning_never_the_night(env: Env) -> None:
+    env.steam.add_news(GAME_A, "901", "Patch 1.2.4", NOW - timedelta(days=1))
+    env.steam.news[GAME_A][-1]["title"] = None
+    env.steam.prices[GAME_A] = {"currency": "USD", "initial": 3999, "discount_percent": 0}
+
+    result = env.run(dbt=ok_dbt, export=stub_export)
+
+    assert result.status == "succeeded"
+    assert result.stages["prices"]["failed"] == [GAME_A]
+    assert [r.gid for r in env.rows("SELECT gid FROM raw.steam_news")] == ["900"]
+    checks = {(r.check_name, r.severity) for r in env.rows("SELECT * FROM ops.data_quality_result")}
+    assert {("invalid_news", "warn"), ("price_unavailable", "warn")} <= checks
 
 
 def test_publisher_hears_the_outcome_of_every_run(env: Env) -> None:
@@ -817,6 +840,31 @@ def test_index_stage_gets_its_budget_within_the_night(
     assert index.deadlines == [deadline]
 
 
+def test_the_index_leaves_the_reports_their_time(env: Env, tmp_path: Path) -> None:
+    # A new list of topics left the index 990,000 reviews behind (Dec 2026): it would have taken
+    # every night's last minutes, and the reports none.
+    settings = with_gemini(with_qdrant(env.settings, tmp_path), reports_budget_minutes=3)
+    late, too_late = FakeIndex([outcome()]), FakeIndex([outcome()])
+
+    def night(index: FakeIndex, later: float) -> Any:
+        return env.run(
+            settings=settings,
+            dbt=ok_dbt,
+            export=stub_export,
+            index=index,
+            bundle=fixture_bundle,
+            reports=FakeReports([tonight()]),
+            clock=LateClock(later),
+        )
+
+    night(late, NIGHT_END - 200)
+    skipped = night(too_late, NIGHT_END - 180)
+
+    assert late.deadlines == [NIGHT_END - 180]
+    assert too_late.deadlines == []
+    assert skipped.stages["index"] == {"skipped": "no time left tonight"}
+
+
 @pytest.mark.parametrize(
     ("update", "reason"),
     [
@@ -1070,6 +1118,46 @@ class FakeEffects:
         return next_outcome
 
 
+def test_the_night_counts_the_mentions_before_the_bundle_is_built(env: Env) -> None:
+    result = env.run(dbt=ok_dbt, export=stub_export, bundle=fixture_bundle)
+
+    order = list(result.stages["durations_s"])
+    assert order.index("dbt") < order.index("mentions") < order.index("bundle")
+    counted = result.stages["mentions"]
+    # Every complete day both games cover: the 20 days of backfill, today left out.
+    assert (counted["days"], counted["reviews"], counted["remaining"]) == (40, 10, 0)
+    assert env.rows("SELECT COUNT(*) FROM app.update_mentions")[0][0] == 40
+
+
+def test_failing_mentions_are_a_warning_and_the_night_publishes(
+    env: Env, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def broken(*_: Any, **__: Any) -> None:
+        raise RuntimeError("Invalid object name 'app.update_mentions'")
+
+    monkeypatch.setattr("patchpulse.pipeline.mentions.count_mentions", broken)
+
+    result = env.run(dbt=ok_dbt, export=stub_export)
+
+    assert result.status == "succeeded"
+    assert len(env.publisher.calls) == 1
+    assert result.stages["mentions"]["skipped"].startswith("RuntimeError: Invalid object name")
+    (finding,) = env.rows(
+        "SELECT severity FROM ops.data_quality_result WHERE check_name = 'mentions_skipped'"
+    )
+    assert finding.severity == "warn"
+
+
+def test_no_estimate_is_made_while_no_report_may_name_a_cause(env: Env) -> None:
+    result = env.run(dbt=ok_dbt, export=stub_export)
+
+    assert result.status == "succeeded"
+    assert result.stages["effects"]["skipped"].startswith("reports name no cause")
+    assert not env.rows(
+        "SELECT * FROM ops.data_quality_result WHERE check_name = 'effects_skipped'"
+    )  # a choice, not a fault
+
+
 def test_effects_failure_is_a_warning_and_the_night_publishes(env: Env) -> None:
     # Review focus 4: the estimates lag a night; the site still goes out.
     effects = FakeEffects([RuntimeError("Invalid object name 'mart.daily_game_sentiment'")])
@@ -1146,6 +1234,14 @@ def test_effects_stage_is_off_at_a_budget_of_0(env: Env) -> None:
     assert effects.limits == []
 
 
+def test_no_estimate_is_made_while_no_report_names_a_cause(env: Env) -> None:
+    result = env.run(dbt=ok_dbt, export=stub_export, effects=None)
+
+    assert result.stages["effects"]["skipped"].startswith("reports name no cause")
+    checks = {row.check_name for row in env.rows("SELECT check_name FROM ops.data_quality_result")}
+    assert "effects_skipped" not in checks  # nothing went wrong
+
+
 # Phase 5 (plan Task 12, design D10): the agent's data bundle and the nightly reports.
 
 
@@ -1209,6 +1305,44 @@ class FakeReports:
         if isinstance(next_outcome, Exception):
             raise next_outcome
         return next_outcome
+
+
+def reports_only(env: Env, reports: FakeReports, settings: Settings, **changes: Any) -> Any:
+    return run_due_reports(
+        settings,
+        engine=env.engine,
+        steam=cast(SteamHttp, None),  # the agent's, which FakeReports replaces
+        now=NOW,
+        bundle=fixture_bundle,
+        reports=reports,
+        **changes,
+    )
+
+
+def test_a_reports_run_writes_the_due_reports_and_nothing_else(env: Env) -> None:
+    # A new kind of report makes every one due: a night's three minutes write about 25.
+    reports = FakeReports([tonight(due=293, written=250, remaining=43)])
+    settings = with_gemini(env.settings, reports_budget_minutes=3)
+
+    result = reports_only(env, reports, settings, clock=lambda: 0.0)
+
+    assert (result.stages["reports"]["written"], result.stages["reports"]["remaining"]) == (250, 43)
+    assert reports.deadlines == [NIGHT_SECONDS - REPORTS_RESERVE_S]
+    assert (env.steam.requests, env.publisher.calls) == ([], [])
+    (run,) = env.rows("SELECT kind, status FROM ops.pipeline_run")
+    assert tuple(run) == ("reports", "succeeded")
+
+
+def test_a_reports_run_fails_when_it_cant_write(env: Env) -> None:
+    settings = with_gemini(env.settings)
+
+    with pytest.raises(PipelineError, match="RuntimeError: boom"):
+        reports_only(env, FakeReports([RuntimeError("boom")]), settings)
+    with pytest.raises(SettingsError, match="PP_GEMINI_API_KEY"):
+        reports_only(env, FakeReports([]), env.settings)
+
+    (run,) = env.rows("SELECT kind, status FROM ops.pipeline_run")
+    assert tuple(run) == ("reports", "failed")
 
 
 def test_bundle_and_reports_run_after_effects(env: Env) -> None:
@@ -1435,6 +1569,38 @@ def test_a_failing_bundle_is_a_warning_and_the_night_publishes(env: Env) -> None
     assert finding.severity == "warn"
 
 
+def test_the_site_gets_tonights_verdicts(env: Env) -> None:
+    export = RecordingExport()
+
+    result = env.run(settings=env.settings, dbt=ok_dbt, export=export, bundle=fixture_bundle)
+
+    ((level,),) = [list(night.values()) for night in export.verdicts]
+    assert level in ("clear", "back", "none", "no_data")
+    assert list(export.verdicts[0]) == ["p1"]  # whether or not its report is written yet
+    assert result.stages["export"]["verdicts"] == 1
+
+
+def test_failing_verdicts_are_a_warning_and_the_night_publishes(
+    env: Env, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def broken(bundle: Bundle) -> dict[str, Verdict]:
+        raise ValueError("no sentence for the doubt x")
+
+    monkeypatch.setattr("patchpulse.agent.store.bundle_verdicts", broken)
+    export = RecordingExport()
+
+    result = env.run(dbt=ok_dbt, export=export, bundle=fixture_bundle)
+
+    assert result.status == "succeeded"
+    assert export.verdicts == [{}]
+    assert len(env.publisher.calls) == 1
+    (finding,) = env.rows(
+        "SELECT severity, detail FROM ops.data_quality_result WHERE check_name = 'verdicts_skipped'"
+    )
+    assert finding.severity == "warn"
+    assert finding.detail.startswith("ValueError: no sentence")
+
+
 def test_a_failing_reports_stage_is_a_warning_without_secrets(env: Env) -> None:
     settings = with_gemini(env.settings, qdrant_url="https://qdrant.invalid:6333")
     reports = FakeReports(
@@ -1656,6 +1822,57 @@ def test_stored_posts_are_reclassified_when_steam_is_down(env: Env) -> None:
     assert news_stage(env)["reclassified"] == 0
 
 
+def test_the_night_reads_its_posts_for_events_and_older_ones_once(env: Env) -> None:
+    # An older post stored before the finder existed, and one of tonight's.
+    old = "[p]Our game's price will increase on May 5.[/p]"
+    env.run(dbt=ok_dbt, export=stub_export)
+    with env.engine.begin() as connection:
+        connection.execute(text("DELETE FROM raw.news_event"))
+        connection.execute(
+            text(
+                "INSERT INTO raw.steam_news (gid, appid, title, url, contents, published_at, "
+                "feedname, feedlabel, tags, first_seen_run_id, last_seen_run_id) VALUES "
+                "('old', :appid, 'News', '', :body, '2024-05-01', "
+                "'steam_community_announcements', '', '[]', 1, 1)"
+            ),
+            {"appid": GAME_A, "body": old},
+        )
+    name = env.rows(f"SELECT name FROM raw.game WHERE appid = {GAME_A}")[0][0]
+    env.steam.add_news(GAME_A, "932", f"{name} Free Weekend Live Now", NOW - timedelta(days=1))
+
+    first = env.run(dbt=ok_dbt, export=stub_export)
+    second = env.run(dbt=ok_dbt, export=stub_export)
+
+    assert (first.stages["events"]["older"], second.stages["events"]["older"]) == (1, 0)
+    assert first.stages["events"]["posts"] == second.stages["events"]["posts"] + 1
+    stored = {r.gid: json.loads(r.events) for r in env.rows(
+        "SELECT gid, events FROM raw.news_event"
+    )}  # fmt: skip
+    assert [e["kind"] for e in stored["932"]] == ["free_days"]
+    assert len(stored) == first.stages["events"]["posts"]
+    order = list(first.stages["durations_s"])
+    assert order.index("news") < order.index("events") < order.index("dbt")
+
+
+def test_failing_events_are_a_warning_and_the_night_publishes(
+    env: Env, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def broken(*_: Any, **__: Any) -> None:
+        raise RuntimeError("Invalid object name 'raw.news_event'")
+
+    monkeypatch.setattr("patchpulse.pipeline.events.read_events", broken)
+
+    result = env.run(dbt=ok_dbt, export=stub_export)
+
+    assert result.status == "succeeded"
+    assert len(env.publisher.calls) == 1
+    assert result.stages["events"]["skipped"].startswith("RuntimeError: Invalid object name")
+    (finding,) = env.rows(
+        "SELECT severity FROM ops.data_quality_result WHERE check_name = 'events_skipped'"
+    )
+    assert finding.severity == "warn"
+
+
 def test_news_history_pages_back_to_the_backfill_start(env: Env) -> None:
     posts = every_three_hours(env)
 
@@ -1845,7 +2062,7 @@ def test_the_reports_stage_record_never_holds_its_runs(env: Env) -> None:
     from patchpulse.pipeline.reports import ScoredRun
 
     record = RunRecord(
-        sample_report("p1", 7), None, [], None, None, Trace(retrieved={1: "secret review"}), False
+        sample_report("p1", 7), None, [], None, Trace(retrieved={1: "secret review"}), False
     )
     night = replace(tonight(due=1, written=1), runs=(ScoredRun("p1-7d", record, "t1"),))
     stages = monitoring()

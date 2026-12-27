@@ -5,7 +5,7 @@ import path from "node:path";
 import { cleanup, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import ReportPage, { generateStaticParams } from "./page";
+import ReportPage, { generateMetadata, generateStaticParams } from "./page";
 
 // The fixtures with every patch's report link removed: the live data before the first report.
 function withoutReports(): string {
@@ -38,12 +38,28 @@ describe("ReportPage", () => {
 
     render(await ReportPage({ params: Promise.resolve({ appid: "900002", bundle: "5011" }) }));
 
-    expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("After Patch 0.9.4");
-    const crumbs = screen.getByRole("navigation", { name: "Breadcrumb" });
-    const game = within(crumbs).getByRole("link", { name: "Example Colony (sample data)" });
+    // Written before reports had a verdict: the page shows the last night's.
+    expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("No clear change");
+    const game = screen.getByRole("link", { name: "Example Colony (sample data)" });
     expect(game.getAttribute("href")).toMatch(/^\/games\/900002\/?$/); // the build adds the slash
-    expect(screen.getByText(/^The 14 days from 2 Jul to 15 Jul 2026/)).toBeTruthy();
-    expect(screen.getByRole("list", { name: "Explanations checked" })).toBeTruthy();
+    expect(game.parentElement?.textContent).toBe(
+      "Example Colony (sample data), 2 Jul to 15 Jul 2026",
+    );
+    expect(screen.getByRole("img").getAttribute("aria-label")).toContain("It was 62% in the");
+  });
+
+  it("a_clear_change_links_the_update_it_came_close_to", async () => {
+    render(await ReportPage({ params: Promise.resolve({ appid: "900001", bundle: "5001" }) }));
+
+    expect(screen.getByRole("heading", { level: 1 }).textContent).toBe(
+      "Positive reviews fell from 78% to 64%",
+    );
+    const around = screen.getByRole("region", { name: "What came out around then" });
+    const post = within(around).getByRole("link", { name: "Update 2.0: new progression system" });
+    expect(post.getAttribute("href")).toBe("https://example.com/news/5001");
+    expect(screen.getByRole("region", { name: "Complaints that grew" })).toBeTruthy();
+    expect(await generateMetadata({ params: Promise.resolve({ appid: "900001", bundle: "5001" }) }))
+      .toEqual({ title: "After Update 2.0: new progression system, Example Arena (sample data)" });
   });
 
   it("builds_before_the_first_report", async () => {

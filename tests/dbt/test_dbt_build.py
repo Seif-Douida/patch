@@ -289,7 +289,8 @@ def test_site_export_serves_the_stored_estimates(built: Built, tmp_path: Path) -
     # never reach the site.
     synth_default = tmp_path / "causal.yaml"
     write_causal_config(
-        CausalConfig("synth", EFFECTS_VERSION, "ab" * 32, validated=True), synth_default
+        CausalConfig("synth", EFFECTS_VERSION, "ab" * 32, validated=True, names_causes=True),
+        synth_default,
     )
     later = TODAY + timedelta(days=30)  # both windows after patch 100 (DAY2) have ended
     rows = [

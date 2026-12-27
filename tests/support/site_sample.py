@@ -5,12 +5,13 @@ nightly job publishes; `tests/export/test_web_fixtures.py` fails if they drift. 
 numbers are invented (no Steam data, no review text): two fictional titles over 120 days, one
 with a patch that drops sentiment and a Steam sale that lifts volume. Aspect counts are invented
 too: the first two weeks aren't scored yet (as during a backlog), and the bad patch brings a wave
-of balance complaints. So are the patch estimates (schema 3), one of each kind the site explains:
-an effect, an effect during a sale, too few comparison games, a window not yet over.
-And the reports (schema 4), one of each kind the report page explains: a verified report with a
-causal claim, one whose causal claim the verifier reworded and some withheld, and a basic report
-written without a model. Their quote spans and review ids are invented too, and the exporter drops
-them as it drops the real ones.
+of balance complaints. Like the site's, they hold no patch estimates.
+So are the reports (schema 4), one of each kind the report page shows: tonight's report on a clear
+change, an older one that still held a claim about what the update did (the exporter drops it), and
+a basic report written without a model. Their quote spans and review ids are invented too, and the
+exporter drops them as it drops the real ones.
+The verdicts (schema 6) are the real rules' (agent/verdict.py) on invented evidence that agrees
+with those reports, so their wording is always the code's own.
 
 Regenerate after changing the exporter: `uv run python tests/support/site_sample.py web/fixtures`
 """
@@ -21,17 +22,22 @@ import json
 import math
 import random
 import sys
+from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 
+import rule_fixtures as made
+
+from patchpulse.agent.evidence import Scope
 from patchpulse.agent.report import Report
+from patchpulse.agent.rules import CoreEvidence, decide
+from patchpulse.agent.timing import Start
+from patchpulse.agent.verdict import Verdict, decide_verdict, verdict_text
 from patchpulse.export.site import (
     AspectDayRow,
     AspectModel,
     Aspects,
     DayRow,
-    EffectRow,
-    Effects,
     GameRow,
     PatchRow,
     shape_site_export,
@@ -160,7 +166,7 @@ def sample_files() -> dict[str, bytes]:
             900001,
             datetime(2026, 8, 10, 17, 0, tzinfo=UTC),
             "Update 2.0: new progression system",
-            "https://example.com/arena/2-0",
+            "https://example.com/news/5001",
             "major_update",
             True,
             "5001",
@@ -169,7 +175,7 @@ def sample_files() -> dict[str, bytes]:
             900001,
             datetime(2026, 8, 13, 9, 30, tzinfo=UTC),
             "Hotfix 2.0.1",
-            "https://example.com/arena/2-0-1",
+            "https://example.com/news/5002",
             "hotfix",
             False,
             "5002",
@@ -178,7 +184,7 @@ def sample_files() -> dict[str, bytes]:
             900001,
             datetime(2026, 9, 24, 16, 0, tzinfo=UTC),
             "Patch 2.1: balance changes",
-            "https://example.com/arena/2-1",
+            "https://example.com/news/5003",
             "patch",
             True,
             "5003",
@@ -187,7 +193,7 @@ def sample_files() -> dict[str, bytes]:
             900002,
             datetime(2026, 7, 2, 12, 0, tzinfo=UTC),
             "Patch 0.9.4",
-            "https://example.com/colony/0-9-4",
+            "https://example.com/news/5011",
             "patch",
             True,
             "5011",
@@ -196,7 +202,7 @@ def sample_files() -> dict[str, bytes]:
             900002,
             datetime(2026, 8, 20, 12, 0, tzinfo=UTC),
             "Patch 0.9.5",
-            "https://example.com/colony/0-9-5",
+            "https://example.com/news/5012",
             "patch",
             True,
             "5012",
@@ -205,7 +211,7 @@ def sample_files() -> dict[str, bytes]:
             900002,
             datetime(2026, 9, 1, 12, 0, tzinfo=UTC),
             "Dev blog: what's next",
-            "https://example.com/colony/blog",
+            "https://example.com/news/5013",
             "other",
             False,
             "5013",
@@ -218,34 +224,13 @@ def sample_files() -> dict[str, bytes]:
         data_version=42,
         generated_at=GENERATED_AT,
         aspects=Aspects(MODEL, aspect_days),
-        effects=EFFECTS,
         reports=REPORTS,
+        verdicts=VERDICTS,
     )
     return {**site, "monitoring.json": _monitoring_sample(), "alerts.json": _alerts_sample()}
 
 
-TOO_FEW = "too few comparison games without their own patch (3 of 5 needed)"
-# Invented estimates, served as the nightly job serves them (the default method's row per bundle
-# and horizon). Update 2.0's drop; Patch 0.9.4 during the sale; Patch 0.9.5 without enough
-# comparison games (and too little quiet history for the fallback); Patch 2.1's 7 days end after
-# the sample's night, so it has none.
-EFFECTS = Effects(
-    default_method="synth",
-    effects_version="e2",
-    benchmark_report="reports/causal/benchmark.md",
-    validated=True,
-    rows=[
-        EffectRow("5001", 7, -12.4, -16.0, -8.9, "synth", frozenset(), None),
-        EffectRow("5001", 14, -9.8, -13.1, -6.4, "synth", frozenset(), None),
-        EffectRow("5011", 7, 1.1, -2.9, 5.0, "synth", frozenset({"confounded"}), None),
-        EffectRow("5011", 14, -0.6, -4.4, 3.1, "synth", frozenset({"confounded"}), None),
-        EffectRow("5012", 7, None, None, None, "synth", frozenset(), TOO_FEW),
-        EffectRow("5012", 14, None, None, None, "synth", frozenset(), TOO_FEW),
-    ],
-)
-
-
-MODELS = {s: "gemini-3.5-flash-lite" for s in ("gather", "draft", "summary")}
+MODELS = {s: "gemini-3.5-flash-lite" for s in ("gather", "draft")}
 ALL_PASSED = {f"V{n}": 1.0 for n in range(1, 8)}
 
 
@@ -257,17 +242,112 @@ def _hypotheses(**statuses: str) -> list[dict[str, object]]:
 
 
 def _claim(
-    claim_id: str, text: str, claim_type: str, value: float, **extra: object
+    claim_id: str, text: str, claim_type: str, value: float | None, **extra: object
 ) -> dict[str, object]:
+    number = {
+        "value": value,
+        "unit": "pp",
+        "evidence": {"call_id": "s1.3", "json_path": "total.share"},
+    }
     return {
         "claim_id": claim_id,
         "text": text,
         "claim_type": claim_type,
-        "value": value,
-        "unit": "pp",
-        "evidence": {"call_id": "s1.3", "json_path": "total.share"},
+        **({} if value is None else number),
         **extra,
     }
+
+
+CONFIG = replace(made.CONFIG, names_causes=False)  # as the site runs
+
+
+def _verdict(
+    bundle_id: str,
+    start: date,
+    before: float,
+    after: float,
+    normal: float,
+    *,
+    usual: int,
+    reviews: tuple[int, int] = (2500, 2400),
+    around: tuple[dict[str, object], ...] = (),
+    complaints: dict[str, tuple[int, int]] | None = None,
+) -> Verdict:
+    """The 14-day verdict on a share that went from `before` to `after`, from the first day on, in
+    a game whose share moves by up to `normal` points without an update. `complaints`: how many of
+    1,000 negative reviews mention a topic, before and after."""
+    total = after - before
+    sides = {
+        code: {
+            "negative": {
+                "change": 0.0,
+                "lo90": 0.0,
+                "hi90": 0.0,
+                **made.topic(*counts, scored=(1000, 1000)),
+            }
+        }
+        for code, counts in (complaints or {}).items()
+    }
+    quiet = made.shares()
+    evidence = CoreEvidence(
+        estimate=None,
+        window=made.period(reviews[1], reviews[1] // 5, share=after),
+        baseline=made.period(reviews[0], reviews[0] // 5, share=before),
+        near_start=made.period(150, 30),
+        aspects={**quiet, "aspects": {**quiet["aspects"], **sides}},
+        decomposition={
+            **made.split(total, (total - normal, total + normal), 0.1, (-0.4, 0.6)),
+            "compared_with": {"weeks": 14, "quiet": True},
+        },
+        mentions=made.mentions(9.0, 31.0),
+        start=Start(start, 0, on_time=True, first=start, last=start, up=after > before),
+        usual={"level": usual, "months": 6},
+        around={
+            "window": [
+                (start - timedelta(days=3)).isoformat(),
+                (start + timedelta(days=1)).isoformat(),
+            ],
+            "items": list(around),
+            "often_pct": 14.0,
+            "often_days": 365,
+        },
+    )
+    scope = Scope(
+        appid=1,
+        window=(start, start + timedelta(days=13)),
+        baseline=(start - timedelta(days=14), start - timedelta(days=1)),
+        start=start,
+        bundle_id=bundle_id,
+        horizon=14,
+        patch=None,
+    )
+    return decide_verdict(evidence, decide(evidence, CONFIG), scope)
+
+
+VERDICTS = {
+    "5001": _verdict(
+        "5001",
+        date(2026, 8, 10),
+        78.2,
+        64.4,
+        6.0,
+        usual=78,
+        around=(
+            {
+                "kind": "update",
+                "day": "2026-08-10",
+                "ends": False,
+                "last": None,
+                "title": "Update 2.0: new progression system",
+                "gid": "5001",
+                "percent": None,
+            },
+        ),
+        complaints={"balance_difficulty": (180, 410), "content": (150, 190)},
+    ),
+    "5011": _verdict("5011", date(2026, 7, 2), 62.1, 62.9, 7.0, usual=62, reviews=(640, 1288)),
+    "5012": _verdict("5012", date(2026, 8, 20), 61.8, 60.9, 7.0, usual=62, reviews=(640, 630)),
+}
 
 
 def _report(bundle_id: str, start: date, appid: int, **fields: object) -> Report:
@@ -291,50 +371,46 @@ def _report(bundle_id: str, start: date, appid: int, **fields: object) -> Report
     )
 
 
-# Invented reports for three bundles; Patch 2.1's window isn't over, so it has none.
+# Invented reports for three bundles; Patch 2.1's window isn't over, so it has none. The one on
+# Patch 0.9.4 was written before reports had a verdict: it keeps its own summary.
 REPORTS = {
     "5001": _report(
         "5001",
         date(2026, 8, 10),
         900001,
         model_ids=MODELS,
-        summary=(
-            "Positive reviews fell by about 14 points in the two weeks after Update 2.0, and the "
-            "drop holds against comparison games. Complaints about balance and difficulty rose the "
-            "most. (sample data)"
-        ),
+        summary=verdict_text(VERDICTS["5001"]) + " (sample data)",
+        verdict=VERDICTS["5001"],
         findings=[
-            {"title": "The patch", "hypothesis": "H1", "claim_ids": ["c1", "c2"]},
-            {"title": "Balance complaints", "hypothesis": "H1", "claim_ids": ["c3"]},
+            {"title": "Balance complaints", "hypothesis": "H1", "claim_ids": ["c1", "c2"]},
+            {"title": "New and long-time players", "hypothesis": "H4", "claim_ids": ["c3"]},
         ],
         hypotheses=_hypotheses(
-            H1="supported", H2="rejected", H3="rejected", H4="rejected", H5="rejected"
+            H1="inconclusive", H2="rejected", H3="rejected", H4="rejected", H5="rejected"
         ),
         claims=[
             _claim(
                 "c1",
-                "The positive share fell from 78.2% to 64.4% in the 14 days after the update.",
-                "comparative",
-                -13.8,
-                based_on=2310,
-                review_ids=[910001, 910002, 910003],
-            ),
-            _claim(
-                "c2",
-                "Update 2.0 lowered the positive share by about 9.8 points (90% range 6.4 to "
-                "13.1).",
-                "causal",
-                -9.8,
-                review_ids=[910004, 910005],
-                quote_spans=[{"review_id": 910006, "text": "the new progression grind is endless"}],
-            ),
-            _claim(
-                "c3",
                 "Negative reviews mentioning balance and difficulty rose from 18% to 41%.",
                 "comparative",
                 23.0,
                 based_on=1146,
                 quote_spans=[{"review_id": 910007, "text": "every match ends the same way now"}],
+            ),
+            _claim(
+                "c2",
+                "Several players say the new progression system takes too long.",
+                "descriptive",
+                None,
+                review_ids=[910004, 910005],
+                quote_spans=[{"review_id": 910006, "text": "the new progression grind is endless"}],
+            ),
+            _claim(
+                "c3",
+                "New players wrote 20% of the reviews, as before the update.",
+                "comparative",
+                0.1,
+                based_on=2310,
             ),
         ],
         confidence="high",
@@ -411,11 +487,8 @@ REPORTS = {
         date(2026, 8, 20),
         900002,
         model_ids={},
-        summary=(
-            "Inconclusive: the patch, noise or seasonality. Ruled out: a price change or sale, "
-            "off-topic reviews or a review bomb, a change in who reviewed. The claims below passed "
-            "the verifier. (sample data)"
-        ),
+        summary=verdict_text(VERDICTS["5012"]) + " (sample data)",
+        verdict=VERDICTS["5012"],
         findings=[{"title": "The patch", "hypothesis": "H1", "claim_ids": ["c1"]}],
         hypotheses=_hypotheses(
             H1="inconclusive", H2="rejected", H3="rejected", H4="rejected", H5="inconclusive"

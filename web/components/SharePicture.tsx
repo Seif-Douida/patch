@@ -1,21 +1,6 @@
+import { ShareGrid, ShareLine, ShareScale } from "@/components/ShareLine";
 import { dayRange } from "@/lib/levelWords";
 import type { RecentShare } from "@/lib/recent";
-
-/** The line's pieces, in percent of the picture; a day without a share starts a new one. */
-function pieces(points: RecentShare["points"]): string[] {
-  const paths: string[] = [];
-  let current = "";
-  points.forEach(({ share }, i) => {
-    if (share === null) {
-      if (current) paths.push(current);
-      current = "";
-      return;
-    }
-    const x = (100 * (i + 0.5)) / points.length;
-    current += `${current ? "L" : "M"}${x.toFixed(2)} ${(100 * (1 - share)).toFixed(2)}`;
-  });
-  return current ? [...paths, current] : paths;
-}
 
 /**
  * A game page's one picture: four months of its share, its usual level as a line across, and Steam
@@ -35,11 +20,7 @@ export function SharePicture({ recent, usual }: { recent: RecentShare; usual: nu
             "Each point covers seven days, because the game has few reviews a day."}
       </p>
       <div className="picture-frame">
-        <div className="picture-scale" aria-hidden="true">
-          <span style={{ top: "0%" }}>100%</span>
-          <span style={{ top: "50%" }}>50%</span>
-          <span style={{ top: "100%" }}>0%</span>
-        </div>
+        <ShareScale />
         <div className="picture-plot">
           <svg
             role="img"
@@ -56,15 +37,11 @@ export function SharePicture({ recent, usual }: { recent: RecentShare; usual: nu
                 height={100}
               />
             )}
-            {[0, 50, 100].map((y) => (
-              <line key={y} className="picture-grid" x1={0} x2={100} y1={y} y2={y} />
-            ))}
+            <ShareGrid />
             {usual !== null && (
               <line className="picture-usual" x1={0} x2={100} y1={100 - usual} y2={100 - usual} />
             )}
-            {pieces(points).map((d) => (
-              <path key={d} className="picture-share" d={d} />
-            ))}
+            <ShareLine points={points} />
           </svg>
           {awards && (
             // Centred on its band, and kept inside the picture's edges (the label is 8rem wide).

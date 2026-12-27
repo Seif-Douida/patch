@@ -193,20 +193,22 @@ def _estimated(row: StoredEstimate) -> bool:
 
 
 def serve(rows: Iterable[StoredEstimate], method: str, *, fallback: bool) -> list[StoredEstimate]:
-    """One row per bundle and horizon: `method`'s; with `fallback`, the interrupted time series
-    row where `method` has no estimate with a range and it has one (carrying `method`'s reason),
-    or where `method` has no row at all (aspects and the established sample have only interrupted
-    time series). Sorted by bundle and horizon."""
+    """One row per bundle and horizon: `method`'s; with `fallback`, the other method's where
+    `method` has no estimate with a range and the other has one (carrying `method`'s reason): a
+    game with a short history has no interrupted time series, one with a recent update no synthetic
+    control. Where `method` has no row at all, the interrupted time series one (aspects and the
+    established sample have only that). Sorted by bundle and horizon."""
+    other = Method.SYNTH.value if method == Method.ITS.value else Method.ITS.value
     by_key = {(r.bundle_id, r.horizon, r.method): r for r in rows}
     served: list[StoredEstimate] = []
     for bundle_id, horizon in sorted({(b, h) for b, h, _ in by_key}):
         default = by_key.get((bundle_id, horizon, method))
-        its = by_key.get((bundle_id, horizon, Method.ITS.value))
+        second = by_key.get((bundle_id, horizon, other)) if fallback else None
         if default is None:
-            if fallback and its is not None:
-                served.append(replace(its, reason=NOT_RUN) if _estimated(its) else its)
-        elif fallback and not _estimated(default) and its is not None and _estimated(its):
-            served.append(replace(its, reason=default.reason))
+            if second is not None and other == Method.ITS.value:
+                served.append(replace(second, reason=NOT_RUN) if _estimated(second) else second)
+        elif second is not None and not _estimated(default) and _estimated(second):
+            served.append(replace(second, reason=default.reason))
         else:
             served.append(default)
     return served
@@ -224,7 +226,7 @@ def estimate_patch_effect(
 ) -> list[StoredEstimate]:
     """The estimates for the bundle holding `patch_id`, one per horizon, as of run `as_of` (the
     latest by default). `method=None` means config/causal.yaml's default; where the default has no
-    estimate, the interrupted time series row is returned instead, carrying the default's reason."""
+    estimate, the other method's row is returned instead, carrying the default's reason."""
     bundle_id = _bundle_of(connection, patch_id, as_of)
     if bundle_id is None:
         return []
@@ -233,7 +235,7 @@ def estimate_patch_effect(
         connection,
         outcome=outcome,
         sample=sample,
-        methods={chosen, Method.ITS.value},
+        methods=set(Method),
         bundle_id=bundle_id,
         as_of=as_of,
     )

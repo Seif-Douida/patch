@@ -3,110 +3,50 @@
 import Link from "next/link";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 
-import { AspectShift } from "@/components/AspectShift";
-import { EstimateMark, ScaleAxis } from "@/components/EstimateMark";
-import { beforeAfter, weakAspects } from "@/lib/aspects";
-import { describeEffect } from "@/lib/effects";
-import {
-  FIRST_ROWS,
-  MORE_ROWS,
-  type PatchWindow,
-  VERDICT_LABELS,
-  patchWindows,
-  windowName,
-} from "@/lib/patches";
+import { FIRST_ROWS, MORE_ROWS, type Update, clearUpdates, updatesOf } from "@/lib/patches";
 import { reportHref } from "@/lib/reports";
 import { PATCH_LABELS, formatDate } from "@/lib/series";
-import type { AspectModel, AspectSeries, CausalInfo, Patch } from "@/lib/types";
+import type { Patch } from "@/lib/types";
+import { fullDay, rowWords } from "@/lib/verdict";
 
-// The game page's one patch section (design F7): every tested patch as a row with its estimate on
-// a shared scale, newest first, eight at a time; open a row for its sentence, posts, report and
-// what negative reviews mention before and after. A second view lists every post.
+// The game page's updates: what the reviews did after each, newest first, eight at a time. The ones
+// followed by a clear change come first; the other updates and every post are one click away.
 
-type View = "tested" | "all";
+type View = "clear" | "updates" | "posts";
 
-type Props = {
-  appid: number;
-  patches: Patch[];
-  aspects: AspectSeries | null;
-  model: AspectModel | null;
-  causal: CausalInfo | null;
-  discountsFrom: string | null;
-};
-
-function KeyDot({ kind }: { kind: "up" | "down" | "unclear" }) {
-  return (
-    <svg className="key-dot" viewBox="0 0 14 14" aria-hidden="true">
-      <circle className={`mark-dot mark-${kind}`} cx={7} cy={7} r={5} />
-    </svg>
-  );
-}
-
-function Caret() {
-  return (
-    <svg className="patch-caret" viewBox="0 0 10 10" aria-hidden="true">
-      <polyline points="3,2 7,5 3,8" />
-    </svg>
-  );
-}
-
-function Panel({
-  id,
-  entry,
-  appid,
-  aspects,
-  weak,
-  causal,
-  discountsFrom,
-}: {
-  id: string;
-  entry: PatchWindow;
-  appid: number;
-  aspects: AspectSeries | null;
-  weak: Set<string>;
-  causal: CausalInfo | null;
-  discountsFrom: string | null;
-}) {
-  const text = entry.effect
-    ? describeEffect(entry.effect, {
-        patchDate: entry.start,
-        defaultMethod: causal?.default_method ?? null,
-        discountsFrom,
-      })
-    : { line: "No estimate.", notes: [] };
-  return (
-    <div id={id} className="patch-panel">
-      {/* The verdict in words, so colour is never its only carrier (design F7). */}
-      {entry.horizon && <p className="patch-verdict">{VERDICT_LABELS[entry.verdict]}</p>}
-      <div className="patch-effect">
-        <p className="patch-effect-line">{text.line}</p>
-        {text.notes.length > 0 && (
-          <ul className="patch-effect-notes">
-            {text.notes.map((note) => (
-              <li key={note}>{note}</li>
-            ))}
-          </ul>
-        )}
-      </div>
-      <ul className="patch-posts">
-        {entry.patches.map((patch) => (
-          <li key={`${patch.date}-${patch.url}`}>
-            <span className="patch-post-date">{formatDate(patch.date)}</span>{" "}
-            <a href={patch.url} rel="noopener noreferrer">
-              {patch.title}
-            </a>
-          </li>
-        ))}
-      </ul>
-      {entry.report && (
-        <p className="patch-report">
-          <Link href={reportHref(appid, entry.report)} prefetch={false}>
-            Read the report
-          </Link>
-        </p>
+function UpdateRow({ appid, update }: { appid: number; update: Update }) {
+  const words = rowWords(update.verdict);
+  const body = (
+    <>
+      <span className="update-name">{update.title}</span>
+      <span className="update-day">
+        {fullDay(update.start)}
+        {words?.change && `. ${words.change}.`}
+      </span>
+      {words && (
+        <span className="update-level" data-level={update.verdict?.level ?? "waiting"}>
+          {words.level}
+        </span>
       )}
-      {aspects && <AspectShift comparison={beforeAfter(aspects, entry.start)} weak={weak} />}
-    </div>
+    </>
+  );
+  return (
+    <li>
+      {update.report ? (
+        <Link
+          className="update-row"
+          data-row-focus=""
+          href={reportHref(appid, update.report)}
+          prefetch={false}
+        >
+          {body}
+        </Link>
+      ) : (
+        <a className="update-row" data-row-focus="" href={update.url} rel="noopener noreferrer">
+          {body}
+        </a>
+      )}
+    </li>
   );
 }
 
@@ -119,39 +59,22 @@ function More({ left, one, many, onMore }: MoreProps) {
       <button type="button" onClick={onMore}>
         Show {Math.min(MORE_ROWS, left)} more
       </button>
-      <span>
-        {`${left} older ${left === 1 ? one : many}`}
-      </span>
+      <span>{`${left} older ${left === 1 ? one : many}`}</span>
     </p>
   );
 }
 
-export function PatchList({ appid, patches, aspects, model, causal, discountsFrom }: Props) {
-  const windows = useMemo(() => patchWindows(patches), [patches]);
-  const posts = useMemo(
-    () => [...patches].sort((a, b) => b.date.localeCompare(a.date)),
-    [patches],
-  );
-  const weak = useMemo(() => weakAspects(model), [model]);
-  const [view, setView] = useState<View>("tested");
+export function PatchList({ appid, patches }: { appid: number; patches: Patch[] }) {
+  const updates = useMemo(() => updatesOf(patches), [patches]);
+  const clear = useMemo(() => clearUpdates(updates), [updates]);
+  const posts = useMemo(() => [...patches].sort((a, b) => b.date.localeCompare(a.date)), [patches]);
+  const [view, setView] = useState<View>(clear.length > 0 ? "clear" : "updates");
   const [shown, setShown] = useState(FIRST_ROWS);
-  const [open, setOpen] = useState<Set<string>>(
-    () => new Set(windows[0] ? [windows[0].start] : []),
-  );
   const prefix = useId();
 
   function choose(next: View) {
     setView(next);
     setShown(FIRST_ROWS);
-  }
-
-  function toggle(start: string) {
-    setOpen((current) => {
-      const next = new Set(current);
-      if (next.has(start)) next.delete(start);
-      else next.add(start);
-      return next;
-    });
   }
 
   // "Show N more" moves focus to the first row it revealed: the button may be gone (nothing left),
@@ -170,84 +93,45 @@ export function PatchList({ appid, patches, aspects, model, causal, discountsFro
     setShown((count) => count + MORE_ROWS);
   };
 
+  const views: [View, string][] = [
+    ["updates", `All updates (${updates.length})`],
+    ["posts", `Every post (${posts.length})`],
+  ];
+  if (clear.length > 0) views.unshift(["clear", `Clear changes (${clear.length})`]);
+  const rows = view === "clear" ? clear : updates;
+
   return (
     <section ref={section} className="patch-list" aria-labelledby={`${prefix}-heading`}>
-      <h2 id={`${prefix}-heading`}>Patches</h2>
-      <p className="chart-note">
-        Newest first. Patches a few days apart share one estimate and one report.
-      </p>
-      <div className="range-filter patch-views" role="group" aria-label="Patches shown">
-        <button type="button" aria-pressed={view === "tested"} onClick={() => choose("tested")}>
-          Tested patches ({windows.length})
-        </button>
-        <button type="button" aria-pressed={view === "all"} onClick={() => choose("all")}>
-          All posts ({posts.length})
-        </button>
+      <h2 id={`${prefix}-heading`}>What the reviews did after each update</h2>
+      {clear.length > 0 && (
+        <p className="bar-key">
+          A change close to an update isn&apos;t always the update&apos;s doing. Each report says
+          what else came out.
+        </p>
+      )}
+      <div className="range-filter patch-views" role="group" aria-label="Updates shown">
+        {views.map(([name, label]) => (
+          <button key={name} type="button" aria-pressed={view === name} onClick={() => choose(name)}>
+            {label}
+          </button>
+        ))}
       </div>
 
-      {view === "tested" &&
-        (windows.length === 0 ? (
-          <p>No tested patches in this period.</p>
+      {view !== "posts" &&
+        (rows.length === 0 ? (
+          <p>No updates in this period.</p>
         ) : (
           <>
-            <ul className="chart-key patch-key" aria-label="Estimate key">
-              {(["up", "down", "unclear"] as const).map((kind) => (
-                <li key={kind}>
-                  <KeyDot kind={kind} />
-                  {VERDICT_LABELS[kind]}
-                </li>
+            <ul className="update-rows">
+              {rows.slice(0, shown).map((update) => (
+                <UpdateRow key={update.start} appid={appid} update={update} />
               ))}
-              <li className="patch-key-note">
-                Line: 90% range. Scale: change in positive share, in points, over the 14 days
-                after a patch (7 when there&apos;s no 14-day estimate), from −100 to +100.
-              </li>
             </ul>
-            <div className="patch-row patch-head" aria-hidden="true">
-              <span />
-              <span className="patch-date">Date</span>
-              <span className="patch-title">Patch</span>
-              <ScaleAxis />
-            </div>
-            <ul className="patch-rows">
-              {windows.slice(0, shown).map((entry) => {
-                const isOpen = open.has(entry.start);
-                const panel = `${prefix}-${entry.start}`;
-                return (
-                  <li key={entry.start}>
-                    <button
-                      type="button"
-                      className="patch-row"
-                      data-row-focus=""
-                      aria-expanded={isOpen}
-                      aria-controls={isOpen ? panel : undefined}
-                      aria-label={windowName(entry)}
-                      onClick={() => toggle(entry.start)}
-                    >
-                      <Caret />
-                      <span className="patch-date">{formatDate(entry.start)}</span>
-                      <span className="patch-title">{entry.title}</span>
-                      <EstimateMark horizon={entry.horizon} />
-                    </button>
-                    {isOpen && (
-                      <Panel
-                        id={panel}
-                        entry={entry}
-                        appid={appid}
-                        aspects={aspects}
-                        weak={weak}
-                        causal={causal}
-                        discountsFrom={discountsFrom}
-                      />
-                    )}
-                  </li>
-                );
-              })}
-            </ul>
-            <More left={windows.length - shown} one="tested patch" many="tested patches" onMore={more} />
+            <More left={rows.length - shown} one="update" many="updates" onMore={more} />
           </>
         ))}
 
-      {view === "all" &&
+      {view === "posts" &&
         (posts.length === 0 ? (
           <p>No official posts in this period.</p>
         ) : (
@@ -284,8 +168,8 @@ export function PatchList({ appid, patches, aspects, model, causal, discountsFro
             </div>
             <More left={posts.length - shown} one="post" many="posts" onMore={more} />
             <p className="method-note">
-              Each post is labelled by its title. Major updates and patches are the ones
-              PatchPulse tests for an effect on reviews; the rest are shown for context.
+              Each post is labelled by its title. Major updates and patches get a report; the rest
+              are listed beside a change when they came out close to it.
             </p>
           </>
         ))}
