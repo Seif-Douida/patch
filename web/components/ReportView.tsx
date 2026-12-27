@@ -84,7 +84,10 @@ function PlayersSection({ said }: { said: Said }) {
     <section className="players-say" aria-labelledby="players-title">
       <h2 id="players-title">What players say</h2>
       {!said.grew && (
-        <p>No single complaint clearly grew. These are the most common ones.</p>
+        <p>
+          These are the most common complaints. Counted in all reviews, good and bad, none of them
+          clearly grew.
+        </p>
       )}
       <p className="bar-key">
         In every 100 negative reviews. The line on each bar is the two weeks before.

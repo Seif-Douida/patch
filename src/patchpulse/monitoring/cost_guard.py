@@ -42,10 +42,10 @@ _COST_COLUMNS = ("totalCost", "Cost", "PreTaxCost")
 # The most a job replica may use (tests/infra/test_zero_cost_guards.py); assumed when an
 # execution doesn't say.
 MAX_JOB_VCPU = Decimal(1)
-# The longest any job may run (its replicaTimeout, capped by tests/infra/test_zero_cost_guards.py).
+# The longest any job may run: pp-nightly's replicaTimeout (tests/infra/test_zero_cost_guards.py).
 # Azure stops an execution there, so none can use more, even one listed without an endTime: a failed
 # execution has none, and counting it "until now" tripped the guard on 2026-10-08.
-MAX_JOB_SECONDS = Decimal(2700)
+MAX_JOB_SECONDS = Decimal(3600)
 
 
 def month_to_date_cost(query_response: Mapping[str, Any]) -> Decimal:

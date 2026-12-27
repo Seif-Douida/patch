@@ -1,4 +1,4 @@
-"""What keeps a night within its 45 minutes: steps side by side, and dbt's slowest nodes by name."""
+"""What keeps a night within its time: steps side by side, and dbt's slowest nodes by name."""
 
 from __future__ import annotations
 

@@ -155,8 +155,9 @@ RECLASSIFY_CHUNK = 1_000
 # night's export and publish with it, as run 91 did (23 Dec 2026, dbt 1,141 s after three games'
 # history arrived). Measured 9-21 Dec with 12 games: the job's start before the run's clock 90 s,
 # the index's last batch and reconciliation up to ~110 s, bundle through publish up to 350 s
-# (outside the reports' and online evals' own budgets), with room for 15 games.
-NIGHT_SECONDS = 2_700
+# (outside the reports' and online evals' own budgets), with room for 15 games. 60 minutes since
+# "What players say", whose big falls take about 13 to count (ADR-017 amendment, 27 Dec 2026).
+NIGHT_SECONDS = 3_600
 NIGHT_RESERVE_S = 720
 JOB_START_S = 90
 LAST_STAGES_S = 420  # bundle through publish
@@ -763,7 +764,7 @@ def _run_stages(
         with run.stage("spotcheck"):
             run.stages["spotcheck"] = _spotcheck(run, settings, publisher, spotcheck, now, clock)
 
-    # Side by side: one after the other they took 24 of the night's 45 minutes with 15 games, and
+    # Side by side: one after the other they took 24 of a night's 45 minutes with 15 games, and
     # the estimates, the index and the reports got no time (run 96, 27 Dec 2026).
     with _beside(check_labels), run.stage("dbt"):
         waiting, build = _taxonomy_switch(run)

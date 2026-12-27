@@ -54,9 +54,9 @@ class Settings(BaseSettings):
     # with, and the stage's time budget. No key means the stage is skipped; 0 turns it off.
     gemini_api_key: SecretStr | None = None
     reports_budget_minutes: int = 3
-    # "What players say" (pipeline/said.py): the step's time budget; a long fall takes about 21
-    # minutes to count. 0 keeps the step and the section off the site: it stays 0 until the
-    # section passes its test (evals/said/marks.yaml).
+    # "What players say" (pipeline/said.py): the step's time budget; a big fall takes about 13
+    # minutes to count. 0 keeps the step and the section off the site: it stays 0 until a person
+    # has read the first real sections.
     said_budget_minutes: int = 0
     # Phase 5 (Task 18): Langfuse, where every report is traced. No keys: no traces.
     langfuse_public_key: str | None = None

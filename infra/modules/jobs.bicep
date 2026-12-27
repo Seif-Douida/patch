@@ -2,9 +2,9 @@
 // migrations when deploy.yml starts it, pp-retrain trains a challenger when retrain.yml starts it
 // (Phase 7). All run the jobs image in the pp-api environment, so their logs go to the same capped
 // workspace.
-// $0 guard values are literals (ADR-017): at most 1 vCPU / 2 GiB, 45 min, no retries, one replica,
-// and at most one scheduled run a day. Worst case 31 x 2,700 s x 1 vCPU = 83.7k of the 180k vCPU-s
-// grant.
+// $0 guard values are literals (ADR-017): at most 1 vCPU / 2 GiB, no retries, one replica, 60 min
+// for pp-nightly and 45 for the others, and a night every other day. Worst case 16 x 3,600 s x
+// 1 vCPU = 57.6k of the 180k vCPU-s grant.
 param location string
 param tags object
 param environmentId string
@@ -78,7 +78,8 @@ resource nightly 'Microsoft.App/jobs@2025-07-01' = {
         parallelism: 1
         replicaCompletionCount: 1
       }
-      replicaTimeout: 2700
+      // 60 min is only free every other day (ADR-017 amendment, 27 Dec 2026).
+      replicaTimeout: 3600
       replicaRetryLimit: 0
       secrets: [
         {
@@ -166,12 +167,11 @@ resource nightly 'Microsoft.App/jobs@2025-07-01' = {
               secretRef: 'github-app-key'
             }
             {
-              // Of the 45 min: 10 backfill, 5 scoring, 4 spot-check, 5 indexing, 2 effects,
-              // 2 drift, 3 reports and 2 online evals leave 12 for the incremental stages, dbt,
-              // the reconciliation and the export; the runner stops the budgeted stages 10 min
-              // before the timeout whatever their budgets (NIGHT_RESERVE_S). Backfill had 25
-              // until the refill was over (Phase 5) and 20 until Phase 7 (it ran 0 s on 17 Nov
-              // 2026: every game's history is complete).
+              // Of the 60 min: 10 backfill, 5 scoring, 6 spot-check (beside dbt), 5 indexing,
+              // 2 effects, 2 drift, 3 reports, 2 online evals and 15 for "What players say" leave
+              // 10 for the incremental stages, dbt, the reconciliation and the export; the runner
+              // stops the budgeted stages 12 min before the timeout whatever their budgets
+              // (NIGHT_RESERVE_S). The backfill has run 0 s since every game's history is complete.
               name: 'PP_BACKFILL_BUDGET_MINUTES'
               value: '10'
             }
@@ -197,6 +197,12 @@ resource nightly 'Microsoft.App/jobs@2025-07-01' = {
               // what's left waits a night. 0 turns it off.
               name: 'PP_REPORTS_BUDGET_MINUTES'
               value: '3'
+            }
+            {
+              // "What players say" on each clear fall that has none yet; what's left waits a
+              // night. 0 turns it off, until its first real sections have been read; then 15.
+              name: 'PP_SAID_BUDGET_MINUTES'
+              value: '0'
             }
             {
               // Phase 7 (design D3): the teacher spot-check, 100 requests to Gemini Decision 2

@@ -154,10 +154,10 @@ describe("ReportView", () => {
     const { rerender } = render(
       <ReportView report={report()} verdict={sampleVerdict()} said={players({ grew: false })} />,
     );
-    expect(screen.getByText(/^No single complaint clearly grew\./)).toBeTruthy();
+    expect(screen.getByText(/none of them clearly grew\.$/)).toBeTruthy();
 
     rerender(<ReportView report={report()} verdict={sampleVerdict()} said={players()} />);
-    expect(screen.queryByText(/^No single complaint clearly grew\./)).toBeNull();
+    expect(screen.queryByText(/none of them clearly grew\.$/)).toBeNull();
   });
 
   it("without_a_section_or_a_clear_change_nothing_is_said", () => {
