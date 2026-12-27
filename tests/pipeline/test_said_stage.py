@@ -19,6 +19,7 @@ from patchpulse.agent.said import (
     MIN_REVIEWS,
     READ,
     SAID_VERSION,
+    TOGETHER,
     Counted,
     Days,
     Found,
@@ -220,7 +221,7 @@ def test_counting_takes_as_long_as_google_lets_one_key() -> None:
     assert alone == 1_200  # 50 look-alike requests a minute
     assert 480 < fives < 600  # the key's tokens a minute
     # More keys have more tokens, never more look-alike requests.
-    assert counting_seconds(1_000, 0, config, keys=5) == alone
+    assert counting_seconds(1_000, 0, config, keys=5, together=1) == alone
     assert counting_seconds(1_000, 0, config, keys=5, together=5) == 240
     # The reviews read are asked about every draft, so each takes longer.
     assert counting_seconds(0, 200, config) > counting_seconds(200, 0, config)
@@ -244,7 +245,8 @@ def test_a_section_is_made_with_the_two_models(tmp_path: Path) -> None:
 
     assert made is not None
     assert [(p.text, p.share, p.before) for p in made.said.points] == [(CRASH, 50, 0)]
-    assert client.asked == 300 + 1  # each review once, and whether the sentence names a person
+    # Each review once, in fives, and whether the sentence names a person.
+    assert client.asked == 300 / TOGETHER + 1
 
 
 def test_a_section_stops_when_the_time_is_up(tmp_path: Path) -> None:

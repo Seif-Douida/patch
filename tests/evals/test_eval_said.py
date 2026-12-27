@@ -174,8 +174,8 @@ def test_a_run_goes_on_where_the_quota_stopped_it(tmp_path: Path) -> None:
         )
 
     with pytest.raises(UnfinishedError):
-        run(150)
-    found, _ = run(150)  # 225 answers in all: 150 were kept
+        run(30)
+    found, _ = run(30)  # 47 requests in all: 30 were kept
     assert found[0][1].said.points
 
 
@@ -349,6 +349,10 @@ def test_each_mark_can_fail_alone() -> None:
     silent = json.loads(json.dumps(RESULTS))
     silent[0]["sentences"][0]["outcome"] = "not_new"
     assert failed(checks(results=silent)) == ["A fall gets at least one sentence"]
+    silent[0]["sentences"][0]["outcome"] = "common"  # on the page, as one that didn't grow
+    assert failed(checks(results=silent)) == []
+    silent[1]["sentences"][0]["outcome"] = "common"
+    assert failed(checks(results=silent)) == []
     grew = json.loads(json.dumps(RESULTS))
     grew[1]["sentences"][0]["outcome"] = "shown"
     assert failed(checks(results=grew)) == []  # 1 of 20
@@ -367,7 +371,8 @@ def test_the_report_says_who_checked_and_what_was_found() -> None:
 
     assert text.startswith("# What players say: the test\n\nFailed, 2026-12-27.")
     assert "No person checked them." in text
-    assert f"| Lantern Hollow | 2026-09-01 | {CRASH} | 50 | 4 |" in text
+    assert f"| Lantern Hollow | 2026-09-01 | {CRASH} | 50 | 4 | yes |" in text
+    assert "1 of 1, 1 with one that grew" in text
 
 
 def test_the_committed_marks_and_plants_can_be_read() -> None:
@@ -515,9 +520,9 @@ def test_a_run_with_several_reviews_a_request_keeps_its_own_files(
     write_periods(said_dir / "periods.csv", [replace(fall, part="dev")])
     run = ["said", "run", "--part", "dev", "--data-dir", str(data)]
 
-    assert main(run) == 0
+    assert main([*run, "--together", "1"]) == 0
     alone = client.asked
-    assert main([*run, "--together", "5"]) == 0
+    assert main(run) == 0  # in fives, as it ships
     assert alone == 225  # each review, and whether the sentence names a person
     assert client.asked - alone == 23 + 23  # 112 now and 112 before, in fives
 

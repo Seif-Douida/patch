@@ -598,6 +598,7 @@ def test_a_report_carries_what_players_say_when_there_is_a_section() -> None:
         "total": 4772,
         "counted_before": 36,
         "total_before": 36,
+        "grew": True,
         "withheld": ["rare"],
     }
     assert load(files, "reports/c.json")["said"] is None

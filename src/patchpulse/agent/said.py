@@ -9,9 +9,12 @@ that grew the most, then on up to COUNT others of the period and COUNT of before
 - **The draw** is random but fixed: reviews are ordered by a hash of their ids. In a big period,
   the reviews that were read, which chose the sentences, are never counted. A period of COUNT
   reviews or fewer is counted whole: it's then no sample.
-- **Shown:** a complaint in at least MIN_SHARE of 100 negative reviews, which grew per 100 reviews
-  of all kinds, by the verdict's own line for complaints. With fewer than MIN_BEFORE reviews to
-  count on before, the comparison takes the most it could have been: as if all had made it.
+- **Shown:** a complaint in at least MIN_SHARE of the negative reviews, which grew: per 100 reviews
+  of all kinds, by the verdict's own line for complaints, and without weighing less among the
+  negative ones. With fewer than MIN_BEFORE reviews to count on before, the comparison takes the
+  most it could have been: as if all had made it.
+- **When none grew,** which is usual in a small fall, the section says so (`Said.grew`) and shows
+  the most common ones: more players are unhappy about the same things.
 - **Never shown:** a sentence with a number, a link, a person's name, a cause, how many players
   say it, or LEAK_WORDS words in a row from a review the writer read. A hostile review can make the
   writer write something, but the sentence then needs one other review in ten to say it too.
@@ -58,9 +61,12 @@ MIN_SHARE = 0.1  # of the negative reviews counted
 DRAFT_SHARE = 0.05  # of those read: under it a draft would hardly reach MIN_SHARE
 YES = 0.5  # the counter's probability from which a review makes the complaint
 SAME_REVIEWS = 0.5  # two complaints whose reviews overlap this much are one
-TOGETHER = 1  # reviews the counter is asked about in one request
+TOGETHER = 5  # reviews the counter is asked about in one request
+RULES = 3  # raised when a change to the code, not to what is above, changes what a section says
 
 SHOWN = "shown"
+COMMON = "common"  # on the page because no complaint grew
+ON_PAGE = frozenset({SHOWN, COMMON})
 _UNSAFE = frozenset({"copied", "person", "link"})  # the sentence itself isn't kept
 WRITE_SCHEMA: dict[str, Any] = {
     "type": "object",
@@ -102,6 +108,7 @@ class Said(_Model):
     total: int  # of the period's, long enough to read
     counted_before: int
     total_before: int
+    grew: bool = True  # False: no complaint did, and the points are the most common ones
     withheld: tuple[str, ...] = ()  # why the other sentences aren't shown
 
 
@@ -145,7 +152,7 @@ class Counted:
     """What became of one sentence of the writer's."""
 
     text: str  # empty when the sentence itself can't be kept
-    outcome: str  # SHOWN, or why not; "dropped": a draft that wasn't among the FINALISTS
+    outcome: str  # one of ON_PAGE, or why not; "dropped": a draft that isn't among the FINALISTS
     yes: tuple[int, ...] = ()  # the period's reviews that make the complaint
     asked: int = 0
     share: float = 0.0  # a dropped draft's: of the reviews read
@@ -187,7 +194,7 @@ def method(together: int = TOGETHER) -> str:
     return _hash(
         *(_prompt(name) for name in ("said", "said_count", "said_names")),
         [READ, READ_CHARS, COUNT, MIN_REVIEWS, MIN_BEFORE, MAX_DRAFTS, FINALISTS, MAX_SHOWN],
-        [MAX_WORDS, MIN_SHARE, DRAFT_SHARE, YES, SAME_REVIEWS, CLEANING_VERSION],
+        [MAX_WORDS, MIN_SHARE, DRAFT_SHARE, YES, SAME_REVIEWS, CLEANING_VERSION, RULES],
         *several,
     )[:12]
 
@@ -361,7 +368,8 @@ def _judge(
     then: Mapping[int, Mapping[str, float]],
     periods: tuple[Days, Days],
 ) -> dict[str, Counted]:
-    """What becomes of each sentence that was counted."""
+    """What becomes of each sentence that was counted: up to MAX_SHOWN go on the page, of those that
+    grew or, when none did, of the most common."""
     found: dict[str, Counted] = {}
     for text in texts:
         here, there = _side(now, text), _side(then, text, least=MIN_BEFORE)
@@ -370,6 +378,8 @@ def _judge(
             outcome = "rare"
         elif not (enough and stands_out(*_rise(here, there, periods))):
             outcome = "not_new"
+        elif there.asked and here.share < there.share:
+            outcome = "not_new"  # more unhappy players, but fewer of them about this
         else:
             outcome = SHOWN
         before = there.share if there.asked else None
@@ -384,6 +394,16 @@ def _judge(
             found[point.text] = replace(point, outcome="extra")
         else:
             kept.append(point)
+    if kept:
+        return found
+    for point in sorted(found.values(), key=lambda c: (-c.share, c.text)):
+        if (
+            point.outcome == "not_new"
+            and len(kept) < MAX_SHOWN
+            and all(_overlap(point.yes, other.yes) < SAME_REVIEWS for other in kept)
+        ):
+            kept.append(point)
+            found[point.text] = replace(point, outcome=COMMON)
     return found
 
 
@@ -431,7 +451,7 @@ def what_players_say(
         judged[t] if t in judged else Counted("" if broken[t] in _UNSAFE else t, broken[t])
         for t in texts
     )
-    shown = sorted((c for c in counted if c.outcome == SHOWN), key=lambda c: (-c.share, c.text))
+    shown = sorted((c for c in counted if c.outcome in ON_PAGE), key=lambda c: (-c.share, c.text))
     said = Said(
         version=method(together),
         points=tuple(
@@ -446,6 +466,7 @@ def what_players_say(
         total=sample.total,
         counted_before=len(then),
         total_before=sample.total_before,
-        withheld=tuple(c.outcome for c in counted if c.outcome != SHOWN),
+        grew=all(c.outcome == SHOWN for c in shown),
+        withheld=tuple(c.outcome for c in counted if c.outcome not in ON_PAGE),
     )
     return Found(said, counted, sample, now)

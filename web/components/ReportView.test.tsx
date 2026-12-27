@@ -65,6 +65,7 @@ function players(extra: Partial<Said> = {}): Said {
     total: 4772,
     counted_before: 151,
     total_before: 151,
+    grew: true,
     withheld: [],
     ...extra,
   };
@@ -147,6 +148,16 @@ describe("ReportView", () => {
     render(<ReportView report={report()} verdict={sampleVerdict()} said={players(counts)} />);
 
     expect(screen.getByRole("region", { name: "What players say" }).textContent).toContain(words);
+  });
+
+  it("when_no_complaint_grew_the_section_says_so", () => {
+    const { rerender } = render(
+      <ReportView report={report()} verdict={sampleVerdict()} said={players({ grew: false })} />,
+    );
+    expect(screen.getByText(/^No single complaint clearly grew\./)).toBeTruthy();
+
+    rerender(<ReportView report={report()} verdict={sampleVerdict()} said={players()} />);
+    expect(screen.queryByText(/^No single complaint clearly grew\./)).toBeNull();
   });
 
   it("without_a_section_or_a_clear_change_nothing_is_said", () => {

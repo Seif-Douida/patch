@@ -170,6 +170,7 @@ export type Said = {
   total: number; // of the period's, long enough to read
   counted_before: number;
   total_before: number;
+  grew: boolean; // false: no complaint did, and these are the most common ones
   withheld: string[]; // why the other sentences aren't shown: codes
 };
 

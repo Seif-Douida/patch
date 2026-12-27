@@ -1,0 +1,585 @@
+{
+ "method": "6bfa8f29b40b",
+ "made": "2026-12-27",
+ "sections": [
+  {
+   "period": "553850-2026-02-23",
+   "kind": "fall",
+   "game": "Helldivers 2",
+   "days": [
+    "2026-02-23",
+    "2026-03-08"
+   ],
+   "counted": [
+    500,
+    1329
+   ],
+   "counted_before": [
+    500,
+    864
+   ],
+   "sentences": [
+    {
+     "text": "Updates frequently introduce performance issues and random crashes.",
+     "outcome": "rare",
+     "share": 2,
+     "before": 2,
+     "copied": false
+    },
+    {
+     "text": "Enemies can clip through walls and terrain objects.",
+     "outcome": "rare",
+     "share": 5,
+     "before": 5,
+     "copied": false
+    },
+    {
+     "text": "Updates routinely add undocumented nerfs to weapons and equipment.",
+     "outcome": "rare",
+     "share": 4,
+     "before": 1,
+     "copied": false
+    },
+    {
+     "text": "Solo matchmaking and hosting suffer from frequent disconnects and lobby errors.",
+     "outcome": "rare",
+     "share": 0,
+     "before": 0,
+     "copied": false
+    }
+   ]
+  },
+  {
+   "period": "553850-2026-04-18",
+   "kind": "fall",
+   "game": "Helldivers 2",
+   "days": [
+    "2026-04-18",
+    "2026-05-01"
+   ],
+   "counted": [
+    500,
+    3763
+   ],
+   "counted_before": [
+    371,
+    371
+   ],
+   "sentences": [
+    {
+     "text": "Updates constantly nerf existing weapons while buffing enemies to make the game less fun.",
+     "outcome": "extra",
+     "share": 11,
+     "before": 5,
+     "copied": false
+    },
+    {
+     "text": "New content is locked behind expensive warbonds that make the game feel heavily monetized.",
+     "outcome": "shown",
+     "share": 12,
+     "before": 6,
+     "copied": false
+    },
+    {
+     "text": "Bugs and performance issues persist for months without being fixed by the developers.",
+     "outcome": "shown",
+     "share": 11,
+     "before": 11,
+     "copied": false
+    },
+    {
+     "text": "Developers ignore community feedback and continue to push unwanted balancing changes.",
+     "outcome": "shown",
+     "share": 32,
+     "before": 15,
+     "copied": false
+    }
+   ]
+  },
+  {
+   "period": "553850-2026-10-10",
+   "kind": "fall",
+   "game": "Helldivers 2",
+   "days": [
+    "2026-10-10",
+    "2026-10-23"
+   ],
+   "counted": [
+    500,
+    4047
+   ],
+   "counted_before": [
+    192,
+    193
+   ],
+   "sentences": [
+    {
+     "text": "The new anti-cheat update breaks community mods that fix game issues.",
+     "outcome": "shown",
+     "share": 15,
+     "before": 0,
+     "copied": false
+    },
+    {
+     "text": "The recent patch introduces frequent crashes and prevents the game from launching.",
+     "outcome": "rare",
+     "share": 5,
+     "before": 1,
+     "copied": false
+    },
+    {
+     "text": "The developers repeatedly fail to fix long-standing bugs and gameplay issues.",
+     "outcome": "shown",
+     "share": 30,
+     "before": 14,
+     "copied": false
+    }
+   ]
+  },
+  {
+   "period": "949230-2026-04-22",
+   "kind": "fall",
+   "game": "Cities: Skylines II",
+   "days": [
+    "2026-04-22",
+    "2026-05-05"
+   ],
+   "counted": [
+    107,
+    107
+   ],
+   "counted_before": [
+    74,
+    74
+   ],
+   "sentences": [
+    {
+     "text": "The game suffers from severe performance issues and low frame rates.",
+     "outcome": "not_new",
+     "share": 24,
+     "before": 26,
+     "copied": false
+    },
+    {
+     "text": "Updates frequently break mods and delete saved game files.",
+     "outcome": "rare",
+     "share": 2,
+     "before": 0,
+     "copied": false
+    },
+    {
+     "text": "Traffic artificial intelligence behaves erratically and causes constant gridlock.",
+     "outcome": "cause",
+     "share": 0,
+     "before": null,
+     "copied": false
+    },
+    {
+     "text": "Frequent crashes disrupt gameplay and ruin progress.",
+     "outcome": "not_new",
+     "share": 15,
+     "before": 9,
+     "copied": false
+    }
+   ]
+  },
+  {
+   "period": "949230-2026-09-23",
+   "kind": "fall",
+   "game": "Cities: Skylines II",
+   "days": [
+    "2026-09-23",
+    "2026-10-06"
+   ],
+   "counted": [
+    486,
+    486
+   ],
+   "counted_before": [
+    122,
+    122
+   ],
+   "sentences": [
+    {
+     "text": "The performance is poorly optimized with severe frame rate drops.",
+     "outcome": "rare",
+     "share": 10,
+     "before": 12,
+     "copied": false
+    },
+    {
+     "text": "The simulation and economy systems feel superficial and broken.",
+     "outcome": "rare",
+     "share": 7,
+     "before": 5,
+     "copied": false
+    },
+    {
+     "text": "The traffic artificial intelligence behaves erratically and ignores basic road logic.",
+     "outcome": "rare",
+     "share": 5,
+     "before": 5,
+     "copied": false
+    },
+    {
+     "text": "The game lacks native Turkish language support.",
+     "outcome": "rare",
+     "share": 6,
+     "before": 1,
+     "copied": false
+    },
+    {
+     "text": "The publisher's community management exhibits bias and disrespect.",
+     "outcome": "shown",
+     "share": 36,
+     "before": 2,
+     "copied": false
+    }
+   ]
+  },
+  {
+   "period": "949230-2026-11-01",
+   "kind": "fall",
+   "game": "Cities: Skylines II",
+   "days": [
+    "2026-11-01",
+    "2026-11-14"
+   ],
+   "counted": [
+    160,
+    160
+   ],
+   "counted_before": [
+    59,
+    59
+   ],
+   "sentences": [
+    {
+     "text": "The game suffers from abysmal performance and very low framerates.",
+     "outcome": "shown",
+     "share": 22,
+     "before": 10,
+     "copied": false
+    },
+    {
+     "text": "Frequent crashes disrupt gameplay and prevent progression.",
+     "outcome": "not_new",
+     "share": 14,
+     "before": 14,
+     "copied": false
+    },
+    {
+     "text": "The built-in mod system fails constantly and breaks saves.",
+     "outcome": "rare",
+     "share": 0,
+     "before": 0,
+     "copied": false
+    },
+    {
+     "text": "The expensive downloadable content lacks meaningful content.",
+     "outcome": "rare",
+     "share": 2,
+     "before": 5,
+     "copied": false
+    }
+   ]
+  },
+  {
+   "period": "2694490-2025-12-12",
+   "kind": "fall",
+   "game": "Path of Exile 2",
+   "days": [
+    "2025-12-12",
+    "2025-12-25"
+   ],
+   "counted": [
+    500,
+    727
+   ],
+   "counted_before": [
+    97,
+    97
+   ],
+   "sentences": [
+    {
+     "text": "Frequent server disconnects and severe lag spikes ruin the gameplay.",
+     "outcome": "rare",
+     "share": 4,
+     "before": 3,
+     "copied": false
+    },
+    {
+     "text": "The game suffers from constant performance drops, freezing, and long loading screens.",
+     "outcome": "rare",
+     "share": 1,
+     "before": 0,
+     "copied": false
+    },
+    {
+     "text": "Dying in maps causes an unfair loss of hard-earned experience points.",
+     "outcome": "cause",
+     "share": 0,
+     "before": null,
+     "copied": false
+    },
+    {
+     "text": "The campaign maps are too large and repetitive.",
+     "outcome": "rare",
+     "share": 1,
+     "before": 1,
+     "copied": false
+    },
+    {
+     "text": "Microtransactions are extremely overpriced for an unfinished early access game.",
+     "outcome": "rare",
+     "share": 1,
+     "before": 2,
+     "copied": false
+    }
+   ]
+  },
+  {
+   "period": "2694490-2026-05-22",
+   "kind": "fall",
+   "game": "Path of Exile 2",
+   "days": [
+    "2026-05-22",
+    "2026-06-04"
+   ],
+   "counted": [
+    500,
+    804
+   ],
+   "counted_before": [
+    99,
+    99
+   ],
+   "sentences": [
+    {
+     "text": "Frequent connection drops and high ping spikes ruin boss fights.",
+     "outcome": "rare",
+     "share": 1,
+     "before": 0,
+     "copied": false
+    },
+    {
+     "text": "The campaign is excessively long and tedious to replay on new characters.",
+     "outcome": "rare",
+     "share": 7,
+     "before": 11,
+     "copied": false
+    },
+    {
+     "text": "Performance issues cause severe frame drops and crashes during combat.",
+     "outcome": "cause",
+     "share": 0,
+     "before": null,
+     "copied": false
+    },
+    {
+     "text": "Melee combat feels clunky, weak, and frustrating to play.",
+     "outcome": "rare",
+     "share": 2,
+     "before": 2,
+     "copied": false
+    }
+   ]
+  },
+  {
+   "period": "2694490-2026-12-01",
+   "kind": "fall",
+   "game": "Path of Exile 2",
+   "days": [
+    "2026-12-01",
+    "2026-12-14"
+   ],
+   "counted": [
+    500,
+    1416
+   ],
+   "counted_before": [
+    81,
+    81
+   ],
+   "sentences": [
+    {
+     "text": "The game suffers from constant lag spikes and severe network issues.",
+     "outcome": "rare",
+     "share": 5,
+     "before": 6,
+     "copied": false
+    },
+    {
+     "text": "Poor optimization causes frequent stuttering and crashes during gameplay.",
+     "outcome": "cause",
+     "share": 0,
+     "before": null,
+     "copied": false
+    },
+    {
+     "text": "Campaign bosses feature unfair and overly frustrating mechanics.",
+     "outcome": "rare",
+     "share": 5,
+     "before": 6,
+     "copied": false
+    },
+    {
+     "text": "Banned player accounts cannot be recovered through customer support.",
+     "outcome": "rare",
+     "share": 3,
+     "before": 22,
+     "copied": false
+    },
+    {
+     "text": "The game requires an always-online connection without an offline mode.",
+     "outcome": "rare",
+     "share": 1,
+     "before": 1,
+     "copied": false
+    }
+   ]
+  },
+  {
+   "period": "553850-2025-01-03",
+   "kind": "quiet",
+   "game": "Helldivers 2",
+   "days": [
+    "2025-01-03",
+    "2025-01-09"
+   ],
+   "counted": [
+    213,
+    213
+   ],
+   "counted_before": [
+    500,
+    670
+   ],
+   "sentences": [
+    {
+     "text": "The game suffers from frequent crashes and poor optimization.",
+     "outcome": "rare",
+     "share": 7,
+     "before": 9,
+     "copied": false
+    },
+    {
+     "text": "Network issues and connection errors disrupt multiplayer matches.",
+     "outcome": "not_new",
+     "share": 13,
+     "before": 15,
+     "copied": false
+    },
+    {
+     "text": "Recent updates ruined weapon balancing and made higher difficulties frustrating.",
+     "outcome": "rare",
+     "share": 1,
+     "before": 1,
+     "copied": false
+    },
+    {
+     "text": "The anti-cheat software causes performance problems and blocks mods.",
+     "outcome": "cause",
+     "share": 0,
+     "before": null,
+     "copied": false
+    }
+   ]
+  },
+  {
+   "period": "949230-2025-07-03",
+   "kind": "quiet",
+   "game": "Cities: Skylines II",
+   "days": [
+    "2025-07-03",
+    "2025-07-16"
+   ],
+   "counted": [
+    122,
+    122
+   ],
+   "counted_before": [
+    160,
+    160
+   ],
+   "sentences": [
+    {
+     "text": "Random crashes frequently ruin long play sessions and corrupt save files.",
+     "outcome": "rare",
+     "share": 3,
+     "before": 2,
+     "copied": false
+    },
+    {
+     "text": "Updates constantly break the game, making it entirely unable to launch.",
+     "outcome": "rare",
+     "share": 3,
+     "before": 4,
+     "copied": false
+    },
+    {
+     "text": "The poor optimization causes severe lag and low frame rates on powerful hardware.",
+     "outcome": "cause",
+     "share": 0,
+     "before": null,
+     "copied": false
+    },
+    {
+     "text": "The built in mod manager fails to load or locks up while downloading files.",
+     "outcome": "rare",
+     "share": 2,
+     "before": 2,
+     "copied": false
+    }
+   ]
+  },
+  {
+   "period": "2694490-2026-09-14",
+   "kind": "quiet",
+   "game": "Path of Exile 2",
+   "days": [
+    "2026-09-14",
+    "2026-09-27"
+   ],
+   "counted": [
+    103,
+    103
+   ],
+   "counted_before": [
+    146,
+    146
+   ],
+   "sentences": [
+    {
+     "text": "The campaign is too long and must be replayed for every new character.",
+     "outcome": "rare",
+     "share": 4,
+     "before": 8,
+     "copied": false
+    },
+    {
+     "text": "Servers suffer from severe lag spikes, rubberbanding, and random disconnections.",
+     "outcome": "rare",
+     "share": 1,
+     "before": 0,
+     "copied": false
+    },
+    {
+     "text": "Boss fights rely on frustrating one-shot mechanics and tiny damage windows.",
+     "outcome": "rare",
+     "share": 2,
+     "before": 0,
+     "copied": false
+    },
+    {
+     "text": "Performance drops significantly in the endgame, causing severe stuttering and low frame rates.",
+     "outcome": "cause",
+     "share": 0,
+     "before": null,
+     "copied": false
+    }
+   ]
+  }
+ ],
+ "planted": []
+}

@@ -4,7 +4,7 @@
     said smoke               One invented period with real models: nothing of Steam is sent.
     said run --part dev      Every section of the three games the prompts were written on.
     said run --part test     The others, once, with the planted instructions.
-    said compare             The dev run with --together reviews a request beside the plain one.
+    said compare             The dev run with --together reviews a request beside the one with 1.
     said pairs               Write what the separate reader checks, in the data folder.
     said score               Compare, and write reports/evals/players-say.md.
 
@@ -174,7 +174,7 @@ def _counter(settings: LabSettings, folder: Path, *, keys: int | None = None) ->
 
 def _name(part: str, together: int) -> str:
     """What a run's files are called."""
-    return part if together == TOGETHER else f"{part}-by-{together}"
+    return part if part == "test" or together == 1 else f"{part}-by-{together}"
 
 
 def _run(settings: LabSettings, part: str, together: int, *, check: bool) -> int:

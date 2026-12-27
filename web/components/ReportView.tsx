@@ -83,6 +83,9 @@ function PlayersSection({ said }: { said: Said }) {
   return (
     <section className="players-say" aria-labelledby="players-title">
       <h2 id="players-title">What players say</h2>
+      {!said.grew && (
+        <p>No single complaint clearly grew. These are the most common ones.</p>
+      )}
       <p className="bar-key">
         In every 100 negative reviews. The line on each bar is the two weeks before.
       </p>
@@ -224,7 +227,8 @@ function Method({ model, said }: { model: AspectModel | null | undefined; said: 
         <p className="method-note">
           What players say: one AI model reads 100 negative reviews and writes what they complain
           about, then another checks up to {COUNTED_AT_MOST} reviews for each sentence. We show a
-          sentence when at least 10 in every 100 negative reviews say it, and more than before.
+          sentence when at least 10 in every 100 negative reviews say it, and more than before. When
+          no complaint grew, we say so and show the most common ones.
         </p>
       )}
       <MethodNote model={model} />

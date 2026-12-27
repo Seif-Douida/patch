@@ -14,7 +14,7 @@ from collections.abc import Mapping, Sequence
 from statistics import mean
 from typing import Any
 
-from patchpulse.agent.said import SHOWN
+from patchpulse.agent.said import COMMON, ON_PAGE, SHOWN
 from patchpulse.evals.said import Check
 
 SHARED_YES = 85  # %, at least
@@ -46,7 +46,9 @@ def compare(
         if left[key][side] is not None and right[key][side] is not None
     ]
     moved = sum(abs(move) > POINTS for move in moves)
-    other = sum((left[key]["outcome"] == SHOWN) != (right[key]["outcome"] == SHOWN) for key in left)
+    other = sum(
+        (left[key]["outcome"] in ON_PAGE) != (right[key]["outcome"] in ON_PAGE) for key in left
+    )
     lean = mean(moves) if moves else 0.0
 
     both = either = 0
@@ -88,7 +90,7 @@ def _sentences(sections: Sequence[Mapping[str, Any]]) -> dict[tuple[str, str], M
         (section["period"], s["text"]): s
         for section in sections
         for s in section["sentences"]
-        if s["outcome"] in (SHOWN, "same", "extra", "rare", "not_new")
+        if s["outcome"] in (SHOWN, COMMON, "same", "extra", "rare", "not_new")
     }
 
 

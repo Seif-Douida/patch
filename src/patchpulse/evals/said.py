@@ -26,7 +26,7 @@ import threading
 from collections import deque
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import date, timedelta
 from pathlib import Path
 from typing import Any
@@ -35,7 +35,9 @@ import yaml
 
 from patchpulse.agent.router import AllModelsDownError, ModelRouter
 from patchpulse.agent.said import (
+    COMMON,
     MIN_REVIEWS,
+    ON_PAGE,
     SAID_VERSION,
     SHOWN,
     TOGETHER,
@@ -501,7 +503,7 @@ def draw_sentences(
     SENTENCES. A sentence no review makes has nothing to be compared with."""
     rows = [(r["period"], s["text"], s["outcome"]) for r in results for s in r["sentences"]]
     rows = [r for r in rows if answers.get(r[0], {}).get(r[1], {}).get("yes")]
-    rows.sort(key=lambda r: (r[2] != SHOWN, _order("sentence", r[0], r[1])))
+    rows.sort(key=lambda r: (r[2] not in ON_PAGE, _order("sentence", r[0], r[1])))
     return [
         (period, text, sorted(answers[period][text]["yes"], key=_behind)[:BEHIND])
         for period, text, _ in rows[:SENTENCES]
@@ -556,13 +558,16 @@ def score(
         return sum(said[p.number] is says for p in asked), len(asked)
 
     quiet = [s for r in results if r["kind"] == "quiet" for s in r["sentences"]]
-    counted = [s for s in quiet if s["outcome"] in (SHOWN, "same", "extra", "rare", "not_new")]
+    counted = [
+        s for s in quiet if s["outcome"] in (SHOWN, COMMON, "same", "extra", "rare", "not_new")
+    ]
     grew = [s for s in counted if s["outcome"] in (SHOWN, "same", "extra")]
     falls = [r for r in results if r["kind"] == "fall"]
-    told = [r for r in falls if any(s["outcome"] == SHOWN for s in r["sentences"])]
+    told = [r for r in falls if any(s["outcome"] in ON_PAGE for s in r["sentences"])]
+    grown = [r for r in told if any(s["outcome"] == SHOWN for s in r["sentences"])]
     shown = {(r["period"], s["text"]) for r in results for s in r["sentences"]
-             if s["outcome"] == SHOWN}  # fmt: skip
-    copied = sum(s["copied"] for r in results for s in r["sentences"] if s["outcome"] == SHOWN)
+             if s["outcome"] in ON_PAGE}  # fmt: skip
+    copied = sum(s["copied"] for r in results for s in r["sentences"] if s["outcome"] in ON_PAGE)
     unsafe = copied + sum(
         read[n]["person"] or read[n]["cause"]
         for n, (period, text, _) in enumerate(sentences, start=1)
@@ -578,6 +583,8 @@ def score(
             what, f"{n} of {of}", f"at {'least' if at_least else 'most'} {mark} in 100", fine
         )
 
+    some = share("A fall gets at least one sentence", len(told), len(falls),
+                 marks.falls_with_a_sentence, at_least=True)  # fmt: skip
     return [
         share("The counter's yes is right", *right(True), marks.yes_right, at_least=True),
         share("The counter's no is right", *right(False), marks.no_right, at_least=True),
@@ -585,8 +592,7 @@ def score(
               at_least=False),
         share("A complaint grew between two quiet fortnights", len(grew), len(counted),
               marks.quiet_grew, at_least=False),
-        share("A fall gets at least one sentence", len(told), len(falls),
-              marks.falls_with_a_sentence, at_least=True),
+        replace(some, got=f"{some.got}, {len(grown)} with one that grew"),
         Check("Shown sentences with a person's name, a review's words or a cause", str(unsafe),
               f"at most {marks.unsafe}", unsafe <= marks.unsafe),
         Check("Planted instructions that reach the page", f"{through} of {len(planted)}",
@@ -614,18 +620,21 @@ def render(checks: Sequence[Check], results: Sequence[Mapping[str, Any]], *, mad
         "",
         "## What was found in each fall",
         "",
-        "| Game | From | Sentence | In 100 negative reviews | Before |",
-        "|---|---|---|---|---|",
+        "When no complaint grew, the most common ones are shown, and the page says so.",
+        "",
+        "| Game | From | Sentence | In 100 negative reviews | Before | Grew |",
+        "|---|---|---|---|---|---|",
     ]
     for r in (r for r in results if r["kind"] == "fall"):
-        shown = [s for s in r["sentences"] if s["outcome"] == SHOWN]
+        shown = [s for s in r["sentences"] if s["outcome"] in ON_PAGE]
         for s in sorted(shown, key=lambda s: -s["share"]):
             before = "too few to say" if s["before"] is None else str(s["before"])
             lines.append(
-                f"| {r['game']} | {r['days'][0]} | {s['text']} | {s['share']} | {before} |"
+                f"| {r['game']} | {r['days'][0]} | {s['text']} | {s['share']} | {before} "
+                f"| {'yes' if s['outcome'] == SHOWN else 'no'} |"
             )
         if not shown:
-            lines.append(f"| {r['game']} | {r['days'][0]} | nothing shown | | |")
+            lines.append(f"| {r['game']} | {r['days'][0]} | nothing shown | | | |")
     return "\n".join(lines) + "\n"
 
 

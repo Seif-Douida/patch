@@ -235,6 +235,38 @@ def test_what_few_reviews_say_or_what_didnt_grow_is_left_out() -> None:
     assert found.said.withheld == ("rare", "not_new")
 
 
+def test_a_complaint_that_weighs_less_than_before_isnt_new() -> None:
+    # Many more negative reviews, so more of all reviews make it, but fewer of the negative ones.
+    world = World({LOGIN: (0.35, 0.04), WEAPONS: (0.25, 0.33)})
+
+    found = world.run()
+
+    assert [p.text for p in found.said.points] == [LOGIN]
+    assert found.said.withheld == ("not_new",)
+    assert found.said.grew
+
+
+def test_when_none_grew_the_most_common_are_shown_and_said_to_be() -> None:
+    # In 100 of the negative reviews, now and before.
+    usual = {"The maps are bad.": (0.40, 0.45), "The menus are bad.": (0.31, 0.35),
+             "The sounds are bad.": (0.20, 0.25), "The servers are bad.": (0.12, 0.15)}  # fmt: skip
+    world = World(usual | {CRASH: (0.04, 0.0)})
+
+    said = world.run().said
+
+    assert not said.grew
+    assert [(p.text, p.share, p.before) for p in said.points] == [
+        ("The maps are bad.", 40, 45),
+        ("The menus are bad.", 31, 35),
+        ("The sounds are bad.", 20, 25),
+    ]
+    assert sorted(said.withheld) == ["not_new", "rare"]
+
+    # Two wordings of one complaint take one place.
+    twice = World({CRASH: (0.5, 0.6), "Missions crash as they start.": (0.48, 0.6)}, same=True)
+    assert [p.text for p in twice.run().said.points] == [CRASH]
+
+
 def test_at_most_three_are_shown_and_not_the_same_one_twice() -> None:
     texts = {f"Complaint about the {part}.": (0.45 - i / 10, 0.0) for i, part in
              enumerate(["maps", "menus", "music", "servers"])}  # fmt: skip
@@ -330,7 +362,8 @@ def test_few_reviews_before_count_as_if_all_made_the_complaint() -> None:
 
     (point,) = few.run(positives=(300, 1_940)).said.points
     assert (point.share, point.before) == (35, None)
-    assert few.run(positives=(300, 1_000)).said.points == ()
+    assert few.run(positives=(300, 1_940)).said.grew
+    assert not few.run(positives=(300, 1_000)).said.grew
 
 
 def test_too_few_reviews_ask_nothing() -> None:
