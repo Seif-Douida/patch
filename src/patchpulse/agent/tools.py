@@ -28,6 +28,7 @@ from patchpulse.agent.search import (
     ReviewSearch,
     SearchMode,
     find_reviews,
+    index_has_earlier_topics,
     snippet,
 )
 from patchpulse.agent.tracing import Observer
@@ -301,7 +302,10 @@ class Tools:
     def _search_reviews(self, args: dict[str, Any]) -> Result:
         game = self._game(args["appid"])
         window = _window(args["window"])
-        dropped = args["aspect"] is not None and self._earlier_topics
+        # The index gets a new list of topics over several nights, after the bundle has it.
+        dropped = args["aspect"] is not None and (
+            self._earlier_topics or index_has_earlier_topics(self._search)
+        )
 
         def live() -> list[dict[str, Any]]:
             if self._search is None:

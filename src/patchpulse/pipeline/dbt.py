@@ -23,6 +23,7 @@ from patchpulse.config import Settings
 # Relative to the working directory: the repo root locally, /app in the jobs image.
 DBT_PROJECT_DIR = Path("dbt")
 _FAILED = {"error", "fail"}
+_SLOWEST = 5  # how many of a build's slowest nodes are kept
 
 
 @dataclass(frozen=True)
@@ -31,6 +32,7 @@ class DbtResult:
     counts: dict[str, int]  # node status -> count (success, pass, warn, error, fail, skipped)
     failures: list[str] = field(default_factory=list)
     elapsed_s: float = 0.0
+    slowest: dict[str, float] = field(default_factory=dict)  # node -> seconds, slowest first
 
     @property
     def ok(self) -> bool:
@@ -96,15 +98,19 @@ def run_dbt(
     )
     counts: Counter[str] = Counter()
     failures: list[str] = []
+    seconds: dict[str, float] = {}
     results_file = target_path / "run_results.json"
     if results_file.exists():
         for node in json.loads(results_file.read_text(encoding="utf-8")).get("results", []):
             counts[node["status"]] += 1
+            seconds[node["unique_id"]] = round(node.get("execution_time") or 0.0, 1)
             if node["status"] in _FAILED:
                 failures.append(f"{node['unique_id']}: {(node.get('message') or '')[:300]}")
     if completed.returncode != 0 and not failures:
         failures.append((completed.stdout + completed.stderr)[-2000:])
-    return DbtResult(completed.returncode, dict(counts), failures, time.monotonic() - started)
+    slowest = dict(sorted(seconds.items(), key=lambda item: -item[1])[:_SLOWEST])
+    elapsed = time.monotonic() - started
+    return DbtResult(completed.returncode, dict(counts), failures, elapsed, slowest)
 
 
 def compile_inline(
