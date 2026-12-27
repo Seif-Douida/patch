@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import Link from "next/link";
 
 import { AlertRulesTable } from "@/components/AlertRulesTable";
 import { CheckSummary, StatusChip, type SummaryRow } from "@/components/CheckSummary";
@@ -9,13 +10,12 @@ import { ReportsSection } from "@/components/ReportsSection";
 import { ReviewsSection } from "@/components/ReviewsSection";
 import { issuesFor } from "@/lib/alertRules";
 import {
-  type DataInputs,
+  dataInputs,
   modelAnswer,
   openRuleIds,
   QUESTIONS,
   reportsAnswer,
   reviewsAnswer,
-  staleHours,
   verifierThreshold,
 } from "@/lib/answers";
 import { loadAlerts, loadIndex, loadMonitoring } from "@/lib/data";
@@ -39,6 +39,11 @@ export default function MonitoringPage() {
 
   const frame = (
     <header className="monitoring-header">
+      <p className="report-where">
+        <Link href="/how-we-know/" prefetch={false}>
+          How we know
+        </Link>
+      </p>
       <h1>How PatchPulse checks itself</h1>
       <p>
         Every other night, PatchPulse checks its own work: that its data is current, that the
@@ -61,13 +66,7 @@ export default function MonitoringPage() {
   }
 
   const open = openRuleIds(alerts, monitoring.rules);
-  const inputs: DataInputs = {
-    runs: monitoring.pipeline,
-    generatedAt: index.generated_at,
-    dataVersion: index.data_version,
-    staleHours: staleHours(monitoring.rules),
-    open,
-  };
+  const inputs = dataInputs(monitoring, index, open);
   const reviews = reviewsAnswer(monitoring, open);
   const model = modelAnswer(monitoring, open);
   const reports = reportsAnswer(monitoring, open);

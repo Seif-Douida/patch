@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import Link from "next/link";
 
 import { GameCharts } from "@/components/GameCharts";
 import { WatchedTitle } from "@/components/HeaderTitle";
@@ -110,7 +111,10 @@ export default async function GamePage({ params }: Props) {
               A typical month is the middle value of the 12 months before the last 30 days, or of
               those we have. Under {AWAY} points from it, a game is at its usual level; from{" "}
               {FAR_AWAY} points, it is far from it. After about half a year at a new level, that
-              level becomes the usual one.
+              level becomes the usual one.{" "}
+              <Link href="/how-we-know/" prefetch={false}>
+                How we test our reports
+              </Link>
             </p>
             <p className="method-note">
               Steam Awards week never counts. A review earns part of a Steam badge that week, so

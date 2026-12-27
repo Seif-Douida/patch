@@ -184,6 +184,14 @@ describe("ReportView", () => {
     expect(text).toContain("Written by model-a and model-b, from data version 42");
   });
 
+  it("the_method_links_the_tests_behind_it", () => {
+    render(<ReportView report={report()} />);
+
+    const details = detailsOf("How we measured this");
+    const link = within(details).getByRole("link", { name: "How we test our reports", hidden: true });
+    expect(link.getAttribute("href")).toMatch(/^\/how-we-know\/?$/);
+  });
+
   it("withheld_shows_kinds_and_counts_only", () => {
     render(<ReportView report={report({ withheld: { V2: 2, V4: 1, V7: 1 } })} />);
     const withheld = screen.getByText("The check withheld:").parentElement;
