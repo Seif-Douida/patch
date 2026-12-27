@@ -1,6 +1,6 @@
 """What "What players say" (said.py) needs from outside: the reviews from the search index, the
-model that writes the sentences and the one that counts them. The nightly job and the test
-(evals/said.py) share the writer and the counter."""
+models that write the sentences and the one that counts them. The nightly job and the test
+(evals/said.py) share the writers and the counter."""
 
 from __future__ import annotations
 
@@ -9,7 +9,14 @@ from dataclasses import dataclass
 from typing import Any
 
 from patchpulse.agent.router import ModelRouter
-from patchpulse.agent.said import TOGETHER, Count, Days, Write
+from patchpulse.agent.said import (
+    FINALISTS,
+    MAX_DRAFTS,
+    TOGETHER,
+    Count,
+    Days,
+    Write,
+)
 from patchpulse.agent.search import day_key
 from patchpulse.labeling.decision_scores import ScoreStore, score_reviews
 from patchpulse.labeling.decisions import Decider
@@ -20,8 +27,8 @@ from patchpulse.retrieval.search import SearchFilters, query_filter
 
 _PAGE = 1_000  # points listed a request
 _TEXTS = 100  # texts read a request
-# Tokens the counter reads, about: a request's instructions, and each review with its questions.
-_ASKING, _A_REVIEW = 220, 360
+# Tokens the counter reads, about: a request's instructions, a review, and each question about it.
+_ASKING, _A_REVIEW, _A_QUESTION = 220, 180, 36
 
 
 class UnfinishedError(RuntimeError):
@@ -99,14 +106,26 @@ def counter(
 
 
 def counting_seconds(
-    reviews: int, model: ModelConfig, *, keys: int = 1, together: int = TOGETHER
+    counted: int,
+    read: int,
+    model: ModelConfig,
+    *,
+    keys: int = 1,
+    together: int = TOGETHER,
+    writers: int = 2,
 ) -> float:
-    """How long counting takes, about: each key has its tokens a minute, and all of them share one
-    limit on requests that look alike."""
-    pace = keys * model.share(model.tpm) / (_ASKING + _A_REVIEW * together)  # requests a minute
-    if model.similar_per_minute is not None:
-        pace = min(pace, model.similar_per_minute)
-    return 60 * reviews / together / pace
+    """How long it takes, about, to ask about `counted` reviews and, for the drafts, `read` ones.
+    Each key has its tokens a minute, and all of them share one limit on requests that look
+    alike."""
+
+    def seconds(reviews: int, questions: int) -> float:
+        tokens = _ASKING + (_A_REVIEW + _A_QUESTION * questions) * together
+        pace = keys * model.share(model.tpm) / tokens  # requests a minute
+        if model.similar_per_minute is not None:
+            pace = min(pace, model.similar_per_minute)
+        return 60 * reviews / together / pace
+
+    return seconds(counted, FINALISTS) + seconds(read, writers * MAX_DRAFTS)
 
 
 def writer(router: ModelRouter) -> Write:

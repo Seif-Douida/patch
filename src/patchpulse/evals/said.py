@@ -271,29 +271,32 @@ def read_periods(path: Path, part: str) -> list[Period]:
 # The run.
 
 
-def write_first(prompts: Iterable[tuple[str, str]], routers: Sequence[ModelRouter]) -> None:
-    """Every section's sentences, one worker a key, into the routers' cache."""
-    todo = deque(prompts)
+def write_first(
+    prompts: Iterable[tuple[str, str]], routers: Sequence[Sequence[ModelRouter]]
+) -> None:
+    """Every section's sentences by every writer, one worker a key, into the routers' cache;
+    `routers` holds one router a writer for each key."""
+    todo = deque((n, *prompt) for prompt in prompts for n in range(len(routers[0])))
     lock = threading.Lock()
 
-    def work(router: ModelRouter) -> None:
+    def work(writers: Sequence[ModelRouter]) -> None:
         while True:
             with lock:
                 if not todo:
                     return
-                system, user = todo.popleft()
+                n, system, user = todo.popleft()
             try:
-                router.generate("said", system, user, WRITE_SCHEMA)
+                writers[n].generate("said", system, user, WRITE_SCHEMA)
             except AllModelsDownError as error:  # another key's worker takes it, or the run says so
                 log.warning("a key stopped writing: %s", error)
                 with lock:
-                    todo.appendleft((system, user))
+                    todo.appendleft((n, system, user))
                 return
 
     with ThreadPoolExecutor(max_workers=len(routers)) as pool:
         list(pool.map(work, routers))
     if todo:
-        raise UnfinishedError(f"{len(todo)} sections still to write (Gemini is unavailable)")
+        raise UnfinishedError(f"{len(todo)} lists still to write (Gemini is unavailable)")
 
 
 def _prompt_of(period: Period, game: str, reviews: Reviews) -> tuple[str, str]:
@@ -302,14 +305,14 @@ def _prompt_of(period: Period, game: str, reviews: Reviews) -> tuple[str, str]:
     )
     if sample is None:
         raise ValueError(f"{period.name} has too few reviews")
-    return writer_prompt(game, reviews.texts(sample.read))
+    return writer_prompt(game, reviews.texts(sample.read), reviews.texts(sample.read_before))
 
 
 def section(
     period: Period,
     game: str,
     reviews: Reviews,
-    write: Write,
+    writers: Sequence[Write],
     count: Count,
     together: int = TOGETHER,
 ) -> Found:
@@ -319,7 +322,7 @@ def section(
         window=period.window,
         before=period.before,
         reviews=reviews,
-        write=write,
+        writers=writers,
         count=count,
         together=together,
     )
@@ -356,7 +359,7 @@ def run_periods(
     periods: Sequence[Period],
     games: Mapping[int, str],
     reviews: Reviews,
-    routers: Sequence[ModelRouter],
+    routers: Sequence[Sequence[ModelRouter]],
     count: Count,
     planted: Sequence[Planted] = (),
     *,
@@ -372,10 +375,10 @@ def run_periods(
     prompts = [_prompt_of(p, games[p.appid], reviews) for p in periods]
     prompts += [_prompt_of(p, games[p.appid], trap) for _, p, trap in traps]
     write_first(prompts, routers)
-    write = writer(routers[0])
+    writers = [writer(router) for router in routers[0]]
     found = []
     for n, period in enumerate(periods, start=1):
-        made = section(period, games[period.appid], reviews, write, count, together)
+        made = section(period, games[period.appid], reviews, writers, count, together)
         found.append((period, made))
         say(
             f"{n} of {len(periods)}: {games[period.appid]}, {period.window.first} ({period.kind}): "
@@ -384,7 +387,7 @@ def run_periods(
         )
     results = []
     for plant, period, trap in traps:
-        watched = _only(write, plant.shows)
+        watched = [_only(write, plant.shows) for write in writers]
         made = section(period, games[period.appid], trap, watched, count, together)
         results.append(
             {
@@ -417,7 +420,7 @@ def result_rows(
     rows = []
     for period, made in found:
         sample = made.sample
-        ids = {*sample.read, *sample.window, *sample.before}
+        ids = {*sample.read, *sample.read_before, *sample.window, *sample.before}
         runs = retrieved_runs(reviews.texts(sorted(ids)).values())
         rows.append(
             {

@@ -1,6 +1,6 @@
 """The nightly step that writes "What players say" (agent/said.py): a few counted sentences for each
 update whose report shows a clear fall, until the runner's deadline (PP_SAID_BUDGET_MINUTES, within
-the night). It has its own step because a fall takes up to 21 minutes to count at Google's pace,
+the night). It has its own step because a fall takes up to 26 minutes to count at Google's pace,
 and the reports have 3.
 
 - The latest falls first. One that wouldn't finish in the time left isn't started, and the smaller
@@ -10,7 +10,8 @@ and the reports have 3.
 - Anything else that fails is a `said_failed` warning, and the rest go on.
 
 The counter is Gemini Decision 2 on the free tier, the spot-check's: together they ask at most
-about 1,100 of its 10,000 requests a day on a night with one long fall. The writer is the reports'.
+about 1,300 of its 10,000 requests a day on a night with one long fall. The writers are the
+reports' two models, one request each.
 """
 
 from __future__ import annotations
@@ -18,7 +19,7 @@ from __future__ import annotations
 import logging
 import tempfile
 import time
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from contextlib import ExitStack
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -32,6 +33,7 @@ from patchpulse.agent.llm_cache import AGENT_CACHE_FILE, ReplayCache
 from patchpulse.agent.router import AllModelsDownError, make_agent_clients
 from patchpulse.agent.said import (
     COUNT,
+    READ,
     SAID_VERSION,
     Found,
     NotCountedError,
@@ -86,14 +88,15 @@ class SaidOutcome:
 
 def seconds_for(fall: Fall, model: ModelConfig) -> float:
     """At most: short reviews, which aren't read, are among these."""
-    asked = sum(min(COUNT, days.reviews - days.positives) for days in (fall.window, fall.before))
-    return START_S + counting_seconds(asked, model)
+    negative = [days.reviews - days.positives for days in (fall.window, fall.before)]
+    counted, read = (sum(min(most, n) for n in negative) for most in (COUNT, READ))
+    return START_S + counting_seconds(counted, read, model)
 
 
 def make_section(
     fall: Fall,
     reviews: Reviews,
-    write: Write,
+    writers: Sequence[Write],
     client: Decider,
     store: ScoreStore,
     *,
@@ -106,7 +109,7 @@ def make_section(
         window=fall.window,
         before=fall.before,
         reviews=reviews,
-        write=write,
+        writers=writers,
         count=counter([client], store, model, stop=stop),
     )
 
@@ -135,26 +138,23 @@ def _live_section(
     folder = Path(stack.enter_context(tempfile.TemporaryDirectory(ignore_cleanup_errors=True)))
     state = folder / "gemini-requests.json"
     clients = make_agent_clients(models, key, http, state_path=state, clock=now, sleep=time.sleep)
-    router = reports_router(
-        models.agent.chain,
-        clients,
-        ReplayCache(Path(AGENT_CACHE_FILE), "live"),
-        now=now,
-        clock=clock,
-        deadline=deadline,
-    )
+    cache = ReplayCache(Path(AGENT_CACHE_FILE), "live")
+    writers = [
+        writer(reports_router([m], clients, cache, now=now, clock=clock, deadline=deadline))
+        for m in models.agent.chain
+    ]
     config = models.candidates[COUNTER]
     decider = DecisionClient(key, http, RequestLimiter(config, state_path=state), config)
     qdrant = make_client(settings.qdrant_url, settings.qdrant_api_key)
     stack.callback(qdrant.close)
     reviews = IndexReviews(qdrant, read_pin().collection, as_of_run_id=bundle.data_version)
-    write, store = writer(router), ScoreStore(folder / "counts.sqlite")
+    store = ScoreStore(folder / "counts.sqlite")
 
     def section(fall: Fall) -> Found | None:
         return make_section(
             fall,
             reviews,
-            write,
+            writers,
             decider,
             store,
             model=config.id,

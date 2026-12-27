@@ -1,13 +1,14 @@
 """What players say: up to three sentences on a clear fall, each with a count behind it.
 
 A report's verdict says how far the reviews fell and which topics grew; this says what players
-complain about, in plain words. One model reads a random sample of the period's negative reviews
-and writes up to five complaints; another then answers, for each of up to COUNT negative reviews
-of the period and COUNT of the two weeks before, whether the review makes each complaint.
+complain about, in plain words. Models read a random sample of the negative reviews, of the period
+and of the two weeks before, and each writes up to MAX_DRAFTS complaints. Another then answers
+whether a review makes each complaint: first on the reviews that were read, to keep the FINALISTS
+that grew the most, then on up to COUNT others of the period and COUNT of before.
 
 - **The draw** is random but fixed: reviews are ordered by a hash of their ids. In a big period,
-  the reviews the writer read are never counted. A period of COUNT reviews or fewer is counted
-  whole: it's then no sample.
+  the reviews that were read, which chose the sentences, are never counted. A period of COUNT
+  reviews or fewer is counted whole: it's then no sample.
 - **Shown:** a complaint in at least MIN_SHARE of 100 negative reviews, which grew per 100 reviews
   of all kinds, by the verdict's own line for complaints. With fewer than MIN_BEFORE reviews to
   count on before, the comparison takes the most it could have been: as if all had made it.
@@ -43,18 +44,20 @@ from patchpulse.labeling.teacher import ReviewIn
 from patchpulse.labeling.topics_v2 import DecisionPrompt
 from patchpulse.models.text import CLEANING_VERSION
 
-READ = 100  # reviews the writer reads
+READ = 100  # reviews the writers read, of the period and of before
 READ_CHARS = 1_000  # of each
 COUNT = 500  # reviews counted, at most: in the period, and before it
 MIN_REVIEWS = 80  # in the period; under it there's nothing to count on
 MIN_BEFORE = 40
 MIN_ANSWERED = 0.9  # of the reviews asked about; under it the count could lean one way
-MAX_POINTS = 5
+MAX_DRAFTS = 10  # a writer
+FINALISTS = 5  # drafts worth a full count
 MAX_SHOWN = 3
 MAX_WORDS = 25
 MIN_SHARE = 0.1  # of the negative reviews counted
+DRAFT_SHARE = 0.05  # of those read: under it a draft would hardly reach MIN_SHARE
 YES = 0.5  # the counter's probability from which a review makes the complaint
-SAME_REVIEWS = 0.7  # two complaints whose reviews overlap this much are one
+SAME_REVIEWS = 0.5  # two complaints whose reviews overlap this much are one
 TOGETHER = 1  # reviews the counter is asked about in one request
 
 SHOWN = "shown"
@@ -130,6 +133,7 @@ def period(counts: Iterable[DayRow], first: date, last: date, *, awards: bool = 
 @dataclass(frozen=True)
 class Sample:
     read: tuple[int, ...]
+    read_before: tuple[int, ...]
     window: tuple[int, ...]
     before: tuple[int, ...]
     total: int
@@ -141,17 +145,17 @@ class Counted:
     """What became of one sentence of the writer's."""
 
     text: str  # empty when the sentence itself can't be kept
-    outcome: str  # SHOWN, or why not
+    outcome: str  # SHOWN, or why not; "dropped": a draft that wasn't among the FINALISTS
     yes: tuple[int, ...] = ()  # the period's reviews that make the complaint
     asked: int = 0
-    share: float = 0.0
+    share: float = 0.0  # a dropped draft's: of the reviews read
     before: float | None = None
 
 
 @dataclass(frozen=True)
 class Found:
     said: Said
-    counted: tuple[Counted, ...]  # in the writer's order
+    counted: tuple[Counted, ...]  # in the writers' order
     sample: Sample
     answers: Mapping[int, Mapping[str, float]]  # the period's reviews -> sentence -> probability
 
@@ -182,8 +186,8 @@ def method(together: int = TOGETHER) -> str:
     several = [] if together == 1 else [_prompt("said_count_several"), together]
     return _hash(
         *(_prompt(name) for name in ("said", "said_count", "said_names")),
-        [READ, READ_CHARS, COUNT, MIN_REVIEWS, MIN_BEFORE, MAX_POINTS, MAX_SHOWN, MAX_WORDS],
-        [MIN_SHARE, YES, SAME_REVIEWS, CLEANING_VERSION],
+        [READ, READ_CHARS, COUNT, MIN_REVIEWS, MIN_BEFORE, MAX_DRAFTS, FINALISTS, MAX_SHOWN],
+        [MAX_WORDS, MIN_SHARE, DRAFT_SHARE, YES, SAME_REVIEWS, CLEANING_VERSION],
         *several,
     )[:12]
 
@@ -204,23 +208,37 @@ def draw(window: Iterable[int], before: Iterable[int]) -> Sample | None:
     ids, earlier = _shuffled(window), _shuffled(before)
     if len(ids) < MIN_REVIEWS:
         return None
-    counted = ids if len(ids) <= COUNT else ids[READ : READ + COUNT]
-    return Sample(tuple(ids[:READ]), tuple(counted), tuple(earlier[:COUNT]), len(ids), len(earlier))
+
+    def counted(side: list[int]) -> tuple[int, ...]:
+        return tuple(side if len(side) <= COUNT else side[READ : READ + COUNT])
+
+    return Sample(
+        read=tuple(ids[:READ]),
+        read_before=tuple(earlier[:READ]),
+        window=counted(ids),
+        before=counted(earlier),
+        total=len(ids),
+        total_before=len(earlier),
+    )
 
 
-def writer_prompt(game: str, texts: Mapping[int, str]) -> tuple[str, str]:
-    """The writer's system and user text."""
-    return _prompt("said"), f"Game: {game}\n\n{wrap_reviews(texts.items(), chars=READ_CHARS)}"
+def writer_prompt(game: str, now: Mapping[int, str], before: Mapping[int, str]) -> tuple[str, str]:
+    """A writer's system and user text."""
+    lists = "\n".join(
+        f"<{name}>\n{wrap_reviews(texts.items(), chars=READ_CHARS)}\n</{name}>"
+        for name, texts in (("now", now), ("before", before))
+    )
+    return _prompt("said"), f"Game: {game}\n\n{lists}"
 
 
-def points_of(data: Mapping[str, Any]) -> list[str]:
-    """The writer's sentences, without repeats."""
+def points_of(answers: Iterable[Mapping[str, Any]]) -> list[str]:
+    """The writers' sentences, without repeats."""
     found: dict[str, str] = {}
-    for text in data["points"]:
-        clean = " ".join(str(text).split())
-        if clean:
-            found.setdefault(clean.casefold(), clean)
-    return list(found.values())[:MAX_POINTS]
+    for data in answers:
+        clean = (" ".join(str(text).split()) for text in data["points"])
+        for text in [text for text in clean if text][:MAX_DRAFTS]:
+            found.setdefault(text.casefold(), text)
+    return list(found.values())
 
 
 def problem(text: str, *, game: str, copied_from: set[tuple[str, ...]]) -> str | None:
@@ -286,16 +304,55 @@ def _ask(
     }
 
 
-def _grew(now: tuple[float, int], then: tuple[float, int], periods: tuple[Days, Days]) -> bool:
-    """Whether the complaint is in clearly more of all the reviews than before; each side is the
-    share of the negative reviews asked that make it, and how many were asked."""
-    if min(period.reviews for period in periods) < MIN_COMPLAINT_REVIEWS:
-        return False
+@dataclass(frozen=True)
+class _Side:
+    """The reviews of one side that make a complaint, and what share of those asked they are."""
+
+    yes: tuple[int, ...]
+    share: float
+    asked: int  # 0: too few to say, so the share is the most it could be
+
+
+def _side(answers: Mapping[int, Mapping[str, float]], text: str, *, least: int = 1) -> _Side:
+    yes = tuple(sorted(i for i, p in answers.items() if p[text] >= YES))
+    if len(answers) < least:
+        return _Side(yes, 1.0, 0)
+    return _Side(yes, len(yes) / len(answers), len(answers))
+
+
+def _rise(now: _Side, then: _Side, periods: tuple[Days, Days]) -> tuple[float, float]:
+    """How many more of 100 reviews of all kinds make the complaint than before, and the variance
+    of that."""
     (rate, variance), (rate_before, added) = (
-        complaint_rate(share, asked, period.positives, period.reviews)
-        for (share, asked), period in zip((now, then), periods, strict=True)
+        complaint_rate(side.share, side.asked, period.positives, period.reviews)
+        for side, period in zip((now, then), periods, strict=True)
     )
-    return stands_out(rate - rate_before, variance + added)
+    return rate - rate_before, variance + added
+
+
+def _finalists(
+    texts: Sequence[str],
+    now: Mapping[int, Mapping[str, float]],
+    then: Mapping[int, Mapping[str, float]],
+    periods: tuple[Days, Days],
+) -> dict[str, Counted]:
+    """The drafts that don't go on to the count: all but the FINALISTS that grew the most on the
+    reviews read, without two that the same reviews make."""
+    sides = {t: (_side(now, t), _side(then, t, least=MIN_BEFORE)) for t in texts}
+    kept: list[_Side] = []
+    dropped: dict[str, Counted] = {}
+    for text in sorted(texts, key=lambda t: (-_rise(*sides[t], periods)[0], t)):
+        here, there = sides[text]
+        if (
+            len(kept) < FINALISTS
+            and here.share >= DRAFT_SHARE
+            and all(_overlap(here.yes, other.yes) < SAME_REVIEWS for other in kept)
+        ):
+            kept.append(here)
+        else:
+            before = there.share if there.asked else None
+            dropped[text] = Counted(text, "dropped", share=here.share, before=before)
+    return dropped
 
 
 def _judge(
@@ -307,17 +364,16 @@ def _judge(
     """What becomes of each sentence that was counted."""
     found: dict[str, Counted] = {}
     for text in texts:
-        yes = tuple(sorted(i for i, p in now.items() if p[text] >= YES))
-        share = len(yes) / len(now)
-        few = len(then) < MIN_BEFORE
-        before = 1.0 if few else sum(p[text] >= YES for p in then.values()) / len(then)
-        if share < MIN_SHARE:
+        here, there = _side(now, text), _side(then, text, least=MIN_BEFORE)
+        enough = min(period.reviews for period in periods) >= MIN_COMPLAINT_REVIEWS
+        if here.share < MIN_SHARE:
             outcome = "rare"
-        elif not _grew((share, len(now)), (before, 0 if few else len(then)), periods):
+        elif not (enough and stands_out(*_rise(here, there, periods))):
             outcome = "not_new"
         else:
             outcome = SHOWN
-        found[text] = Counted(text, outcome, yes, len(now), share, None if few else before)
+        before = there.share if there.asked else None
+        found[text] = Counted(text, outcome, here.yes, here.asked, here.share, before)
     kept: list[Counted] = []
     for point in sorted(found.values(), key=lambda c: (-c.share, c.text)):
         if point.outcome != SHOWN:
@@ -342,7 +398,7 @@ def what_players_say(
     window: Days,
     before: Days,
     reviews: Reviews,
-    write: Write,
+    writers: Sequence[Write],
     count: Count,
     together: int = TOGETHER,
 ) -> Found | None:
@@ -352,16 +408,25 @@ def what_players_say(
     sample = draw(reviews.negative(appid, window), reviews.negative(appid, before))
     if sample is None:
         return None
-    read = reviews.texts(sample.read)
-    texts = points_of(write(*writer_prompt(game, read), WRITE_SCHEMA))
-    runs = retrieved_runs(read.values())
+    read, read_before = reviews.texts(sample.read), reviews.texts(sample.read_before)
+    prompt = writer_prompt(game, read, read_before)
+    texts = points_of(write(*prompt, WRITE_SCHEMA) for write in writers)
+    runs = retrieved_runs([*read.values(), *read_before.values()])
     broken = {t: code for t in texts if (code := problem(t, game=game, copied_from=runs))}
     named = _name_people(game, [t for t in texts if t not in broken], count)
     broken |= dict.fromkeys(named, "person")
     fine = [t for t in texts if t not in broken]
-    now = _ask(sample.window, game, fine, reviews, count, together) if fine else {}
-    then = _ask(sample.before, game, fine, reviews, count, together) if fine else {}
-    judged = _judge(fine, now, then, (window, before))
+    periods = (window, before)
+
+    def ask(ids: Sequence[int]) -> dict[int, dict[str, float]]:
+        return _ask(ids, game, fine, reviews, count, together) if fine else {}
+
+    dropped: dict[str, Counted] = {}
+    if len(fine) > FINALISTS:
+        dropped = _finalists(fine, ask(sample.read), ask(sample.read_before), periods)
+        fine = [t for t in fine if t not in dropped]
+    now, then = ask(sample.window), ask(sample.before)
+    judged = dropped | _judge(fine, now, then, periods)
     counted = tuple(
         judged[t] if t in judged else Counted("" if broken[t] in _UNSAFE else t, broken[t])
         for t in texts

@@ -12,6 +12,7 @@ from pathlib import Path
 import httpx2
 import pandas as pd
 import pytest
+from fast_models import models_without_waiting
 
 from patchpulse.ingest.games import load_games
 from patchpulse.labeling import gold_v2
@@ -23,7 +24,6 @@ from patchpulse.models import testset_cli, topics_cli, weighted_scores
 from patchpulse.models.cli import main
 from patchpulse.models.snapshot import Snapshot, incomplete_games
 
-REPO = Path(__file__).resolve().parents[2]
 SECRET = "SECRET-TEXT"
 GAMES = """games:
 - {appid: 1, name: A, genres: [RPG], role: both, backfill_start: 2025-01-01}
@@ -90,9 +90,7 @@ def lab(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> list[str]:
     monkeypatch.setenv("PP_GEMINI_API_KEY", "fake-main")
     monkeypatch.chdir(tmp_path)
     (tmp_path / "config").mkdir()
-    models = (REPO / "config" / "models.yaml").read_text("utf-8")
-    fast = models.replace("rpm: 200\n", "rpm: 200000\n").replace("tpm: 50000\n", "tpm: 90000000\n")
-    (tmp_path / "config" / "models.yaml").write_text(fast, encoding="utf-8")  # no waiting
+    (tmp_path / "config" / "models.yaml").write_text(models_without_waiting(), encoding="utf-8")
     (tmp_path / "config" / "games.yaml").write_text(GAMES, encoding="utf-8")
     snap = snapshot()
     gold = snap.reviews[snap.reviews["appid"].isin([1, 2])].sample(120, random_state=0)

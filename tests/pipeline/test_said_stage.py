@@ -17,6 +17,7 @@ from patchpulse.agent.bundle import Bundle
 from patchpulse.agent.said import (
     COUNT,
     MIN_REVIEWS,
+    READ,
     SAID_VERSION,
     Counted,
     Days,
@@ -61,7 +62,9 @@ def found(text: str = CRASH) -> Found:
         total_before=1,
     )
     counted = (Counted(text, "shown", (7,), 2, 0.35, 0.04),)
-    return Found(said, counted, Sample((7,), (7, 8), (9,), 2, 1), {7: {text: 1.0}, 8: {text: 0.0}})
+    return Found(
+        said, counted, Sample((7,), (9,), (7, 8), (9,), 2, 1), {7: {text: 1.0}, 8: {text: 0.0}}
+    )
 
 
 class Clock:
@@ -213,12 +216,14 @@ def one_fall(reviews: int = 1_000) -> Fall:
 def test_counting_takes_as_long_as_google_lets_one_key() -> None:
     config = load_model_config().candidates[COUNTER]
 
-    alone, fives = (counting_seconds(1_000, config, together=n) for n in (1, 5))
+    alone, fives = (counting_seconds(1_000, 0, config, together=n) for n in (1, 5))
     assert alone == 1_200  # 50 look-alike requests a minute
     assert 480 < fives < 600  # the key's tokens a minute
     # More keys have more tokens, never more look-alike requests.
-    assert counting_seconds(1_000, config, keys=5) == alone
-    assert counting_seconds(1_000, config, keys=5, together=5) == 240
+    assert counting_seconds(1_000, 0, config, keys=5) == alone
+    assert counting_seconds(1_000, 0, config, keys=5, together=5) == 240
+    # The reviews read are asked about every draft, so each takes longer.
+    assert counting_seconds(0, 200, config) > counting_seconds(200, 0, config)
 
 
 def test_a_section_is_made_with_the_two_models(tmp_path: Path) -> None:
@@ -230,7 +235,7 @@ def test_a_section_is_made_with_the_two_models(tmp_path: Path) -> None:
     made = make_section(
         one_fall(),
         Reviews(),
-        write,
+        [write, write],
         client,
         ScoreStore(tmp_path / "counts.sqlite"),
         model="m",
@@ -247,7 +252,7 @@ def test_a_section_stops_when_the_time_is_up(tmp_path: Path) -> None:
         make_section(
             one_fall(),
             Reviews(),
-            lambda *_: {"points": [CRASH]},
+            [lambda *_: {"points": [CRASH]}],
             Client(),
             ScoreStore(tmp_path / "counts.sqlite"),
             model="m",
@@ -261,4 +266,5 @@ def test_the_time_a_fall_needs_comes_from_its_negative_reviews() -> None:
     config = load_model_config().candidates[COUNTER]
 
     assert seconds_for(small, config) < seconds_for(big, config)
-    assert seconds_for(big, config) == START_S + counting_seconds(COUNT, config)  # none before
+    # None before.
+    assert seconds_for(big, config) == START_S + counting_seconds(COUNT, READ, config)

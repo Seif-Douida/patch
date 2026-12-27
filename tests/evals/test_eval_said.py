@@ -122,10 +122,11 @@ class FakeDecider:
         return DecisionAnswer({k: 0.9 if makes(k, q) else 0.1 for k, q in questions.items()}, 10)
 
 
-def routers(folder: Path, *writers: FakeWriter) -> list[ModelRouter]:
+def routers(folder: Path, *writers: FakeWriter) -> list[list[ModelRouter]]:
+    """One key for each of `writers`, each with the same single model."""
     cache = ReplayCache(folder / "answers.sqlite", "fill")
     return [
-        ModelRouter(["m"], {"m": w}, cache, clock=lambda: datetime(2026, 12, 27, tzinfo=UTC))
+        [ModelRouter(["m"], {"m": w}, cache, clock=lambda: datetime(2026, 12, 27, tzinfo=UTC))]
         for w in writers
     ]
 

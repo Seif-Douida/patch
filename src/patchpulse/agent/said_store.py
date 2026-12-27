@@ -100,6 +100,7 @@ def evidence(found: Found) -> dict[str, Any]:
     """Which reviews are behind a section, by id."""
     return {
         "read": list(found.sample.read),
+        "read_before": list(found.sample.read_before),
         "counted": sorted(found.answers),
         "counted_before": list(found.sample.before),
         "sentences": [

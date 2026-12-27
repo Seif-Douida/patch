@@ -12,6 +12,7 @@ import httpx2
 import numpy as np
 import pandas as pd
 import pytest
+from fast_models import models_without_waiting
 from toy_reviews import SMALL_S0, toy_reviews
 
 from patchpulse.labeling import silver_v2
@@ -27,7 +28,6 @@ from patchpulse.models.s0 import save_s0, train_s0
 from patchpulse.models.snapshot import Snapshot
 from patchpulse.models.training import MODELS_DIR
 
-REPO = Path(__file__).resolve().parents[2]
 SECRET = "SECRET-TEXT"
 GAMES = """games:
 - {appid: 1, name: A, genres: [RPG], role: both, backfill_start: 2025-01-01}
@@ -63,9 +63,7 @@ def lab(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> list[str]:
     monkeypatch.setenv("PP_GEMINI_API_KEY", "fake-main")
     monkeypatch.chdir(tmp_path)
     (tmp_path / "config").mkdir()
-    models = (REPO / "config" / "models.yaml").read_text("utf-8")
-    fast = models.replace("rpm: 200\n", "rpm: 200000\n").replace("tpm: 50000\n", "tpm: 90000000\n")
-    (tmp_path / "config" / "models.yaml").write_text(fast, encoding="utf-8")  # no waiting
+    (tmp_path / "config" / "models.yaml").write_text(models_without_waiting(), encoding="utf-8")
     (tmp_path / "config" / "games.yaml").write_text(GAMES, encoding="utf-8")
     drawn = tmp_path / "data" / "local" / testset_cli.LOCAL_DIR
     for folder, ids in (

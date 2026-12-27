@@ -116,12 +116,13 @@ def test_the_evidence_keeps_ids_and_never_a_review() -> None:
     found = Found(
         SAID,
         (Counted("It crashes.", "shown", (7, 9), 100, 0.35, 0.04), Counted("", "copied")),
-        Sample((1, 2), (7, 8, 9), (20,), 3, 1),
+        Sample((1, 2), (20,), (7, 8, 9), (20,), 3, 1),
         {7: {"It crashes.": 0.9}, 8: {"It crashes.": 0.1}, 9: {"It crashes.": 0.8}},
     )
 
     assert evidence(found) == {
         "read": [1, 2],
+        "read_before": [20],
         "counted": [7, 8, 9],
         "counted_before": [20],
         "sentences": [

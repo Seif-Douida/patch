@@ -33,6 +33,7 @@ from patchpulse.agent.llm_cache import ReplayCache
 from patchpulse.agent.router import ModelRouter, make_agent_clients
 from patchpulse.agent.said import (
     COUNT,
+    READ,
     TOGETHER,
     Count,
     Days,
@@ -136,17 +137,14 @@ def _draw(settings: LabSettings) -> int:
     return 0
 
 
-def _needed(periods: Sequence[Period], reviews: LocalReviews) -> int:
-    """The most reviews a run asks the counter about."""
-    return sum(
-        min(COUNT, len(reviews.negative(p.appid, days)))
-        for p in periods
-        for days in (p.window, p.before)
-    )
+def _needed(periods: Sequence[Period], reviews: LocalReviews) -> tuple[int, int]:
+    """The most reviews a run counts on, and tries the drafts on."""
+    sizes = [len(reviews.negative(p.appid, days)) for p in periods for days in (p.window, p.before)]
+    return sum(min(COUNT, n) for n in sizes), sum(min(READ, n) for n in sizes)
 
 
-def _routers(settings: LabSettings, folder: Path, http: httpx2.Client) -> list[ModelRouter]:
-    """The report writer's models, one router a key, sharing one cache."""
+def _routers(settings: LabSettings, folder: Path, http: httpx2.Client) -> list[list[ModelRouter]]:
+    """For each key, a router for each of the report writer's models, all sharing one cache."""
     config = load_model_config()
     if config.agent is None:
         raise ValueError("config/models.yaml has no agent section")
@@ -155,24 +153,18 @@ def _routers(settings: LabSettings, folder: Path, http: httpx2.Client) -> list[M
         return datetime.now(UTC)
 
     cache = ReplayCache(folder / CACHE_FILE, "fill")
-    return [
-        ModelRouter(
-            config.agent.chain,
-            dict(
-                make_agent_clients(
-                    config,
-                    key,
-                    http,
-                    state_path=settings.data_dir / file,
-                    clock=now,
-                    sleep=time.sleep,
-                )
-            ),
-            cache,
+    found = []
+    for file, key in google_keys(settings):
+        clients = make_agent_clients(
+            config,
+            key,
+            http,
+            state_path=settings.data_dir / file,
             clock=now,
+            sleep=time.sleep,
         )
-        for file, key in google_keys(settings)
-    ]
+        found.append([ModelRouter([m], clients, cache, clock=now) for m in config.agent.chain])
+    return found
 
 
 def _counter(settings: LabSettings, folder: Path, *, keys: int | None = None) -> Count:
@@ -190,11 +182,11 @@ def _run(settings: LabSettings, part: str, together: int, *, check: bool) -> int
     reviews = LocalReviews.read(settings.data_dir / REVIEWS_FILE, periods)
     planted = read_planted() if part == "test" else []
     keys = len(google_keys(settings))
-    needed = _needed(periods, reviews)
+    counted, read = _needed(periods, reviews)
     model = load_model_config().candidates[MODEL]
-    minutes = counting_seconds(needed, model, keys=keys, together=together) / 60
+    minutes = counting_seconds(counted, read, model, keys=keys, together=together) / 60
     print(
-        f"{part}: {len(periods)} periods, at most {needed:,} reviews to count with {keys} keys, "
+        f"{part}: {len(periods)} periods, at most {counted + read:,} reviews with {keys} keys, "
         f"{together} a request, about {minutes:.0f} minutes. Method {method(together)}."
     )
     if check:
@@ -438,7 +430,7 @@ def _smoke(settings: LabSettings, together: int) -> int:
             window=Days(date(2026, 9, 23), date(2026, 10, 6), 400, 280),
             before=Days(date(2026, 9, 9), date(2026, 9, 22), 600, 540, awards=False),
             reviews=reviews,
-            write=writer(_routers(settings, folder, http)[0]),
+            writers=[writer(router) for router in _routers(settings, folder, http)[0]],
             count=_counter(settings, folder, keys=1),  # the project's own key is enough
             together=together,
         )
