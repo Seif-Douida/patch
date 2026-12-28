@@ -74,6 +74,18 @@ describe("placePatchMarkers", () => {
       { date: "2026-09-03", titles: ["hotfix"], treatment: false },
     ]);
   });
+
+  it("names_an_update_after_itself_and_keeps_the_other_posts_titles", () => {
+    const [marker] = placePatchMarkers(
+      [
+        patch("2025-08-29", "The Third Edict Launch Twitch Drops and New Discord Quest"),
+        patch("2025-08-29", "New Twitch Drops", false),
+      ],
+      ["2025-08-29"],
+    );
+
+    expect(marker?.titles).toEqual(["The Third Edict", "New Twitch Drops"]);
+  });
 });
 
 describe("saleRanges", () => {
