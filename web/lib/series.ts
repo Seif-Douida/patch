@@ -2,6 +2,7 @@
 // strings and all date arithmetic is in UTC, so a day never shifts with the viewer's timezone.
 
 import type { DayPoint, Patch } from "./types";
+import { updateName } from "./updateName";
 
 const DAY_MS = 86_400_000;
 
@@ -57,7 +58,7 @@ export function placePatchMarkers(patches: readonly Patch[], dates: readonly str
   for (const patch of patches) {
     if (!plotted.has(patch.date)) continue;
     const marker = byDate.get(patch.date) ?? { date: patch.date, titles: [], treatment: false };
-    marker.titles.push(patch.title);
+    marker.titles.push(patch.treatment ? updateName(patch.title) : patch.title);
     marker.treatment ||= patch.treatment;
     byDate.set(patch.date, marker);
   }

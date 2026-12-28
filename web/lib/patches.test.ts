@@ -95,4 +95,16 @@ describe("windowTitle", () => {
     );
     expect(windowTitle(["Hotfix", "Hotfix"])).toBe("Hotfix and 1 more");
   });
+
+  it("an_update_is_named_after_itself_not_after_its_announcement", () => {
+    expect(windowTitle(["Path of Exile 2 Fully Releases Soon - What You Need to Know"])).toBe(
+      "Path of Exile 2 Full Release",
+    );
+    expect(
+      windowTitle([
+        "Path of Exile 2 Launches in Early Access Soon - What You Need to Know",
+        "0.1.0d Patch Notes",
+      ]),
+    ).toBe("Path of Exile 2 Early Access Launch and 1 more");
+  });
 });

@@ -3,6 +3,7 @@
 
 import { joinWords } from "./reports";
 import type { Patch, PatchVerdict } from "./types";
+import { updateName } from "./updateName";
 import { isClear } from "./verdict";
 
 export const FIRST_ROWS = 8; // rows shown before "Show 10 more"
@@ -17,8 +18,9 @@ export type Update = {
 };
 
 /** "Devoid of Liberty: 7.2.0 and 7.2.1" for titles that differ only in their last word;
- * otherwise the first title and how many more. */
-export function windowTitle(titles: readonly string[]): string {
+ * otherwise the first title and how many more. An update has its own name (updateName). */
+export function windowTitle(posts: readonly string[]): string {
+  const titles = posts.map(updateName);
   const [first] = titles;
   if (first === undefined) return "";
   if (titles.length === 1) return first;
