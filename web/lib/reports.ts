@@ -1,4 +1,4 @@
-// Plain words for a report's claims: the findings they are filed under, and the verifier's rules.
+// Plain words for a report's claims: what they rest on, and the verifier's rules.
 
 import { formatCount, formatDate } from "./series";
 import type { Patch, PublicReport, ReportClaim } from "./types";
@@ -38,30 +38,18 @@ export function supportLine(n: number | null): string | null {
   return `supported by ${n} ${n === 1 ? "review" : "reviews"}`;
 }
 
-export type FiledClaims = {
-  title: string;
-  claims: ReportClaim[];
-};
+export type ClaimGroup = { title: string; claims: ReportClaim[] };
 
 /**
- * The verified claims under their finding, in the report's order; a claim filed twice shows under
- * the first. Claims no finding files are returned apart, to show at the end.
+ * The verified claims by what they rest on: a figure, or reviews (only those have a `supported_by`
+ * count). The model files its claims under headings of its own (`findings`), which don't show: a
+ * claim is checked against the data, and a heading can't be.
  */
-export function fileClaims(report: PublicReport): { filed: FiledClaims[]; unfiled: ReportClaim[] } {
-  const left = new Map(report.claims.map((claim) => [claim.claim_id, claim]));
-  const filed = new Map<string, ReportClaim[]>();
-  for (const { title, claim_ids } of report.findings) {
-    for (const id of claim_ids) {
-      const claim = left.get(id);
-      if (!claim) continue;
-      left.delete(id);
-      filed.set(title, [...(filed.get(title) ?? []), claim]);
-    }
-  }
-  return {
-    filed: [...filed].map(([title, claims]) => ({ title, claims })),
-    unfiled: [...left.values()],
-  };
+export function groupClaims({ claims }: PublicReport): ClaimGroup[] {
+  return [
+    { title: "The numbers", claims: claims.filter((claim) => claim.supported_by === null) },
+    { title: "The reviews", claims: claims.filter((claim) => claim.supported_by !== null) },
+  ].filter((group) => group.claims.length > 0);
 }
 
 /** "2 Jul to 15 Jul 2026", or with both years when they differ. */

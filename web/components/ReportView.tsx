@@ -8,8 +8,8 @@ import { aspectLabel } from "@/lib/aspects";
 import { dayName } from "@/lib/levelWords";
 import {
   basisLine,
-  fileClaims,
   formatRange,
+  groupClaims,
   joinWords,
   modelNames,
   supportLine,
@@ -17,6 +17,7 @@ import {
 } from "@/lib/reports";
 import { formatDate } from "@/lib/series";
 import type { AspectModel, Patch, PublicReport, ReportClaim, Verdict } from "@/lib/types";
+import { updateName } from "@/lib/updateName";
 import { answerLine, aroundWords, howSure, isClear, postUrl } from "@/lib/verdict";
 
 const DAY_MS = 86_400_000;
@@ -40,7 +41,8 @@ function AroundSection({ verdict, patches }: { verdict: Verdict; patches: readon
         <ul className="around-list">
           {verdict.around.map((item) => {
             const url = postUrl(patches, item.gid);
-            const words = item.title ?? (url ? "Read the post" : null);
+            const title = item.kind === "update" && item.title ? updateName(item.title) : item.title;
+            const words = title ?? (url ? "Read the post" : null);
             return (
               <li key={`${item.kind}-${item.day}`}>
                 <span className="around-day">{dayName(item.day)}</span>
@@ -135,10 +137,8 @@ function writerNote({ basic, scope }: PublicReport): string {
         "It is written again at the next update.";
 }
 
-/** Each verified claim under its finding, and what the verifier withheld, as counts only. */
+/** Each verified claim under what it rests on, and what the verifier withheld, as counts only. */
 function Claims({ report }: { report: PublicReport }) {
-  const { filed, unfiled } = fileClaims(report);
-  const groups = unfiled.length > 0 ? [...filed, { title: "Also found", claims: unfiled }] : filed;
   const withheld = withheldLines(report.withheld);
   const models = modelNames(report);
   const written = !report.basic && models.length > 0;
@@ -148,7 +148,7 @@ function Claims({ report }: { report: PublicReport }) {
         {cutNote(report)}
         {writerNote(report)}
       </p>
-      {groups.map(({ title, claims }) => (
+      {groupClaims(report).map(({ title, claims }) => (
         <section key={title} className="report-claims">
           <h3>{title}</h3>
           <ul>
