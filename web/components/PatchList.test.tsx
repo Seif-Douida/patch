@@ -37,12 +37,19 @@ const press = (name: string) => fireEvent.click(screen.getByRole("button", { nam
 describe("PatchList", () => {
   afterEach(cleanup);
 
-  it("opens_on_the_clear_changes_each_linking_its_report", () => {
+  it("opens_on_every_update_with_the_clear_changes_a_click_away", () => {
     renderList([
       post("2026-09-10", "Update 2", { report: "b7", verdict: sampleVerdict() }),
       post("2026-08-10", "Patch 1.1", { report: "b6", verdict: quietVerdict() }),
     ]);
 
+    expect(rows().map((r) => r.querySelector(".update-level")?.textContent)).toEqual([
+      "Clear change",
+      "No clear change",
+    ]);
+    expect(screen.queryByText(/isn't always the update's doing/)).toBeNull();
+
+    press("Clear changes (1)");
     const [row, ...others] = rows();
     expect(others).toEqual([]);
     expect(row?.textContent).toBe(
@@ -51,19 +58,12 @@ describe("PatchList", () => {
     // Next adds the trailing slash in the build (trailingSlash: true), not under Vitest.
     expect(row?.getAttribute("href")).toMatch(/^\/games\/553850\/reports\/b7\/?$/);
     expect(screen.getByText(/isn't always the update's doing/)).toBeTruthy();
-
-    press("All updates (2)");
-    expect(rows().map((r) => r.querySelector(".update-level")?.textContent)).toEqual([
-      "Clear change",
-      "No clear change",
-    ]);
   });
 
-  it("without_a_clear_change_every_update_shows", () => {
+  it("without_a_clear_change_there_is_no_view_for_them", () => {
     renderList([post("2026-09-10", "Patch 1.2"), ...august(1, { verdict: quietVerdict() })]);
 
     expect(screen.queryByRole("button", { name: /^Clear changes/ })).toBeNull();
-    expect(screen.queryByText(/isn't always the update's doing/)).toBeNull();
     expect(rows().map((r) => r.querySelector(".update-level")?.textContent)).toEqual([
       "Too soon to tell",
       "No clear change",
@@ -128,10 +128,10 @@ describe("PatchList", () => {
     expect(document.activeElement).toBe(links[8]);
   });
 
-  it("empty_states_say_so", () => {
-    renderList([]);
+  it("without_an_update_it_opens_on_the_posts", () => {
+    renderList([blog("2026-09-01", "Dev blog")]);
+    expect(within(screen.getByRole("table")).getByText("Dev blog")).toBeTruthy();
+    press("All updates (0)");
     expect(screen.getByText("No updates in this period.")).toBeTruthy();
-    press("Every post (0)");
-    expect(screen.getByText("No official posts in this period.")).toBeTruthy();
   });
 });

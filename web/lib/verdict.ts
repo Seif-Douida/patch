@@ -4,6 +4,9 @@
 import { dayName } from "./levelWords";
 import type { Around, Patch, PatchVerdict, Verdict, VerdictLevel } from "./types";
 
+/** Under this many points a change is never a clear one (CLEAR_PTS in agent/gate.py). */
+export const CLEAR_POINTS = 5;
+
 export function isClear(level: VerdictLevel): boolean {
   return level === "clear" || level === "back";
 }
