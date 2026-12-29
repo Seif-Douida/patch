@@ -26,7 +26,8 @@ function day(date: string, n: number, pos: number, extra: Partial<DayPoint> = {}
 }
 
 function patch(date: string, title: string, treatment = true): Patch {
-  return { date, title, url: `https://example.com/${title}`, type: "patch", treatment };
+  const none = { bundle: null, report: null, verdict: null };
+  return { date, title, url: `https://example.com/${title}`, type: "patch", treatment, ...none };
 }
 
 describe("fillDays", () => {

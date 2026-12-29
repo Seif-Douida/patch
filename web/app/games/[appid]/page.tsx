@@ -130,9 +130,9 @@ export default async function GamePage({ params }: Props) {
                 `We have read every Steam review of the game since ${formatDate(firstDay)}, and we ` +
                   "add the new ones every other night. "}
               A typical month is the middle value of the 12 months before the last 30 days, or of
-              those we have. Under {AWAY} points from it, a game is at its usual level; from{" "}
-              {FAR_AWAY} points, it is far from it. After about half a year at a new level, that
-              level becomes the usual one.{" "}
+              those we have. A game less than {AWAY} points from it is at its usual level, and one{" "}
+              {FAR_AWAY} points away or more is far from it. After about half a year at a new level,
+              that level becomes the usual one.{" "}
               <Link href="/how-we-know/" prefetch={false}>
                 How we test our reports
               </Link>

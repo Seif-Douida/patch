@@ -3,7 +3,14 @@
 import Link from "next/link";
 import { useEffect, useMemo, useRef, useState } from "react";
 
-import { FIRST_ROWS, MORE_ROWS, type Update, clearUpdates, updatesOf } from "@/lib/patches";
+import {
+  FIRST_ROWS,
+  MORE_ROWS,
+  type Update,
+  clearUpdates,
+  listNote,
+  updatesOf,
+} from "@/lib/patches";
 import { reportHref } from "@/lib/reports";
 import { PATCH_LABELS, formatDate } from "@/lib/series";
 import type { Patch } from "@/lib/types";
@@ -21,13 +28,11 @@ function UpdateRow({ appid, update }: { appid: number; update: Update }) {
       <span className="update-name">{update.title}</span>
       <span className="update-day">
         {fullDay(update.start)}
-        {words?.change && `. ${words.change}.`}
+        {words.change && `. ${words.change}.`}
       </span>
-      {words && (
-        <span className="update-level" data-level={update.verdict?.level ?? "waiting"}>
-          {words.level}
-        </span>
-      )}
+      <span className="update-level" data-level={update.verdict?.level ?? "waiting"}>
+        {words.level}
+      </span>
     </>
   );
   return (
@@ -98,6 +103,7 @@ export function PatchList({ appid, patches }: { appid: number; patches: Patch[] 
   ];
   if (clear.length > 0) views.splice(1, 0, ["clear", `Clear changes (${clear.length})`]);
   const rows = view === "clear" ? clear : updates;
+  const note = listNote(appid);
 
   return (
     <section
@@ -112,6 +118,7 @@ export function PatchList({ appid, patches }: { appid: number; patches: Patch[] 
           </button>
         ))}
       </div>
+      {note && <p className="bar-key">{note}</p>}
       {view === "clear" && (
         <p className="bar-key">
           A change close to an update isn&apos;t always the update&apos;s doing. Each report says

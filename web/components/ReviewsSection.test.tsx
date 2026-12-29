@@ -1,6 +1,7 @@
 import { cleanup, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
 
+import { TOPIC_COUNT } from "@/lib/aspects";
 import type { DriftPoint, DriftSection } from "@/lib/types";
 
 import { StatusChip } from "./CheckSummary";
@@ -62,10 +63,16 @@ describe("ReviewsSection", () => {
     ).toBeTruthy();
   });
 
+  it("counts_the_topics_the_model_looks_for", () => {
+    expect(TOPIC_COUNT).toBe(15);
+    render(<ReviewsSection chip={null} drift={[]} trainedOn={null} issues={[]} />);
+    expect(screen.getByText(/performance, bugs, monetization and twelve more/)).toBeTruthy();
+  });
+
   it("topics_count_from_half", () => {
     section(drift());
 
-    expect(within(row("Topics")).getByText("43%")).toBeTruthy();
+    expect(within(row("Overall wording")).getByText("43%")).toBeTruthy();
   });
 
   it("negative_unsure_calls_show_zero", () => {
@@ -124,7 +131,7 @@ describe("ReviewsSection", () => {
   it("a_check_without_a_line_says_so", () => {
     section(drift({ aspect_max_change: { threshold: null } }));
 
-    const aspects = row("Aspects mentioned");
+    const aspects = row("Topics mentioned");
     expect(within(aspects).getByText("No alert line yet")).toBeTruthy();
     expect(aspects.querySelector("svg")).toBeNull();
   });

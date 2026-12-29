@@ -26,21 +26,21 @@ export const CHECKS: Record<string, Check> = {
   },
   length_psi: { name: "Review length", description: "How long the reviews are.", digits: 3, base: 0 },
   embedding_auc: {
-    name: "Topics",
+    name: "Overall wording",
     description:
       "How easily a model can tell this week's reviews from the ones it learned from.",
     digits: 3,
     base: 0.5,
   },
   aspect_max_change: {
-    name: "Aspects mentioned",
-    description: "The biggest change in how often an aspect, like bugs, comes up.",
+    name: "Topics mentioned",
+    description: "The biggest change in how often a topic, like bugs, comes up.",
     digits: 1,
     base: 0,
   },
   uncertain_change: {
     name: "Unsure calls",
-    description: "How often the model is unsure whether a review mentions an aspect.",
+    description: "How often the model is unsure whether a review mentions a topic.",
     digits: 1,
     base: 0,
   },
@@ -127,7 +127,7 @@ export const DATA_CHECKS: Record<string, DataCheck> = {
       "A few reviews in the search index differed from the database, under the alert line",
   },
   report_basic: {
-    name: "Report written without the LLM",
+    name: "Report written without an AI",
     meaning: "Gemini didn't answer, so a report was written from the numbers alone",
   },
   reports_skipped: {
@@ -220,7 +220,7 @@ export const DATA_CHECKS: Record<string, DataCheck> = {
   },
   spotcheck_failed: {
     name: "Spot-check failed",
-    meaning: "The large language model's labels couldn't be collected that night",
+    meaning: "The large AI model's labels couldn't be collected that night",
   },
   monitor_failed: {
     name: "Drift check failed",

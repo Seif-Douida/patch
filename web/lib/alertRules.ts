@@ -43,7 +43,7 @@ export const RULE_WORDS: Record<string, Words> = {
   qdrant_out_of_sync: needs(
     (t) => `The search index and the database differ by more than ${percent(t)}.`,
   ),
-  basic_reports: fixed("A report had to be written without the LLM."),
+  basic_reports: fixed("A report had to be written without an AI."),
   drift_language: drift("drift_language"),
   drift_length: drift("drift_length"),
   drift_embedding: drift("drift_embedding"),
@@ -53,7 +53,7 @@ export const RULE_WORDS: Record<string, Words> = {
     (t) => `A week's whole range falls more than ${t} below the agreement when trained.`,
   ),
   teacher_unavailable: needs(
-    (t) => `The language model that labels reviews hasn't labelled any for ${t} days.`,
+    (t) => `The AI model that labels reviews hasn't labelled any for ${t} days.`,
   ),
   verifier_dropped: needs(
     (t) => `Fewer than ${percent(t)} of the claims in the last 10 reports pass.`,

@@ -1,7 +1,7 @@
 // Plain words for a report's claims: what they rest on, and the verifier's rules.
 
 import { formatCount, formatDate } from "./series";
-import type { Patch, PublicReport, ReportClaim } from "./types";
+import type { PublicReport, ReportClaim } from "./types";
 
 // What each verifier rule stops, worded to follow "1 claim" or "3 claims". (V6 checked a
 // summary that a model wrote; the verdict replaced it.)
@@ -68,13 +68,6 @@ export function joinWords(words: readonly string[]): string {
 /** The models that wrote the report, each once, in the order the steps used them. */
 export function modelNames(report: PublicReport): string[] {
   return [...new Set(Object.values(report.model_ids))];
-}
-
-/** The patches whose bundle this report covers, oldest first. */
-export function bundlePatches(patches: readonly Patch[], bundleId: string): Patch[] {
-  return patches
-    .filter((patch) => patch.report === bundleId)
-    .sort((a, b) => a.date.localeCompare(b.date));
 }
 
 export function reportHref(appid: number, bundleId: string): string {

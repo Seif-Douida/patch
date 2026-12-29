@@ -50,7 +50,6 @@ function post(date: string, extra: Partial<Patch> = {}): Patch {
     url: `https://example.com/${date}`,
     type: "patch",
     treatment: true,
-    effect: null,
     bundle: date,
     report: null,
     verdict: quietVerdict(),

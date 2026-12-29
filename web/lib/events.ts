@@ -29,7 +29,7 @@ export type GameEvent = {
   kind: "update" | "awards";
   name: string;
   line: string; // when, and what the reviews did
-  chip: string | null; // null in site data from before the verdicts
+  chip: string;
   level: VerdictLevel | "waiting" | "awards";
   report: string | null;
   href: string | null; // the studio's post
@@ -40,7 +40,7 @@ export type GameEvent = {
 
 const moved = ({ verdict }: Update) => (verdict?.after ?? 0) - (verdict?.before ?? 0);
 const points = (update: Update) => Math.abs(moved(update));
-const hasClearChange = ({ verdict }: Update) => verdict != null && isClear(verdict.level);
+const hasClearChange = ({ verdict }: Update) => verdict !== null && isClear(verdict.level);
 
 /** For each position, left to right, the lowest lane where it touches no other. */
 export function lanes(positions: readonly number[], touch: number): number[] {
@@ -84,7 +84,7 @@ function caution(update: Update, report: Verdict | null): string {
 }
 
 function updateLine(update: Update, report: Verdict | null): string {
-  const change = rowWords(update.verdict)?.change;
+  const change = rowWords(update.verdict).change;
   return `${fullDay(update.start)}.${change ? ` ${change}${caution(update, report)}.` : ""}`;
 }
 
@@ -108,7 +108,7 @@ function awardsLine(series: readonly DayPoint[], week: DateRange, today: string)
         : ` ${during}% that week${after === null ? "" : `, ${after}% the week after`}.`;
   return (
     `${dayRange(week, true)}.${shares} ` +
-    "Reviews earn a Steam badge then, so most games rise."
+    "A review earns part of a Steam badge then, so most games rise."
   );
 }
 
@@ -138,7 +138,7 @@ export function gameEvents(
     kind: "update",
     name: update.title,
     line: updateLine(update, update.report === null ? null : verdictOf(update.report)),
-    chip: rowWords(update.verdict)?.level ?? null,
+    chip: rowWords(update.verdict).level,
     level: update.verdict?.level ?? "waiting",
     report: update.report,
     href: update.url,

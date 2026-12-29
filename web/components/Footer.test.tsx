@@ -33,7 +33,7 @@ describe("Footer", () => {
     expect(headings).toEqual(["PatchPulse", "Pages", "Project"]);
     expect(
       screen.getByText(
-        "How players' Steam reviews moved around each game's patches, updated every other night.",
+        "How Steam reviews change around each game's updates. New data every other night.",
       ),
     ).toBeTruthy();
     const pages = within(screen.getByRole("navigation", { name: "Footer" }));

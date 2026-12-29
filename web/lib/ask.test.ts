@@ -7,9 +7,9 @@ describe("the Ask wait", () => {
     expect(WAIT_PHRASES).toEqual([
       "Reading your question",
       "Pulling the review numbers",
-      "Lining up the patches",
-      "Deciphering the patch notes",
-      "Weighing possible causes",
+      "Lining up the updates",
+      "Reading the patch notes",
+      "Listing what else came out",
       "Searching the reviews",
       "Sifting what players said",
       "Thinking it through",

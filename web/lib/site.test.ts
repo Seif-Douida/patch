@@ -22,7 +22,7 @@ describe("site", () => {
       ["How we know", "/how-we-know/", "how"],
     ]);
     expect(SITE_DESCRIPTION).toBe(
-      "How players' Steam reviews moved around each game's patches, updated every other night.",
+      "How Steam reviews change around each game's updates. New data every other night.",
     );
   });
 });

@@ -72,7 +72,7 @@ function Readout({
     <>
       {share === null ? (
         <>
-          <strong>{formatCount(week.n)}</strong> {noun} reviews scored, too few for a share
+          <strong>{formatCount(week.n)}</strong> {noun} reviews read, too few for a share
         </>
       ) : (
         <>
@@ -136,10 +136,10 @@ export function AspectHeatmap({
         <figcaption>
           <h2>What reviews talk about, week by week</h2>
           <p className="chart-note">
-            The share of each week&apos;s {noun} reviews that mention each aspect. Weeks with
-            fewer than {MIN_WEEK_SCORED} scored {noun} reviews are hatched.
+            The share of each week&apos;s {noun} reviews that mention each topic. Weeks where the
+            model read fewer than {MIN_WEEK_SCORED} {noun} reviews are hatched.
             {aspects.codes.includes(NO_REASON) &&
-              ` The last row is the share that mentions none of them, such as “${
+              ` The last row is the share that mentions no topic, such as “${
                 polarity === "neg" ? "bad" : "great"
               } game”.`}
           </p>
@@ -162,7 +162,7 @@ export function AspectHeatmap({
           <div
             ref={grid}
             role="grid"
-            aria-label={`Share of ${noun} reviews mentioning each aspect, by week`}
+            aria-label={`Share of ${noun} reviews mentioning each topic, by week`}
             className="heatmap"
             data-polarity={polarity}
             onPointerLeave={() => setActive(null)}
@@ -184,7 +184,7 @@ export function AspectHeatmap({
                   const where = `${aspectLabel(code)}, week of ${formatDate(week.start)}`;
                   const label =
                     share === null
-                      ? `${where}: ${week.n} ${noun} reviews scored, too few for a share`
+                      ? `${where}: ${week.n} ${noun} reviews read, too few for a share`
                       : `${where}: ${formatShare(share)} of ${week.n} ${noun} reviews`;
                   return (
                     <div
@@ -244,7 +244,7 @@ export function AspectHeatmap({
           ))}
           <li>
             <span className="key-heat heat-thin" aria-hidden="true" />
-            Under {MIN_WEEK_SCORED} scored reviews
+            Under {MIN_WEEK_SCORED} reviews read
           </li>
         </ul>
         {aspects.codes.some((code) => weak.includes(code)) && (

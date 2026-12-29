@@ -1,48 +1,92 @@
 "use client";
 
-import { type FormEvent, useRef, useState } from "react";
+import { type FormEvent, useMemo, useRef, useState } from "react";
 
 import {
   ASK_TIMEOUT_MS,
   type AskResponse,
   type AskableGame,
   MAX_QUESTION_CHARS,
+  PICTURE_WAIT_MS,
   SUGGESTIONS,
   WARM_DELAY_MS,
   WORKING,
   apiBase,
 } from "@/lib/ask";
-import type { PublicReport } from "@/lib/types";
+import { type AskData, askDataPath, seriesOf } from "@/lib/askData";
+import { reportShare } from "@/lib/reportPicture";
+import type { AspectModel, PublicReport } from "@/lib/types";
 
 import { AskWait } from "./AskWait";
+import { ReportPicture } from "./ReportPicture";
 import { ReportView } from "./ReportView";
 
-const NO_ANSWER = "The analysis service didn't answer. Try again in a minute.";
-const TIMED_OUT = "The analysis service didn't answer within a minute. Try again in a moment.";
+const NO_ANSWER = "The server didn't answer. Try again in a minute.";
+const TIMED_OUT = "The server took too long to answer. Try again in a minute.";
 const NOT_ASKED = "That question couldn't be asked. Try rewording it.";
 
-type Answer = { question: string; report: PublicReport };
+type Answer = { question: string; report: PublicReport; data: AskData | null };
 type Left = { left: number; perHour: number };
 
 type Props = {
   games: AskableGame[];
   apiUrl: string | null; // NEXT_PUBLIC_API_URL at build time
+  model?: AspectModel | null;
   fetcher?: typeof fetch;
   warmDelayMs?: number;
   timeoutMs?: number;
+  pictureWaitMs?: number;
 };
+
+/** The game's days and posts, or null: an answer shows without its picture and its links. */
+async function readData(call: typeof fetch, appid: number): Promise<AskData | null> {
+  try {
+    const response = await call(askDataPath(appid));
+    return response.ok ? ((await response.json()) as AskData) : null;
+  } catch {
+    return null;
+  }
+}
+
+function AnswerReport({
+  answer: { report, data },
+  games,
+  model,
+}: {
+  answer: Answer;
+  games: AskableGame[];
+  model: AspectModel | null | undefined;
+}) {
+  const verdict = report.verdict ?? null;
+  const share = useMemo(
+    () => (data ? reportShare(seriesOf(data), report.window, verdict) : null),
+    [data, report.window, verdict],
+  );
+  return (
+    <ReportView
+      report={report}
+      game={games.find((game) => game.appid === report.appid)}
+      picture={share && <ReportPicture share={share} verdict={verdict} />}
+      patches={data?.posts.map((url) => ({ url }))}
+      update={data?.updates.find((update) => update.bundle === report.bundle_id)}
+      model={model}
+    />
+  );
+}
 
 /**
  * Ask (Phase 5, design D11): pick a game, type a question or start from a suggestion; the answer
- * is a report in the same layout as the patch reports, from the API. The API sleeps when idle, so
- * the visitor's first move wakes it, and a slow wake-up says so.
+ * is a report in the same layout as an update's, from the API. The API sleeps when idle, so the
+ * visitor's first move wakes it, and a slow wake-up says so.
  */
 export function AskForm({
   games,
   apiUrl,
+  model,
   fetcher,
   warmDelayMs = WARM_DELAY_MS,
   timeoutMs = ASK_TIMEOUT_MS,
+  pictureWaitMs = PICTURE_WAIT_MS,
 }: Props) {
   const base = apiBase(apiUrl);
   const call: typeof fetch = fetcher ?? ((...args) => fetch(...args));
@@ -85,6 +129,7 @@ export function AskForm({
     setAnswer(null);
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), timeoutMs);
+    const reading = readData(call, appid);
     try {
       const response = await call(`${base}/ask`, {
         method: "POST",
@@ -97,7 +142,10 @@ export function AskForm({
         setLeft({ left: body.questions_left, perHour: body.questions_per_hour });
       }
       if (response.ok && body.report) {
-        setAnswer({ question: text, report: body.report });
+        // The days were asked for with the question, so they are nearly always here by now.
+        const late = new Promise<null>((resolve) => setTimeout(resolve, pictureWaitMs, null));
+        const data = await Promise.race([reading, late]);
+        setAnswer({ question: text, report: body.report, data });
       } else if (response.ok && body.refusal) {
         setMessage(body.refusal);
       } else {
@@ -114,7 +162,6 @@ export function AskForm({
   // The status is what a screen reader hears: the wait, then that the answer has come.
   const status = busy ? WORKING : answer ? "The answer is below." : message;
   const heardOnly = busy || answer !== null;
-  const answered = games.find((game) => game.appid === answer?.report.appid)?.name;
 
   return (
     <div className="ask">
@@ -140,7 +187,7 @@ export function AskForm({
             id="ask-question"
             rows={3}
             maxLength={MAX_QUESTION_CHARS}
-            placeholder="Why did reviews drop after the latest update?"
+            placeholder="What changed in the two weeks after the latest update?"
             value={question}
             onChange={(event) => setQuestion(event.target.value)}
             onFocus={wake}
@@ -178,14 +225,13 @@ export function AskForm({
 
       {base === null && (
         <p className="ask-unavailable">
-          Ask isn&apos;t available on this copy of the site: it was built without the analysis
-          service&apos;s address. The patch reports are on each game&apos;s page.
+          Ask doesn&apos;t work on this copy of the site, because it was built without the
+          server&apos;s address. The reports are on each game&apos;s page.
         </p>
       )}
       {warming && !busy && (
         <p className="ask-warming">
-          Warming up the analysis service: the first question after a quiet spell takes up to half
-          a minute.
+          Waking the server. After a quiet spell this can take up to a minute.
         </p>
       )}
       {/* The wait and the answer show the same to the eye. */}
@@ -196,10 +242,8 @@ export function AskForm({
 
       {answer && (
         <section className="ask-answer" aria-label="Answer">
-          <p className="ask-asked">
-            {answered ? `About ${answered}: ${answer.question}` : answer.question}
-          </p>
-          <ReportView report={answer.report} />
+          <p className="ask-asked">You asked: {answer.question}</p>
+          <AnswerReport answer={answer} games={games} model={model} />
         </section>
       )}
     </div>

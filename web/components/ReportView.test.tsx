@@ -1,7 +1,7 @@
 import { cleanup, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
 
-import type { Patch, PublicReport, ReportClaim } from "@/lib/types";
+import type { PublicReport, ReportClaim } from "@/lib/types";
 import { quietVerdict, sampleVerdict } from "@/lib/verdict.fixture";
 
 import { ReportView } from "./ReportView";
@@ -53,13 +53,7 @@ function report(extra: Partial<PublicReport> = {}): PublicReport {
   };
 }
 
-const POST: Patch = {
-  date: "2026-07-02",
-  title: "Patch 0.9.4",
-  url: "https://example.com/news/5011",
-  type: "patch",
-  treatment: true,
-};
+const POST = { url: "https://example.com/news/5011" };
 
 function detailsOf(summary: string): HTMLElement {
   const details = screen.getByText(summary).closest("details");
@@ -154,6 +148,18 @@ describe("ReportView", () => {
     expect(screen.queryByRole("region", { name: "What else we saw" })).toBeNull();
   });
 
+  it("an_update_is_named_with_its_post_whatever_the_verdict", () => {
+    const update = { title: "Patch 0.9.4", url: "https://example.com/news/5011" };
+    render(<ReportView report={report()} verdict={quietVerdict()} update={update} />);
+    const link = screen.getByRole("link", { name: "Patch 0.9.4" });
+    expect(link.getAttribute("href")).toBe("https://example.com/news/5011");
+    expect(link.parentElement?.textContent).toBe("The update: Patch 0.9.4");
+
+    cleanup();
+    render(<ReportView report={report()} verdict={quietVerdict()} />); // a question about no update
+    expect(screen.queryByText(/^The update/)).toBeNull();
+  });
+
   it("no_clear_change_is_short", () => {
     render(<ReportView report={report()} verdict={quietVerdict()} />);
 
@@ -222,7 +228,7 @@ describe("ReportView", () => {
 
   it("withheld_shows_kinds_and_counts_only", () => {
     render(<ReportView report={report({ withheld: { V2: 2, V4: 1, V7: 1 } })} />);
-    const withheld = screen.getByText("The check withheld:").parentElement;
+    const withheld = screen.getByText("The check held back:").parentElement;
     const lines = [...(withheld?.querySelectorAll("li") ?? [])].map((li) => li.textContent);
     expect(lines).toEqual([
       "2 claims with a number that didn't match the data",
@@ -232,7 +238,7 @@ describe("ReportView", () => {
 
     cleanup();
     render(<ReportView report={report()} />);
-    expect(screen.queryByText("The check withheld:")).toBeNull();
+    expect(screen.queryByText("The check held back:")).toBeNull();
   });
 
   it("a_window_cut_at_the_data_says_so", () => {
@@ -254,16 +260,25 @@ describe("ReportView", () => {
   it("basic_report_says_so", () => {
     render(<ReportView report={report({ basic: true, model_ids: {} })} />);
     const text = detailsOf("What the numbers and reviews say").textContent;
-    expect(text).toContain("No language model answered when this report was due");
-    expect(text).toContain("Written without a language model, from data version 42");
-    expect(text).not.toContain("A language model wrote these sentences");
+    expect(text).toContain("No AI model answered when this report was due");
+    expect(text).toContain("Written without an AI, from data version 42");
+    expect(text).not.toContain("An AI wrote these sentences");
+  });
+
+  it("a_report_without_a_sentence_doesnt_announce_one", () => {
+    render(<ReportView report={report({ claims: [], withheld: { V2: 2 } })} />);
+    const text = detailsOf("What the numbers and reviews say").textContent;
+    expect(text).toContain("The AI wrote no sentence we can show for these days.");
+    expect(text).toContain("2 claims with a number that didn't match the data");
+    expect(text).not.toContain("An AI wrote these sentences");
+    expect(text).not.toContain("Written by");
   });
 
   it("a_basic_answer_says_to_ask_again", () => {
     const basic = report({ basic: true, model_ids: {}, scope: "question" });
     render(<ReportView report={basic} />);
     const text = detailsOf("What the numbers and reviews say").textContent;
-    expect(text).toContain("No language model answered this question");
+    expect(text).toContain("No AI model answered this question");
     expect(text).toContain("Ask it again in a while");
     expect(text).not.toContain("next update");
   });

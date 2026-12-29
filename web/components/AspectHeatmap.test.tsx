@@ -106,7 +106,7 @@ describe("AspectHeatmap", () => {
     // Keyboard focus shows the same; a thin week says why it has no share.
     fireEvent.focus(thin);
     expect(readout.querySelector("strong")?.textContent).toBe("3");
-    expect(readout.textContent).toContain("negative reviews scored, too few for a share");
+    expect(readout.textContent).toContain("negative reviews read, too few for a share");
   });
 });
 
@@ -120,7 +120,7 @@ describe("AspectHeatmap, more", () => {
     const headers = screen.getAllByRole("rowheader").map((h) => h.textContent);
     expect(headers).toHaveLength(CODES.length + 1);
     expect(headers.at(-1)).toBe("Gives no reason");
-    expect(screen.getByText(/The last row is the share that mentions none of them/)).toBeTruthy();
+    expect(screen.getByText(/The last row is the share that mentions no topic/)).toBeTruthy();
     fireEvent.pointerEnter(
       document.querySelector('[data-aspect-row="no_reason"] [data-week="2026-09-28"]') as Element,
     );
@@ -156,11 +156,11 @@ describe("AspectHeatmap, more", () => {
     const ux = headers.find((h) => h.textContent?.startsWith("UX and controls"));
     expect(ux?.textContent).toContain("UX and controls*");
     expect(headers[0]?.textContent).toBe("Performance");
-    const note = /^\* Detected less reliably: F1 under 0.5 on our test set/;
+    const note = /^\* Found less reliably: the model scores under 0.5 out of 1 \(F1\) on this topic/;
     expect(screen.getByText(note)).toBeTruthy();
     // One child holds the name and its mark, so a name that wraps on a phone keeps the mark
     // beside its last word (narrow screens lay the label out as a flex row).
     expect(ux?.children).toHaveLength(1);
-    expect(ux?.children[0]?.textContent).toBe("UX and controls* (detected less reliably)");
+    expect(ux?.children[0]?.textContent).toBe("UX and controls* (found less reliably)");
   });
 });

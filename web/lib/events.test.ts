@@ -12,6 +12,7 @@ const END = "2026-12-23"; // the picture starts on 1 September: 114 days
 function update(start: string, extra: Partial<Update> = {}): Update {
   return {
     start,
+    bundle: `b${start}`,
     title: `Patch of ${start}`,
     url: `https://example.com/${start}`,
     report: `b${start}`,
@@ -170,7 +171,7 @@ describe("gameEvents", () => {
     expect(week).toMatchObject({
       line:
         "23 to 30 November 2026. 75% that week, 43% the week after. " +
-        "Reviews earn a Steam badge then, so most games rise.",
+        "A review earns part of a Steam badge then, so most games rise.",
       chip: "Not about the game",
       href: null,
     });
@@ -179,8 +180,8 @@ describe("gameEvents", () => {
   it("an_awards_week_still_open_or_just_over_says_only_what_it_knows", () => {
     const line = (end: string) =>
       events([], reviewDays(end, 400, () => 75)).numbered[0]?.line;
-    expect(line("2026-11-26")).toMatch(/^23 to 30 November 2026\. 75% so far\. Reviews/);
-    expect(line("2026-12-03")).toMatch(/^23 to 30 November 2026\. 75% that week\. Reviews/);
+    expect(line("2026-11-26")).toMatch(/^23 to 30 November 2026\. 75% so far\. A review/);
+    expect(line("2026-12-03")).toMatch(/^23 to 30 November 2026\. 75% that week\. A review/);
   });
 
   it("links_its_report_or_the_studios_post", () => {
@@ -193,19 +194,6 @@ describe("gameEvents", () => {
       [null, null, "Not about the game"],
       [null, "https://example.com/2026-12-20", "Too soon to tell"],
     ]);
-  });
-
-  it("data_from_before_the_verdicts_numbers_the_latest_update_without_a_level", () => {
-    const { numbered, others } = events([
-      update("2026-10-20", { verdict: undefined }),
-      update("2026-12-08", { verdict: undefined }),
-    ]);
-    expect(numbered.map((e) => [e.name, e.line, e.chip])[1]).toEqual([
-      "Patch of 2026-12-08",
-      "8 December 2026.",
-      null,
-    ]);
-    expect(others).toHaveLength(1);
   });
 
   it("an_update_after_the_last_review_waits", () => {
@@ -264,7 +252,6 @@ describe("restLine", () => {
     expect(
       restLine([
         update("2026-10-20", { verdict: null }),
-        update("2026-10-10", { verdict: undefined }),
         update("2026-10-01", { verdict: quietVerdict({ level: "no_data" }) }),
       ]),
     ).toBeNull();

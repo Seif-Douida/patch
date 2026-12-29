@@ -16,7 +16,7 @@ const awards = (date: string) => date >= "2026-11-23" && date <= "2026-11-30";
 function siteData(games: Record<string, DayPoint[]>): string {
   const dir = mkdtempSync(path.join(tmpdir(), "site-data-"));
   const header = {
-    schema_version: 5,
+    schema_version: 6,
     data_version: 93,
     generated_at: "2026-12-23T03:30:00Z",
     attribution: "Data from Steam",
@@ -80,7 +80,7 @@ describe("Home", () => {
 
   it("says_how_many_games_it_covers", async () => {
     await renderHome(siteData(LIST));
-    expect(screen.getByText("5 games on Steam")).toBeTruthy();
+    expect(screen.getByText("Steam reviews of 5 games, read every other night")).toBeTruthy();
   });
 
   it("games_away_come_furthest_first_and_the_others_by_name", async () => {
