@@ -31,7 +31,7 @@ from typing import Any, Protocol, TypedDict
 from langgraph.graph import END, START, StateGraph
 from pydantic import ValidationError
 
-from patchpulse.agent.bundle import Bundle
+from patchpulse.agent.bundle import Bundle, PatchRow
 from patchpulse.agent.evidence import (
     BASELINE_DAYS,
     HORIZONS,
@@ -39,6 +39,7 @@ from patchpulse.agent.evidence import (
     bundle_scope,
     core_evidence,
     days_in,
+    first_post,
 )
 from patchpulse.agent.prompts import PROMPT_VERSION, SCHEMAS, load_prompt
 from patchpulse.agent.report import (
@@ -176,6 +177,19 @@ def question_precheck(bundle: Bundle, question: str, appid: int | None) -> Refus
     return None
 
 
+def _from_first_post(
+    window: tuple[date, date], picked: PatchRow, first: PatchRow, last: date
+) -> tuple[date, date]:
+    """The days asked about, from the update's first post when they start on a later one of its
+    posts: its report counts from there, and the days between are not the days before it."""
+    if window[0] != picked.day or picked.day == first.day:
+        return window
+    length = days_in(window)
+    if window[1] >= last:  # stopped by the data, `last`: the week or two weeks it was cut from
+        length = next((h for h in HORIZONS if h >= length), length)
+    return first.day, first.day + timedelta(days=length - 1)
+
+
 class _Nodes:
     def __init__(self, deps: AgentDeps) -> None:
         self.deps = deps
@@ -246,6 +260,15 @@ class _Nodes:
         first, last = game.days[0].date, game.days[-1].date
         if window[0] > window[1]:
             return Refusal("The window asked about ends before it starts.")
+        patch = opening = None
+        if data.get("patch_id"):
+            patch = next((p for p in game.patches if p.patch_id == data["patch_id"]), None)
+            if patch is None:
+                return Refusal(f"Patch {data['patch_id']} isn't one of {game.name}'s patches.")
+            if patch.bundle_id is not None:
+                opening = first_post(game, patch.bundle_id)
+            if opening is not None:
+                window = _from_first_post(window, patch, opening, last)
         if window[0] < first or window[0] > last:
             return Refusal(
                 f"The dates asked about are outside the data for {game.name} ({first} to {last})."
@@ -267,13 +290,9 @@ class _Nodes:
                 f"{game.name}'s data starts too close to these dates to compare them with the "
                 "weeks before."
             )
-        patch = None
-        if data.get("patch_id"):
-            patch = next((p for p in game.patches if p.patch_id == data["patch_id"]), None)
-            if patch is None:
-                return Refusal(f"Patch {data['patch_id']} isn't one of {game.name}'s patches.")
-            if not window[0] <= patch.day <= window[1]:
-                patch = None  # the days are what was asked: another update's findings aren't theirs
+        # The update by its first post, when the days hold it. With none of its posts in them, the
+        # days are what was asked: another update's findings aren't theirs.
+        patch = next((p for p in (opening, patch) if p and window[0] <= p.day <= window[1]), None)
         start = window[0]
         baseline_start = max(first, first_day_before(start, BASELINE_DAYS))
         horizon = None
