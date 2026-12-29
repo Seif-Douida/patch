@@ -190,6 +190,66 @@ def test_a_patch_outside_the_days_asked_about_is_left_out(tmp_path: Path) -> Non
     assert report.bundle_id is None
 
 
+def asked(tmp_path: Path, start: str, end: str, patch_id: str = "p2", **world: Any) -> Any:
+    """The report on a question whose scope answer is these days and this post. The fixture's
+    update is two posts: p1 on 10 September and its hotfix, p2, on the 13th."""
+    answer = {"appid": GAME, "start": start, "end": end, "patch_id": patch_id}
+    made = World(tmp_path, Scripted({**ANSWERS, "scope": lambda _: answer}))
+    if world:
+        made.deps = replace(made.deps, **world)
+    return report_of(made.run(ReportRequest.for_question("What changed after the last update?")))
+
+
+def test_a_question_about_an_update_starts_from_its_first_post(tmp_path: Path) -> None:
+    # Helldivers 2, 29 Dec 2026: the model picked the fix of 10 December, so the first two days
+    # of the update of the 8th counted as the days before it.
+    report = asked(tmp_path, "2026-09-13", "2026-09-19")
+    nightly = report_of(World(tmp_path / "n", Scripted()).run(ReportRequest.for_bundle("p1", 7)))
+
+    assert (report.window.start, report.window.end) == WINDOW
+    assert (report.bundle_id, report.horizon) == ("p1", 7)
+    assert report.verdict == nightly.verdict  # the days before are the same too
+
+
+def test_an_updates_first_post_names_it_whichever_post_was_picked(tmp_path: Path) -> None:
+    seen: list[str] = []
+
+    def draft(user: str) -> dict[str, Any]:
+        seen.append(user)
+        return draft_answer(user)
+
+    answer = {"appid": GAME, "start": "2026-09-10", "end": "2026-09-16", "patch_id": "p2"}
+    model = Scripted({**ANSWERS, "scope": lambda _: answer, "draft": draft})
+    World(tmp_path, model).run(ReportRequest.for_question("What changed after the last update?"))
+
+    assert 'Patch: p1 on 2026-09-10 ("Patch 1.1.0")' in seen[0]
+
+
+def test_two_weeks_from_a_later_post_stay_two_weeks(tmp_path: Path) -> None:
+    report = asked(tmp_path, "2026-09-13", "2026-09-26")
+
+    assert (report.window.start, report.window.end) == (PATCH_DAY, date(2026, 9, 23))
+    assert report.horizon == 14
+
+
+def test_a_fresh_update_keeps_every_day_the_data_has(tmp_path: Path) -> None:
+    # The model stopped the later post's week at the last day of data: from the first post, the
+    # same week has more of its days.
+    data = game_data()
+    kept = tuple(d for d in data.days if d.date <= date(2026, 9, 15))
+    bundle = make_bundle(replace(data, days=kept), other_game())
+
+    report = asked(tmp_path, "2026-09-13", "2026-09-15", bundle=bundle)
+
+    assert (report.window.start, report.window.end) == (PATCH_DAY, date(2026, 9, 15))
+
+
+def test_days_asked_about_stay_when_they_start_between_an_updates_posts(tmp_path: Path) -> None:
+    report = asked(tmp_path, "2026-09-12", "2026-09-18")
+
+    assert (report.window.start, report.window.end) == (date(2026, 9, 12), date(2026, 9, 18))
+
+
 def test_an_empty_or_long_question_is_refused_without_a_model_call(tmp_path: Path) -> None:
     model = Scripted()
     world = World(tmp_path, model)
