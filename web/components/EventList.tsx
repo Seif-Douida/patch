@@ -30,11 +30,9 @@ function EventRow({ appid, event }: { appid: number; event: GameEvent }) {
       <EventNumber event={event} />
       <span className="update-name">{event.name}</span>
       <span className="update-day">{event.line}</span>
-      {event.chip && (
-        <span className="update-level" data-level={event.level}>
-          {event.chip}
-        </span>
-      )}
+      <span className="update-level" data-level={event.level}>
+        {event.chip}
+      </span>
     </>
   );
   if (event.report) {

@@ -18,6 +18,7 @@ function draw(series: DayPoint[], usual: number | null = 77, updates: string[] =
     start,
     title: `Patch of ${start}`,
     url: "https://example.com",
+    bundle: null,
     report: null,
     verdict: sampleVerdict(),
   }));

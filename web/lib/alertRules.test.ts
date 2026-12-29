@@ -46,7 +46,7 @@ describe("opensWhen", () => {
         40000,
         "The month's tracing use passes 40,000 units (the free plan allows 50,000).",
       ],
-      ["drift_embedding", 0.9009, "Topics crosses its alert line (0.9009)."],
+      ["drift_embedding", 0.9009, "Overall wording crosses its alert line (0.9009)."],
       [
         "agreement_dropped",
         0.05,
@@ -55,7 +55,7 @@ describe("opensWhen", () => {
       [
         "teacher_unavailable",
         7,
-        "The language model that labels reviews hasn't labelled any for 7 days.",
+        "The AI model that labels reviews hasn't labelled any for 7 days.",
       ],
       ["api_down", 2, "Ask's server fails 2 health checks in a row."],
       ["nightly_failed", null, "A night fails, or doesn't report back."],

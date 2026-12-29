@@ -14,7 +14,13 @@ describe("AskPage", () => {
 
     render(<AskPage />);
 
-    expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("Ask why reviews moved");
+    expect(screen.getByRole("heading", { level: 1 }).textContent).toBe(
+      "Ask What changed in a game's reviews?",
+    );
+    // No report names a cause, so nothing here may promise a "why".
+    expect(document.body.textContent).not.toMatch(/why/i);
+    const example = screen.getByLabelText("Question").getAttribute("placeholder");
+    expect(example).toMatch(/^What changed/);
     const games = within(screen.getByLabelText("Game")).getAllByRole("option");
     expect(games.map((game) => game.textContent)).toEqual([
       "Example Arena (sample data)",

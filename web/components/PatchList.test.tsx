@@ -13,7 +13,6 @@ function post(date: string, title: string, extra: Partial<Patch> = {}): Patch {
     url: `https://example.com/${date}/${title.replace(/\W+/g, "-")}`,
     type: "patch",
     treatment: true,
-    effect: null,
     bundle: title,
     report: null,
     verdict: null,
@@ -72,11 +71,14 @@ describe("PatchList", () => {
     expect(rows()[0]?.getAttribute("href")).toBe("https://example.com/2026-09-10/Patch-1-2");
   });
 
-  it("data_from_before_the_verdicts_shows_the_date_and_the_title_alone", () => {
-    const old = august(1, { report: "b1" });
-    for (const patch of old) delete patch.verdict;
-    renderList(old);
-    expect(rows().map((r) => r.textContent)).toEqual(["Patch 0.11 August 2026"]);
+  it("a_studio_that_posts_elsewhere_has_a_note", () => {
+    const note = /posts most of its small updates on its own forum/;
+    render(<PatchList appid={2694490} patches={august(1)} />);
+    expect(screen.getByText(note)).toBeTruthy();
+
+    cleanup();
+    renderList(august(1));
+    expect(screen.queryByText(note)).toBeNull();
   });
 
   it("shows_eight_rows_then_ten_more", () => {

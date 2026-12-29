@@ -2,8 +2,9 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { askableGames } from "@/lib/ask";
+import type { AskData } from "@/lib/askData";
 import type { GameSummary, PublicReport, SiteIndex } from "@/lib/types";
-import { quietVerdict } from "@/lib/verdict.fixture";
+import { quietVerdict, sampleVerdict } from "@/lib/verdict.fixture";
 
 import { AskForm } from "./AskForm";
 
@@ -19,7 +20,7 @@ const REPORT: PublicReport = {
   scope: "question",
   bundle_id: "5011",
   horizon: 14,
-  question: "Did the latest patch help?",
+  question: "What changed after the latest update?",
   window: { start: "2026-07-02", end: "2026-07-15" },
   data_version: 42,
   model_ids: { scope: "model-a", gather: "model-a", draft: "model-a", summary: "model-a" },
@@ -50,6 +51,17 @@ const REPORT: PublicReport = {
   verdict: quietVerdict(),
 };
 
+// What the build writes for the game: 28 days before the answer's, then the answer's own.
+const DATA: AskData = {
+  days: Array.from({ length: 42 }, (_, i) => [
+    new Date(Date.UTC(2026, 5, 4 + i)).toISOString().slice(0, 10),
+    100,
+    i < 28 ? 62 : 63,
+  ]),
+  posts: ["https://example.com/news/5011"],
+  updates: [{ bundle: "5011", title: "Patch 0.9.4", url: "https://example.com/news/5011" }],
+};
+
 function json(status: number, body: unknown, headers: Record<string, string> = {}): Response {
   return new Response(JSON.stringify(body), {
     status,
@@ -58,12 +70,19 @@ function json(status: number, body: unknown, headers: Record<string, string> = {
 }
 
 /** A fetch whose /health and /ask answers the test decides; it records every call. */
-function api(answers: { health?: () => Promise<Response>; ask?: () => Promise<Response> }) {
+function api(answers: {
+  health?: () => Promise<Response>;
+  ask?: () => Promise<Response>;
+  data?: () => Promise<Response>;
+}) {
   const calls: { url: string; init?: RequestInit }[] = [];
   const fetcher = vi.fn(async (url: string | URL | Request, init?: RequestInit) => {
     calls.push({ url: String(url), init });
     if (String(url).endsWith("/health")) {
       return (answers.health ?? (async () => json(200, { status: "ok" })))();
+    }
+    if (String(url).startsWith("/ask/data/")) {
+      return (answers.data ?? (async () => json(200, DATA)))();
     }
     return (answers.ask ?? (async () => json(200, { data_version: 42, report: REPORT })))();
   });
@@ -92,9 +111,9 @@ describe("AskForm", () => {
     fireEvent.focus(screen.getByLabelText("Question")); // the visitor starts: wake it now
 
     expect(calls[0]?.url).toBe(`${API}/health`);
-    expect(await screen.findByText(/^Warming up the analysis service/)).toBeTruthy();
+    expect(await screen.findByText(/^Waking the server/)).toBeTruthy();
     wake(json(200, { status: "ok" }));
-    await waitFor(() => expect(screen.queryByText(/^Warming up/)).toBeNull());
+    await waitFor(() => expect(screen.queryByText(/^Waking the server/)).toBeNull());
   });
 
   it("shows_the_wait_until_the_answer", async () => {
@@ -102,7 +121,7 @@ describe("AskForm", () => {
     const { fetcher } = api({ ask: () => new Promise<Response>((resolve) => (answer = resolve)) });
     const { container } = render(<AskForm games={GAMES} apiUrl={API} fetcher={fetcher} />);
 
-    ask("Did the latest patch help?");
+    ask("What changed after the latest update?");
 
     await waitFor(() => expect(screen.getByRole("status").textContent).toBe("Working on your answer."));
     expect(screen.getByText("Reading your question")).toBeTruthy();
@@ -120,11 +139,11 @@ describe("AskForm", () => {
       <AskForm games={GAMES} apiUrl={API} fetcher={fetcher} warmDelayMs={0} />,
     );
 
-    ask("Did the latest patch help?");
+    ask("What changed after the latest update?");
     await new Promise((resolve) => setTimeout(resolve, 20)); // the slow-wake timer has fired
 
     expect(container.querySelector(".ask-wait")).not.toBeNull();
-    expect(screen.queryByText(/^Warming up/)).toBeNull();
+    expect(screen.queryByText(/^Waking the server/)).toBeNull();
   });
 
   it("a_second_question_starts_the_wait_again", async () => {
@@ -142,7 +161,7 @@ describe("AskForm", () => {
       });
       const { container } = render(<AskForm games={GAMES} apiUrl={API} fetcher={fetcher} />);
 
-      ask("Did the latest patch help?");
+      ask("What changed after the latest update?");
       await waitFor(() => expect(container.querySelector(".ask-wait")).not.toBeNull());
       act(() => {
         vi.advanceTimersByTime(5_000);
@@ -169,7 +188,7 @@ describe("AskForm", () => {
     render(<AskForm games={GAMES} apiUrl={`${API}/`} fetcher={fetcher} />);
     expect(screen.getByText(/^Each visitor can ask a few questions an hour/)).toBeTruthy();
 
-    ask("Did the latest patch help?");
+    ask("What changed after the latest update?");
 
     const answer = await screen.findByRole("region", { name: "Answer" });
     expect(within(answer).getByRole("heading", { name: "No clear change" })).toBeTruthy();
@@ -179,23 +198,86 @@ describe("AskForm", () => {
     expect(post?.init?.method).toBe("POST");
     expect(JSON.parse(String(post?.init?.body))).toEqual({
       appid: 900002,
-      question: "Did the latest patch help?",
+      question: "What changed after the latest update?",
     });
   });
 
   it("the_answer_names_its_game_and_is_announced", async () => {
     const { fetcher } = api({});
     render(<AskForm games={GAMES} apiUrl={API} fetcher={fetcher} />);
-    ask("Did the latest patch help?");
+    ask("What changed after the latest update?");
     const answer = await screen.findByRole("region", { name: "Answer" });
 
     // Picking another game for the next question leaves this answer's own.
     fireEvent.change(screen.getByLabelText("Game"), { target: { value: "900001" } });
 
+    const game = within(answer).getByRole("link", { name: "Example Colony (sample data)" });
+    expect(game.getAttribute("href")).toMatch(/^\/games\/900002\/?$/);
+    expect(game.parentElement?.textContent).toBe(
+      "Example Colony (sample data), 2 Jul to 15 Jul 2026",
+    );
     expect(
-      within(answer).getByText("About Example Colony (sample data): Did the latest patch help?"),
+      within(answer).getByText("You asked: What changed after the latest update?"),
     ).toBeTruthy();
     expect(screen.getByRole("status").textContent).toBe("The answer is below.");
+  });
+
+  it("the_answer_has_the_reports_picture_and_links_the_studios_posts", async () => {
+    const verdict = sampleVerdict();
+    const { fetcher, calls } = api({
+      ask: async () => json(200, { data_version: 42, report: { ...REPORT, verdict } }),
+    });
+    render(<AskForm games={GAMES} apiUrl={API} fetcher={fetcher} />);
+    ask("What changed after the latest update?");
+    const answer = await screen.findByRole("region", { name: "Answer" });
+
+    expect(calls.map((call) => call.url)).toContain("/ask/data/900002.json");
+    const picture = within(answer).getByRole("region", { name: "The share day by day" });
+    expect(within(picture).getByRole("img").getAttribute("aria-label")).toContain(
+      "It was 85% in the two weeks before 2 July and 65% from that day on.",
+    );
+    const links = within(answer).getAllByRole("link", { name: "Patch 0.9.4" });
+    expect(links.map((link) => link.getAttribute("href"))).toEqual([
+      "https://example.com/news/5011", // the update the question is about
+      "https://example.com/news/5011", // the same one, in the list of what came out
+    ]);
+  });
+
+  it("an_answer_shows_without_its_picture_when_the_games_days_cant_be_read", async () => {
+    const failures = [
+      async () => json(404, {}),
+      async () => Promise.reject(new TypeError("Failed to fetch")),
+      async () => new Response("<html>", { status: 200 }),
+    ];
+    for (const data of failures) {
+      const { fetcher } = api({ data });
+      render(<AskForm games={GAMES} apiUrl={API} fetcher={fetcher} />);
+      ask("What changed after the latest update?");
+
+      const answer = await screen.findByRole("region", { name: "Answer" });
+      expect(within(answer).getByRole("heading", { name: "No clear change" })).toBeTruthy();
+      expect(within(answer).queryByRole("img")).toBeNull();
+      cleanup();
+    }
+  });
+
+  it("an_answer_waits_no_longer_for_its_picture", async () => {
+    const { fetcher } = api({ data: () => new Promise<Response>(() => undefined) });
+    render(<AskForm games={GAMES} apiUrl={API} fetcher={fetcher} pictureWaitMs={0} />);
+    ask("What changed after the latest update?");
+    expect(await screen.findByRole("region", { name: "Answer" })).toBeTruthy();
+  });
+
+  it("the_suggestions_promise_no_cause", () => {
+    render(<AskForm games={GAMES} apiUrl={API} />);
+    const names = within(screen.getByRole("list", { name: "Try" }))
+      .getAllByRole("button")
+      .map((button) => button.textContent);
+    expect(names).toEqual([
+      "What changed last month?",
+      "What changed after the latest update?",
+      "What do players complain about?",
+    ]);
   });
 
   it("shows_limits_and_refusals_in_plain_words", async () => {
@@ -220,7 +302,7 @@ describe("AskForm", () => {
       ],
       [
         async () => Promise.reject(new TypeError("Failed to fetch")),
-        "The analysis service didn't answer. Try again in a minute.",
+        "The server didn't answer. Try again in a minute.",
       ],
     ];
     for (const [answer, words] of cases) {
@@ -235,9 +317,29 @@ describe("AskForm", () => {
       cleanup();
     }
 
+    // An answer that never comes ends the wait.
+    const never = vi.fn(
+      (url: string, init?: RequestInit) =>
+        new Promise<Response>((_, reject) => {
+          init?.signal?.addEventListener("abort", () => reject(new DOMException("", "AbortError")));
+        }),
+    );
+    render(
+      <AskForm
+        games={GAMES}
+        apiUrl={API}
+        fetcher={never as unknown as typeof fetch}
+        timeoutMs={5}
+      />,
+    );
+    ask("What changed last month?");
+    const late = "The server took too long to answer. Try again in a minute.";
+    await waitFor(() => expect(screen.getByRole("status").textContent).toBe(late));
+    cleanup();
+
     // Without an API address (a build without NEXT_PUBLIC_API_URL), Ask says so up front.
     render(<AskForm games={GAMES} apiUrl={null} />);
-    expect(screen.getByText(/^Ask isn't available on this copy of the site/)).toBeTruthy();
+    expect(screen.getByText(/^Ask doesn't work on this copy of the site/)).toBeTruthy();
     expect((screen.getByRole("button", { name: "Ask" }) as HTMLButtonElement).disabled).toBe(true);
   });
 
@@ -251,7 +353,7 @@ describe("AskForm", () => {
       latest: null,
     });
     const index = {
-      schema_version: 4,
+      schema_version: 6,
       data_version: 42,
       generated_at: "2026-09-29T03:32:00Z",
       attribution: "Data from Steam",

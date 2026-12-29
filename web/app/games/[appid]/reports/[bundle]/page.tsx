@@ -4,9 +4,9 @@ import { notFound } from "next/navigation";
 import { ReportPicture } from "@/components/ReportPicture";
 import { ReportView } from "@/components/ReportView";
 import { loadGame, loadIndex, loadReport } from "@/lib/data";
-import { windowTitle } from "@/lib/patches";
+import { type Update, updatesOf } from "@/lib/patches";
 import { reportShare } from "@/lib/reportPicture";
-import { bundlePatches } from "@/lib/reports";
+import type { GameData } from "@/lib/types";
 
 type Params = { appid: string; bundle: string };
 type Props = { params: Promise<Params> };
@@ -26,22 +26,26 @@ export function generateStaticParams(): Params[] {
   const params = games.flatMap((summary) => {
     const bundles = loadGame(summary.appid)
       .patches.map((patch) => patch.report)
-      .filter((bundle): bundle is string => Boolean(bundle));
+      .filter((bundle) => bundle !== null);
     return [...new Set(bundles)].sort().map((bundle) => ({ appid: String(summary.appid), bundle }));
   });
   if (params.length > 0) return params;
   return [{ appid: String(games[0]?.appid ?? 0), bundle: NO_REPORTS }];
 }
 
-function heading(appid: string, bundle: string): string {
-  const titles = bundlePatches(loadGame(Number(appid)).patches, bundle).map((p) => p.title);
-  return titles.length > 0 ? `After ${windowTitle(titles)}` : "Report";
+function updateOf(game: GameData, bundle: string): Update | undefined {
+  return updatesOf(game.patches).find((update) => update.report === bundle);
+}
+
+function heading(update: Update | undefined): string {
+  return update ? `After ${update.title}` : "Report";
 }
 
 export async function generateMetadata({ params }: Props): Promise<Metadata> {
   const { appid, bundle } = await params;
   if (bundle === NO_REPORTS) return {};
-  return { title: `${heading(appid, bundle)}, ${loadGame(Number(appid)).name}` };
+  const game = loadGame(Number(appid));
+  return { title: `${heading(updateOf(game, bundle))}, ${game.name}` };
 }
 
 export default async function ReportPage({ params }: Props) {
@@ -52,16 +56,18 @@ export default async function ReportPage({ params }: Props) {
   if (report.appid !== game.appid) notFound();
   const shown = verdict ?? report.verdict ?? null;
   const share = reportShare(game.series, report.window, shown);
+  const update = updateOf(game, bundle);
 
   return (
     <ReportView
       report={report}
       verdict={shown}
       heading="h1"
-      fallbackTitle={heading(appid, bundle)}
+      fallbackTitle={heading(update)}
       game={game}
       picture={share && <ReportPicture share={share} verdict={shown} />}
       patches={game.patches}
+      update={update}
       model={loadIndex().aspect_model}
     />
   );

@@ -16,11 +16,13 @@ import {
   withheldLines,
 } from "@/lib/reports";
 import { formatDate } from "@/lib/series";
-import type { AspectModel, Patch, PublicReport, ReportClaim, Verdict } from "@/lib/types";
+import type { AspectModel, PublicReport, ReportClaim, Verdict } from "@/lib/types";
 import { updateName } from "@/lib/updateName";
 import { answerLine, aroundWords, howSure, isClear, postUrl } from "@/lib/verdict";
 
 const DAY_MS = 86_400_000;
+
+type Post = { url: string };
 
 /** "The data runs only to 3 Nov 2026, so this covers 6 days. " for a window cut at the data. */
 function cutNote(report: PublicReport): string {
@@ -30,7 +32,7 @@ function cutNote(report: PublicReport): string {
 }
 
 /** What came out close to the change, and what being close is worth. */
-function AroundSection({ verdict, patches }: { verdict: Verdict; patches: readonly Patch[] }) {
+function AroundSection({ verdict, patches }: { verdict: Verdict; patches: readonly Post[] }) {
   if (verdict.around.length === 0 && verdict.around_note === null) return null;
   return (
     <section aria-labelledby="around-title">
@@ -123,22 +125,27 @@ function Claim({ claim }: { claim: ReportClaim }) {
   );
 }
 
-function writerNote({ basic, scope }: PublicReport): string {
-  if (!basic) {
-    return (
-      "A language model wrote these sentences, and a program checked each one against the data " +
-      "before it was shown."
-    );
+/** Who wrote the sentences, or why there are none; `judged` when fixed rules gave the title. */
+function writerNote({ basic, scope, claims }: PublicReport, judged: boolean): string {
+  if (basic) {
+    return scope === "question"
+      ? "No AI model answered this question, so it gives the core numbers only. Ask it again in a " +
+          "while."
+      : "No AI model answered when this report was due, so it gives the core numbers only. It is " +
+          "written again at the next update.";
   }
-  return scope === "question"
-    ? "No language model answered this question, so it gives the core numbers only. Ask it again " +
-        "in a while."
-    : "No language model answered when this report was due, so it gives the core numbers only. " +
-        "It is written again at the next update.";
+  if (claims.length === 0) {
+    const none = "The AI wrote no sentence we can show for these days.";
+    return judged ? `${none} The answer above comes from fixed rules, not from an AI.` : none;
+  }
+  return (
+    "An AI wrote these sentences, and a program checked each one against the data before it was " +
+    "shown."
+  );
 }
 
 /** Each verified claim under what it rests on, and what the verifier withheld, as counts only. */
-function Claims({ report }: { report: PublicReport }) {
+function Claims({ report, judged }: { report: PublicReport; judged: boolean }) {
   const withheld = withheldLines(report.withheld);
   const models = modelNames(report);
   const written = !report.basic && models.length > 0;
@@ -146,7 +153,7 @@ function Claims({ report }: { report: PublicReport }) {
     <>
       <p className="method-note">
         {cutNote(report)}
-        {writerNote(report)}
+        {writerNote(report, judged)}
       </p>
       {groupClaims(report).map(({ title, claims }) => (
         <section key={title} className="report-claims">
@@ -160,7 +167,7 @@ function Claims({ report }: { report: PublicReport }) {
       ))}
       {withheld.length > 0 && (
         <div className="report-withheld">
-          <p>The check withheld:</p>
+          <p>The check held back:</p>
           <ul>
             {withheld.map((line) => (
               <li key={line}>{line}</li>
@@ -168,10 +175,12 @@ function Claims({ report }: { report: PublicReport }) {
           </ul>
         </div>
       )}
-      <p className="method-note">
-        Written {written ? `by ${joinWords(models)}` : "without a language model"}, from data
-        version {report.data_version} with prompt version {report.prompt_version}.
-      </p>
+      {report.claims.length > 0 && (
+        <p className="method-note">
+          Written {written ? `by ${joinWords(models)}` : "without an AI"}, from data version{" "}
+          {report.data_version} with prompt version {report.prompt_version}.
+        </p>
+      )}
     </>
   );
 }
@@ -182,17 +191,17 @@ function Method({ model }: { model: AspectModel | null | undefined }) {
   return (
     <>
       <p className="method-note">
-        We compare the positive reviews of these days with those of the two weeks before. A change
-        is clear from 5 points, and only when it is more than the game moves by itself in weeks
+        We compare the share of positive reviews in these days with the two weeks before. A change
+        is clear when it is 5 points or more, and more than the game moves by itself in weeks
         without an update. About 1 in 5 of the updates we checked is followed by a clear change,
-        and so is about 1 in 18 ordinary days.{" "}
+        against 1 in 18 ordinary days.{" "}
         <Link href="/how-we-know/" prefetch={false}>
           How we test our reports
         </Link>
       </p>
       <p className="method-note">
-        Steam Awards week isn&apos;t counted in the days before, because it lifts almost every
-        game. When something came out close to a change, we list it and say how often that happens
+        We leave Steam Awards week out of the days before, because it lifts almost every game. When
+        something came out close to a change, we list it and say how often that happens
         anyway.
       </p>
       <MethodNote model={model} />
@@ -207,7 +216,8 @@ type Props = {
   fallbackTitle?: string;
   game?: { appid: number; name: string };
   picture?: ReactNode;
-  patches?: readonly Patch[];
+  patches?: readonly Post[];
+  update?: { title: string; url: string } | null;
   model?: AspectModel | null;
 };
 
@@ -215,8 +225,9 @@ type Props = {
  * A report: what changed, since when, and what came out around then; the claims and the method
  * open on a click. Used for updates' pages and, from the API, for Ask's answers. `verdict` is the
  * last night's, which can be newer than the report (they are rewritten a few a night); without it
- * the report's own shows, and a report from before the verdicts keeps its summary. `game` is for a
- * page of its own: an answer already sits under its game.
+ * the report's own shows, and a report from before the verdicts keeps its summary. `patches` are the
+ * studio's posts, to link what came out, and `update` is the one the report is about: without a
+ * clear change nothing else names it.
  */
 export function ReportView({
   report,
@@ -226,6 +237,7 @@ export function ReportView({
   game,
   picture,
   patches = [],
+  update,
   model,
 }: Props) {
   const shown = verdict ?? report.verdict ?? null;
@@ -247,6 +259,14 @@ export function ReportView({
         </p>
         {game ? <WatchedTitle name={game.name}>{title}</WatchedTitle> : title}
         <p className="answer-line">{shown ? answerLine(shown) : report.summary}</p>
+        {update && (
+          <p className="report-update">
+            The update:{" "}
+            <a href={update.url} rel="noopener noreferrer">
+              {update.title}
+            </a>
+          </p>
+        )}
       </header>
 
       {picture}
@@ -278,7 +298,7 @@ export function ReportView({
         <details>
           <summary>What the numbers and reviews say</summary>
           <div className="proof-body">
-            <Claims report={report} />
+            <Claims report={report} judged={shown !== null} />
           </div>
         </details>
         <details>

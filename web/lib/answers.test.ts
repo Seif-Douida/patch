@@ -167,7 +167,7 @@ function drift(values: number[], end = "2026-11-30"): DriftSection[] {
 describe("reviewsAnswer", () => {
   const YES = {
     answer: "yes",
-    line: "In the week to 30 Nov 2026, all five checks were under their alert lines; the closest was Topics, at 43% of the way.",
+    line: "In the week to 30 Nov 2026, all five checks were under their alert lines; the closest was Overall wording, at 43% of the way.",
   };
 
   it("reviews_yes_names_the_closest_check", () => {
@@ -194,7 +194,7 @@ describe("reviewsAnswer", () => {
     const both = drift([0.4, 0.039, 0.95, 10.8, 1.53]);
     expect(reviewsAnswer(file({ drift: both }), [])).toEqual({
       answer: "no",
-      line: "In the week to 30 Nov 2026, Languages and Topics crossed their alert line.",
+      line: "In the week to 30 Nov 2026, Languages and Overall wording crossed their alert line.",
     });
     const one = drift([0.4, 0.039, 0.672, 10.8, 1.53]);
     expect(reviewsAnswer(file({ drift: one }), []).line).toBe(

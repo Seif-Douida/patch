@@ -1,6 +1,8 @@
 import type { ReactNode } from "react";
 
 import { QUESTIONS } from "@/lib/answers";
+import { TOPIC_COUNT } from "@/lib/aspects";
+import { numberWord } from "@/lib/levelWords";
 import { checkOf, driftShare, formatPercent, formatValue, normalPoints } from "@/lib/monitoring";
 import { formatDate } from "@/lib/series";
 import type { DriftPoint, DriftSection, OpenAlert } from "@/lib/types";
@@ -222,19 +224,19 @@ export function ReviewsSection({
   return (
     <QuestionSection id="reviews" question={QUESTIONS.reviews} chip={chip}>
       <p className="section-text">
-        A small model finds what each review is about (performance, bugs, monetization and seven
-        more).{trained} If the reviews change, with a new language, longer reviews or new topics, it
-        may read them less well. Five checks compare each week&apos;s reviews with the ones it
-        learned from. Each has an alert line that a normal week crossed in only 2 of the last 156
-        weeks; crossing it opens an issue and starts a retrain.
+        A small model finds what each review is about (performance, bugs, monetization and{" "}
+        {numberWord(TOPIC_COUNT - 3)} more).{trained} If the reviews change, with a new language,
+        longer reviews or new topics, it may read them less well. Five checks compare each
+        week&apos;s reviews with the ones it learned from. Each has an alert line that a normal week
+        crossed in only 2 of the last 156 weeks. Crossing it opens an issue and starts a retrain.
       </p>
       <IssueList alerts={issues} label="Open issues" />
       <DriftGauges drift={drift} />
       <p className="method-note">
         How they&apos;re measured: Languages and Review length are the population stability index
-        (PSI) of the week against the training data; Topics is the ROC AUC of a classifier telling
-        the week&apos;s e5 embeddings from the training data&apos;s (0.5: it can&apos;t); Aspects
-        mentioned is the largest change in an aspect&apos;s predicted share, in points; Unsure calls
+        (PSI) of the week against the training data; Overall wording is the ROC AUC of a classifier telling
+        the week&apos;s e5 embeddings from the training data&apos;s (0.5: it can&apos;t); Topics
+        mentioned is the largest change in a topic&apos;s predicted share, in points; Unsure calls
         is the change in the share of probabilities within 0.1 of their threshold. Each alert line
         is the 99th percentile of 156 past weeks.{" "}
         <a href={`${REPO_URL}/blob/main/reports/monitoring/calibration.md`}>

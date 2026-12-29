@@ -11,7 +11,7 @@ function patch(date: string, title: string, values: Partial<Patch> = {}): Patch 
     url: `https://example.com/${date}`,
     type: "patch",
     treatment: true,
-    effect: null,
+    bundle: null,
     report: null,
     verdict: null,
     ...values,
@@ -29,6 +29,7 @@ describe("updatesOf", () => {
     expect(others).toEqual([]);
     expect(update).toEqual({
       start: "2026-10-20",
+      bundle: "b7",
       title: "Devoid of Liberty: 7.2.0 and 7.2.1",
       url: "https://example.com/2026-10-20",
       report: "b7",
@@ -45,23 +46,6 @@ describe("updatesOf", () => {
     expect(updates.map((u) => u.title)).toEqual(["Patch 7.1.4", "Escalation of Freedom"]);
   });
 
-  it("older_data_groups_by_the_estimates_first_day", () => {
-    const before = (date: string, title: string, start?: string): Patch => {
-      const post = patch(date, title, start ? { effect: { start } } : {});
-      delete post.verdict;
-      delete post.bundle;
-      return post;
-    };
-    const updates = updatesOf([
-      before("2026-10-20", "Patch 1", "2026-10-20"),
-      before("2026-10-22", "Patch 2", "2026-10-20"),
-      before("2026-08-01", "Old patch"),
-    ]);
-    expect(updates.map((u) => [u.start, u.verdict])).toEqual([
-      ["2026-10-20", undefined],
-      ["2026-08-01", undefined],
-    ]);
-  });
 });
 
 describe("clearUpdates", () => {

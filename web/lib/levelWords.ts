@@ -181,7 +181,7 @@ export function awardsNote(games: readonly NamedLevel[]): { lead: string; rest: 
       `Steam Awards week, ${dayRange(most.awards)}, lifted ${lifted.length} of these ` +
       `${games.length} games.`,
     rest:
-      "A review earns part of a Steam badge that week, so the levels below don't count it. " +
+      "A review earns part of a Steam badge then, so the numbers below leave that week out. " +
       `With it, ${most.name} would show ${most.awards.share}% instead of ${most.now}%.`,
   };
 }

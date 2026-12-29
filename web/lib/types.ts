@@ -1,10 +1,6 @@
-// The site data (schema versions 5 and 6), as written by src/patchpulse/export/site.py.
-// Schema 2 added the aspect fields (null on a night without a model); schema 3 the patch estimates
-// (`causal` in the index, `effect` on each patch); schema 4 the reports (`reports` in the index,
-// `report` on each patch, and reports/{bundle_id}.json); schema 5 the reviews that mention no
-// aspect; schema 6 adds the verdicts (`verdict` on each patch and beside each report) and `bundle` on
-// each patch, absent in schema 5, so they are optional. In schema 6 the estimates are null: reports
-// name no cause, and the site shows none.
+// The site data (schema version 6), as written by src/patchpulse/export/site.py: index.json,
+// games/{appid}.json and reports/{bundle_id}.json. The aspect fields are null on a night without a
+// model. Reports name no cause, so the site shows none.
 
 export type Header = {
   schema_version: number;
@@ -34,7 +30,7 @@ export type GameSummary = {
   first_date: string | null;
   last_date: string | null;
   latest: Latest | null;
-  top_complaint_30d?: TopComplaint | null; // schema 2
+  top_complaint_30d?: TopComplaint | null;
 };
 
 // The model that detects aspects, with its macro-F1 on the test set and, when recorded,
@@ -48,8 +44,8 @@ export type AspectModel = {
 
 export type SiteIndex = Header & {
   games: GameSummary[];
-  aspect_model?: AspectModel | null; // schema 2
-  reports?: number; // schema 4: how many report files there are
+  aspect_model?: AspectModel | null;
+  reports?: number; // how many report files there are
 };
 
 export type DayPoint = {
@@ -71,12 +67,9 @@ export type Patch = {
   url: string;
   type: PatchType;
   treatment: boolean; // a major update or a patch: the posts the analysis tests
-  // Schema 5: its estimated effect, of which the site uses the group's first day only. Reports name
-  // no cause since schema 6, and it is null there.
-  effect?: { start: string } | null;
-  bundle?: string | null; // schema 6: patches within 7 days of the first share one, and a report
-  report?: string | null; // schema 4: its bundle's report (the bundle id), null without one
-  verdict?: PatchVerdict | null; // schema 6: its bundle's, null until its days are over
+  bundle: string | null; // patches within 7 days of the first share one, and a report
+  report: string | null; // its bundle's report (the bundle id), null without one
+  verdict: PatchVerdict | null; // its bundle's, null until its days are over
 };
 
 // One day with scored reviews; days without any are absent.
@@ -85,7 +78,7 @@ export type AspectDay = {
   scored: [number, number]; // [negative, positive] reviews scored
   neg: number[]; // per aspect, in `codes` order: scored negative reviews that mention it
   pos: number[];
-  none?: [number, number]; // schema 5: scored reviews that mention no aspect
+  none?: [number, number]; // scored reviews that mention no aspect
 };
 
 export type AspectSeries = {
@@ -99,10 +92,10 @@ export type GameData = Header & {
   genres: string[];
   series: DayPoint[];
   patches: Patch[];
-  aspects?: AspectSeries | null; // schema 2
+  aspects?: AspectSeries | null;
 };
 
-// Schema 4: a patch bundle's report, as its public copy (src/patchpulse/agent/report.py
+// A patch bundle's report, as its public copy (src/patchpulse/agent/report.py
 // `public_copy`): the verified claims with how many reviews support each, never the reviews
 // themselves; withheld claims only as counts per verifier rule.
 // The verdict a report opens with (src/patchpulse/agent/verdict.py): what changed, since when, and
@@ -216,7 +209,7 @@ export type PublicReport = {
 
 export type ReportFile = Header & {
   report: PublicReport;
-  verdict?: Verdict | null; // schema 6: the last night's, which can be newer than the report's
+  verdict: Verdict | null; // the last night's, which can be newer than the report's
 };
 
 // Phase 7 (design D10): monitoring.json, the Monitoring page's data (schema 1), and alerts.json,

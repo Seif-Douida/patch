@@ -2,7 +2,7 @@
 // metadata, so the three never drift apart.
 
 export const SITE_DESCRIPTION =
-  "How players' Steam reviews moved around each game's patches, updated every other night.";
+  "How Steam reviews change around each game's updates. New data every other night.";
 
 export type Section = "games" | "ask" | "how";
 
