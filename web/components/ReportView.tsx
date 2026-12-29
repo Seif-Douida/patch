@@ -185,7 +185,10 @@ function Method({ model }: { model: AspectModel | null | undefined }) {
         We compare the positive reviews of these days with those of the two weeks before. A change
         is clear from 5 points, and only when it is more than the game moves by itself in weeks
         without an update. About 1 in 5 of the updates we checked is followed by a clear change,
-        and so is about 1 in 18 ordinary days.
+        and so is about 1 in 18 ordinary days.{" "}
+        <Link href="/how-we-know/" prefetch={false}>
+          How we test our reports
+        </Link>
       </p>
       <p className="method-note">
         Steam Awards week isn&apos;t counted in the days before, because it lifts almost every

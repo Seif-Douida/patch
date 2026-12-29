@@ -50,7 +50,7 @@ export function postUrl(patches: readonly Patch[], gid: string | null): string |
   return patches.find((patch) => patch.url.endsWith(`/${gid}`))?.url ?? null;
 }
 
-const LEVEL_NAMES: Record<VerdictLevel, string> = {
+export const LEVEL_NAMES: Record<VerdictLevel, string> = {
   clear: "Clear change",
   back: "Back to usual",
   none: "No clear change",

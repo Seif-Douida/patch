@@ -38,10 +38,10 @@ describe("Footer", () => {
     ).toBeTruthy();
     const pages = within(screen.getByRole("navigation", { name: "Footer" }));
     const links = pages.getAllByRole("link").map((link) => [link.textContent, link.getAttribute("href")]);
-    expect(links.map(([text]) => text)).toEqual(["Games", "Ask", "Monitoring"]);
+    expect(links.map(([text]) => text)).toEqual(["Games", "Ask", "How we know"]);
     expect(links[0]?.[1]).toBe("/");
     expect(links[1]?.[1]).toMatch(/^\/ask\/?$/);
-    expect(links[2]?.[1]).toMatch(/^\/monitoring\/?$/);
+    expect(links[2]?.[1]).toMatch(/^\/how-we-know\/?$/);
     expect(
       screen.getByRole("link", { name: "Source and method on GitHub" }).getAttribute("href"),
     ).toBe("https://github.com/Seif-Douida/patch");

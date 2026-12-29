@@ -81,11 +81,11 @@ const NUMBERS = [
   "twenty",
 ];
 
-function numberWord(n: number): string {
+export function numberWord(n: number): string {
   return NUMBERS[n] ?? String(n);
 }
 
-function capital(text: string): string {
+export function capital(text: string): string {
   return text.charAt(0).toUpperCase() + text.slice(1);
 }
 

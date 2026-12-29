@@ -145,6 +145,8 @@ describe("GamePage", () => {
       "Fun and enjoyment is left out of the topics: it doesn't say what is wrong. " +
         "So are the ones the model finds poorly (Access and DRM).",
     );
+    const tests = numbers?.querySelector('a[href^="/how-we-know"]');
+    expect(tests?.textContent).toBe("How we test our reports");
   });
 
   it("nothing_above_the_patches_uses_a_method_word", async () => {
