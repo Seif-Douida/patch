@@ -95,6 +95,20 @@ describe("ReportView", () => {
     expect(within(around).getByText(/doesn't make something its cause/)).toBeTruthy();
   });
 
+  it("an_update_known_by_its_announcement_has_its_own_name", () => {
+    const soon = "Path of Exile 2 Fully Releases Soon - What You Need to Know";
+    const [update] = sampleVerdict().around;
+    if (!update) throw new Error("the sample has no update");
+    const around = [
+      { ...update, title: soon },
+      { ...update, kind: "content" as const, day: "2026-07-04", title: "The Big One Launches Soon" },
+    ];
+    render(<ReportView report={report()} verdict={sampleVerdict({ around })} patches={[POST]} />);
+
+    expect(screen.getByRole("link", { name: "Path of Exile 2 Full Release" })).toBeTruthy();
+    expect(screen.getByText("The Big One Launches Soon")).toBeTruthy(); // not an update: as posted
+  });
+
   it("an_undated_change_doesnt_say_around_then", () => {
     const undated = sampleVerdict({ start_first: null, start_last: null, around_more: 2 });
     render(<ReportView report={report()} verdict={undated} />);
@@ -168,7 +182,21 @@ describe("ReportView", () => {
     expect(screen.queryByRole("region", { name: /came out/ })).toBeNull();
   });
 
-  it("claims_wait_behind_a_click_under_their_finding", () => {
+  it("the_models_own_headings_never_show", () => {
+    // No rule can check a heading against the data, and one said "Patch 2.51 impact".
+    render(<ReportView report={report()} />);
+    expect(screen.queryByText("More crashes")).toBeNull();
+    expect(screen.queryByText("The sale")).toBeNull();
+  });
+
+  it("a_report_with_numbers_only_has_one_heading", () => {
+    const [numbers] = report().claims;
+    render(<ReportView report={report({ claims: numbers ? [numbers] : [] })} />);
+    const titles = screen.getAllByRole("heading", { level: 3, hidden: true });
+    expect(titles.map((h) => h.textContent)).toEqual(["The numbers"]);
+  });
+
+  it("claims_wait_behind_a_click_with_what_they_rest_on", () => {
     const more = claim("c3", "The game sold 40% more copies.");
     const day = claim("c4", "A day's share.", { based_on: 1, supported_by: null });
     render(<ReportView report={report({ claims: [...report().claims, more, day] })} />);
@@ -176,7 +204,7 @@ describe("ReportView", () => {
     const details = detailsOf("What the numbers and reviews say");
     expect(details.hasAttribute("open")).toBe(false);
     const titles = within(details).getAllByRole("heading", { level: 3, hidden: true });
-    expect(titles.map((h) => h.textContent)).toEqual(["More crashes", "The sale", "Also found"]);
+    expect(titles.map((h) => h.textContent)).toEqual(["The numbers", "The reviews"]);
     const text = details.textContent ?? "";
     expect(text).toContain("Several players report crashes on load. supported by 3 reviews");
     expect(text).toContain("from 45 to 92. from 1,288 reviews");
