@@ -15,7 +15,7 @@ export function askableGames(index: SiteIndex): AskableGame[] {
 
 export const SUGGESTIONS: readonly string[] = [
   "What changed last month?",
-  "Did the latest patch help?",
+  "What changed after the latest update?",
   "What do players complain about?",
 ];
 
@@ -25,9 +25,9 @@ export const SUGGESTIONS: readonly string[] = [
 export const WAIT_PHRASES: readonly string[] = [
   "Reading your question",
   "Pulling the review numbers",
-  "Lining up the patches",
-  "Deciphering the patch notes",
-  "Weighing possible causes",
+  "Lining up the updates",
+  "Reading the patch notes",
+  "Listing what else came out",
   "Searching the reviews",
   "Sifting what players said",
   "Thinking it through",
@@ -51,7 +51,8 @@ export function phraseAt(elapsedMs: number): string {
 }
 
 export const MAX_QUESTION_CHARS = 500; // the agent refuses longer ones
-export const ASK_TIMEOUT_MS = 60_000;
+export const ASK_TIMEOUT_MS = 90_000; // an answer takes up to a minute, and a wake-up up to 45 s
+export const PICTURE_WAIT_MS = 3_000; // how long an answer waits for its game's days
 export const WARM_DELAY_MS = 1_500; // a wake-up slower than this shows the warming-up notice
 
 // 200: a report or a refusal; the count only when this question was counted against the limits.

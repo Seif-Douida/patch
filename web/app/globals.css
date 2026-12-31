@@ -314,6 +314,13 @@ a:hover {
   }
 }
 
+/* The narrowest phones: the menu needs the mark's room. */
+@media (max-width: 22rem) {
+  .wordmark-mark {
+    display: none;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .site-header {
     transition: none;
@@ -414,6 +421,7 @@ a:hover {
   color: var(--ink-2);
   font-size: var(--step-1);
   line-height: 1.45;
+  text-wrap: pretty;
 }
 
 /* The same grey as the week's band in a game's picture. */
@@ -556,17 +564,19 @@ a:hover {
   color: var(--ink-2);
 }
 
-/* A game page's picture (SharePicture): the plot between its scale and the usual level's name. */
+/* A game page's picture (SharePicture): the plot between its scale and the usual level's name, and
+   a number over each event, a step higher when two would touch. */
 .picture {
   --plot-left: 3rem;
   --plot-right: 3.75rem;
+  --lane-step: 1.875rem;
 }
 
 .picture-frame {
   display: grid;
   grid-template-columns: var(--plot-left) minmax(0, 1fr) var(--plot-right);
   height: 300px;
-  margin-top: 2.5rem;
+  margin-top: calc(2.5rem + var(--lanes, 0) * var(--lane-step));
 }
 
 .picture-scale,
@@ -685,14 +695,64 @@ a:hover {
   transform: translateY(0.9rem);
 }
 
-.picture-awards-label {
+/* A stick from the number down to its line in the picture; behind the other numbers. */
+.picture-event {
   position: absolute;
-  top: -1.75rem;
-  width: 8rem;
-  text-align: center;
+  bottom: 100%;
+  height: calc(0.5rem + var(--lane) * var(--lane-step));
+  border-left: 1.5px solid var(--ink);
+  margin-left: -0.75px;
+}
+
+.picture-event:has([data-kind="awards"]) {
+  border-color: var(--axis);
+}
+
+.picture-event .event-number {
+  position: absolute;
+  z-index: 1;
+  bottom: 100%;
+  left: -0.75px;
+  margin-left: -0.8125rem;
+}
+
+.event-number {
+  display: grid;
+  place-items: center;
+  width: 1.625rem;
+  height: 1.625rem;
+  border-radius: 50%;
+  background: var(--ink);
+  color: var(--surface);
+  font-size: var(--step--1);
+  font-weight: 700;
+  line-height: 1;
+}
+
+.event-number[data-kind="awards"] {
+  background: var(--axis);
+  color: var(--ink);
+}
+
+@media (max-width: 40rem) {
+  .picture-frame {
+    margin-top: calc(2.5rem + var(--lanes-narrow, 0) * var(--lane-step));
+  }
+
+  .picture-event {
+    height: calc(0.5rem + var(--lane-narrow) * var(--lane-step));
+  }
+}
+
+/* The rows under the picture carry its numbers (EventList). */
+.events {
+  margin-top: 1.25rem;
+}
+
+.events-rest {
+  margin-top: 0.875rem;
   color: var(--ink-2);
   font-size: var(--step--1);
-  white-space: nowrap;
 }
 
 .picture-months {
@@ -713,6 +773,14 @@ a:hover {
 }
 
 /* What opens on a click. */
+.events > details > summary {
+  width: fit-content;
+  margin-block: 0.75rem;
+  padding: 0.25rem 0;
+  cursor: pointer;
+  font-weight: 600;
+}
+
 .proof > details {
   border-top: 1px solid var(--axis);
 }
@@ -732,7 +800,7 @@ a:hover {
 }
 
 .proof-body {
-  padding-bottom: 1.25rem;
+  padding-block: 0.5rem 1.25rem; /* clear of the focus outline above */
 }
 
 .proof-body > .method-note:first-child {
@@ -1111,7 +1179,7 @@ a:hover {
   overflow-wrap: anywhere;
 }
 
-.update-row:hover .update-name {
+a.update-row:hover .update-name {
   text-decoration: underline;
   text-decoration-color: currentColor;
 }
@@ -1137,6 +1205,22 @@ a:hover {
 .update-level[data-level="clear"] {
   background: var(--status-yes-wash);
   color: var(--status-yes);
+}
+
+.events > .update-rows .update-row {
+  grid-template-columns: auto minmax(0, 1fr) auto;
+}
+
+.events > .update-rows .event-number {
+  grid-row: 1 / span 2;
+}
+
+.events > .update-rows :is(.update-name, .update-day) {
+  grid-column: 2;
+}
+
+.events > .update-rows .update-level {
+  grid-column: 3;
 }
 
 .patch-more {
@@ -1169,6 +1253,18 @@ a:hover {
     grid-row: auto;
     justify-self: start;
     margin-top: 0.375rem;
+  }
+
+  .events > .update-rows .update-row {
+    grid-template-columns: auto minmax(0, 1fr);
+  }
+
+  .events > .update-rows .event-number {
+    align-self: start;
+  }
+
+  .events > .update-rows .update-level {
+    grid-column: 2;
   }
 }
 
@@ -1316,6 +1412,13 @@ table {
   text-wrap: balance;
 }
 
+/* The studio's post for the update a report is about. */
+.report-update {
+  margin-top: 0.875rem;
+  color: var(--ink-2);
+  overflow-wrap: anywhere;
+}
+
 .report-columns {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -1434,14 +1537,9 @@ table {
 
 /* Ask (Phase 5): one form, then the answer as a report. */
 
-.ask-header {
-  margin: 1.5rem 0;
-}
-
-.ask-header p {
-  max-width: 44rem;
-  margin-top: 0.6rem;
-  color: var(--ink-2);
+/* The form sits closer to its title than a page's next part does. */
+.ask-page {
+  gap: 2rem;
 }
 
 .ask-form {
@@ -1643,9 +1741,11 @@ table {
 
 .ask-asked {
   max-width: 44rem;
-  margin: 0 0 0.35rem;
-  font-size: var(--step-1);
-  font-weight: 700;
+  color: var(--ink-2);
+}
+
+.ask-answer .answer-page {
+  padding-top: 1.25rem;
 }
 
 @media (max-width: 640px) {
@@ -2331,5 +2431,156 @@ table {
 
   .fact-why {
     grid-area: why;
+  }
+}
+
+/* How we know: one picture of what the reports see, then short lists. */
+
+.answer-text {
+  max-width: 44rem;
+  margin-top: 0.75rem;
+}
+
+.drops,
+.answer-meanings,
+.steps,
+.now-checks,
+.topic-scores {
+  list-style: none;
+  margin: 1.125rem 0 0;
+  padding: 0;
+}
+
+.drops {
+  display: grid;
+  gap: 1rem;
+}
+
+.drops li {
+  display: grid;
+  grid-template-columns: 6rem minmax(0, 1fr) 3rem;
+  align-items: center;
+  gap: 1rem;
+}
+
+.drops .level-bar {
+  height: 20px;
+}
+
+.drop-name {
+  font-weight: 600;
+}
+
+.drops strong {
+  text-align: right;
+}
+
+.answer-meanings {
+  border: 1px solid var(--hairline);
+  border-radius: 10px;
+  background: var(--surface);
+}
+
+.answer-meanings li {
+  display: grid;
+  grid-template-columns: 10.5rem minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 0.375rem 1rem;
+  padding: 0.875rem clamp(0.875rem, 2vw, 1.25rem);
+}
+
+.answer-meanings li + li {
+  border-top: 1px solid var(--hairline);
+}
+
+.answer-meanings .update-level {
+  grid-column: 1;
+  grid-row: auto;
+  justify-self: start;
+  margin-top: 0;
+}
+
+.answer-count {
+  color: var(--ink-2);
+  font-size: var(--step--1);
+}
+
+.steps {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 13rem), 1fr));
+  gap: 1.5rem;
+}
+
+.steps li {
+  padding-top: 0.875rem;
+  border-top: 3px solid var(--pulse);
+}
+
+.steps h3 {
+  margin: 0 0 0.25rem;
+  font-size: var(--step-0);
+}
+
+.steps p {
+  color: var(--ink-2);
+}
+
+.now-checks {
+  border-top: 1px solid var(--hairline);
+}
+
+.now-checks li {
+  display: grid;
+  grid-template-columns: minmax(0, 34rem) auto;
+  justify-content: start;
+  align-items: center;
+  gap: 0.375rem 1rem;
+  padding: 0.75rem 0;
+  border-bottom: 1px solid var(--hairline);
+}
+
+.limits {
+  display: grid;
+  gap: 0.5rem;
+  max-width: 44rem;
+  margin: 0;
+  padding-left: 1.125rem;
+}
+
+.topic-scores {
+  columns: 16rem 3;
+  column-gap: 2.5rem;
+}
+
+.topic-scores li {
+  display: flex;
+  justify-content: space-between;
+  gap: 1rem;
+  padding: 0.25rem 0;
+  break-inside: avoid;
+}
+
+@media (max-width: 40rem) {
+  .drops li {
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 0.375rem 1rem;
+  }
+
+  .drops .level-bar {
+    grid-column: 1 / -1;
+    grid-row: 2;
+  }
+
+  .answer-meanings li {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+
+  .answer-meaning {
+    grid-column: 1 / -1;
+    grid-row: 2;
+  }
+
+  .now-checks li {
+    grid-template-columns: minmax(0, 1fr) auto;
   }
 }

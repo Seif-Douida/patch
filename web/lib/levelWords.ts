@@ -81,11 +81,11 @@ const NUMBERS = [
   "twenty",
 ];
 
-function numberWord(n: number): string {
+export function numberWord(n: number): string {
   return NUMBERS[n] ?? String(n);
 }
 
-function capital(text: string): string {
+export function capital(text: string): string {
   return text.charAt(0).toUpperCase() + text.slice(1);
 }
 
@@ -181,7 +181,7 @@ export function awardsNote(games: readonly NamedLevel[]): { lead: string; rest: 
       `Steam Awards week, ${dayRange(most.awards)}, lifted ${lifted.length} of these ` +
       `${games.length} games.`,
     rest:
-      "A review earns part of a Steam badge that week, so the levels below don't count it. " +
+      "A review earns part of a Steam badge then, so the numbers below leave that week out. " +
       `With it, ${most.name} would show ${most.awards.share}% instead of ${most.now}%.`,
   };
 }

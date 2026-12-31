@@ -46,6 +46,11 @@ describe("ReportPage", () => {
       "Example Colony (sample data), 2 Jul to 15 Jul 2026",
     );
     expect(screen.getByRole("img").getAttribute("aria-label")).toContain("It was 62% in the");
+    // Nothing is listed without a clear change, so the page itself names the update.
+    const update = screen.getByText(/^The update:/);
+    expect(within(update).getByRole("link").getAttribute("href")).toBe(
+      "https://example.com/news/5011",
+    );
   });
 
   it("a_clear_change_links_the_update_it_came_close_to", async () => {

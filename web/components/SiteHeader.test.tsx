@@ -19,15 +19,15 @@ describe("SiteHeader", () => {
     const menu = within(screen.getByRole("navigation", { name: "Site" }));
     const links = menu.getAllByRole("link").map((link) => [link.textContent, link.getAttribute("href")]);
     // Next adds the trailing slash in the build (trailingSlash: true), not under Vitest.
-    expect(links.map(([text]) => text)).toEqual(["Games", "Ask", "Monitoring"]);
+    expect(links.map(([text]) => text)).toEqual(["Games", "Ask", "How we know"]);
     expect(links[1]?.[1]).toMatch(/^\/ask\/?$/);
   });
 
-  it("links_monitoring_from_the_header", () => {
+  it("links_how_we_know_from_the_header", () => {
     render(<SiteHeader />);
 
-    const link = screen.getByRole("link", { name: "Monitoring" });
-    expect(link.getAttribute("href")).toMatch(/^\/monitoring\/?$/);
+    const link = screen.getByRole("link", { name: "How we know" });
+    expect(link.getAttribute("href")).toMatch(/^\/how-we-know\/?$/);
   });
 
   it("marks_the_current_page", () => {
@@ -37,7 +37,7 @@ describe("SiteHeader", () => {
     const menu = within(screen.getByRole("navigation", { name: "Site" }));
     expect(menu.getByRole("link", { name: "Games" }).getAttribute("aria-current")).toBe("page");
     expect(menu.getByRole("link", { name: "Ask" }).getAttribute("aria-current")).toBeNull();
-    expect(menu.getByRole("link", { name: "Monitoring" }).getAttribute("aria-current")).toBeNull();
+    expect(menu.getByRole("link", { name: "How we know" }).getAttribute("aria-current")).toBeNull();
   });
 
   it("the_wordmark_keeps_its_name", () => {

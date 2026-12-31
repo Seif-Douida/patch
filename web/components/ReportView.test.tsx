@@ -1,7 +1,7 @@
 import { cleanup, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
 
-import type { Patch, PublicReport, ReportClaim, Said } from "@/lib/types";
+import type { PublicReport, ReportClaim, Said } from "@/lib/types";
 import { quietVerdict, sampleVerdict } from "@/lib/verdict.fixture";
 
 import { ReportView } from "./ReportView";
@@ -71,13 +71,7 @@ function players(extra: Partial<Said> = {}): Said {
   };
 }
 
-const POST: Patch = {
-  date: "2026-07-02",
-  title: "Patch 0.9.4",
-  url: "https://example.com/news/5011",
-  type: "patch",
-  treatment: true,
-};
+const POST = { url: "https://example.com/news/5011" };
 
 function detailsOf(summary: string): HTMLElement {
   const details = screen.getByText(summary).closest("details");
@@ -111,6 +105,20 @@ describe("ReportView", () => {
     const link = within(around).getByRole("link", { name: "Patch 0.9.4" });
     expect(link.getAttribute("href")).toBe("https://example.com/news/5011");
     expect(within(around).getByText(/doesn't make something its cause/)).toBeTruthy();
+  });
+
+  it("an_update_known_by_its_announcement_has_its_own_name", () => {
+    const soon = "Path of Exile 2 Fully Releases Soon - What You Need to Know";
+    const [update] = sampleVerdict().around;
+    if (!update) throw new Error("the sample has no update");
+    const around = [
+      { ...update, title: soon },
+      { ...update, kind: "content" as const, day: "2026-07-04", title: "The Big One Launches Soon" },
+    ];
+    render(<ReportView report={report()} verdict={sampleVerdict({ around })} patches={[POST]} />);
+
+    expect(screen.getByRole("link", { name: "Path of Exile 2 Full Release" })).toBeTruthy();
+    expect(screen.getByText("The Big One Launches Soon")).toBeTruthy(); // not an update: as posted
   });
 
   it("an_undated_change_doesnt_say_around_then", () => {
@@ -205,6 +213,18 @@ describe("ReportView", () => {
     expect(screen.queryByRole("region", { name: "What else we saw" })).toBeNull();
   });
 
+  it("an_update_is_named_with_its_post_whatever_the_verdict", () => {
+    const update = { title: "Patch 0.9.4", url: "https://example.com/news/5011" };
+    render(<ReportView report={report()} verdict={quietVerdict()} update={update} />);
+    const link = screen.getByRole("link", { name: "Patch 0.9.4" });
+    expect(link.getAttribute("href")).toBe("https://example.com/news/5011");
+    expect(link.parentElement?.textContent).toBe("The update: Patch 0.9.4");
+
+    cleanup();
+    render(<ReportView report={report()} verdict={quietVerdict()} />); // a question about no update
+    expect(screen.queryByText(/^The update/)).toBeNull();
+  });
+
   it("no_clear_change_is_short", () => {
     render(<ReportView report={report()} verdict={quietVerdict()} />);
 
@@ -233,7 +253,21 @@ describe("ReportView", () => {
     expect(screen.queryByRole("region", { name: /came out/ })).toBeNull();
   });
 
-  it("claims_wait_behind_a_click_under_their_finding", () => {
+  it("the_models_own_headings_never_show", () => {
+    // No rule can check a heading against the data, and one said "Patch 2.51 impact".
+    render(<ReportView report={report()} />);
+    expect(screen.queryByText("More crashes")).toBeNull();
+    expect(screen.queryByText("The sale")).toBeNull();
+  });
+
+  it("a_report_with_numbers_only_has_one_heading", () => {
+    const [numbers] = report().claims;
+    render(<ReportView report={report({ claims: numbers ? [numbers] : [] })} />);
+    const titles = screen.getAllByRole("heading", { level: 3, hidden: true });
+    expect(titles.map((h) => h.textContent)).toEqual(["The numbers"]);
+  });
+
+  it("claims_wait_behind_a_click_with_what_they_rest_on", () => {
     const more = claim("c3", "The game sold 40% more copies.");
     const day = claim("c4", "A day's share.", { based_on: 1, supported_by: null });
     render(<ReportView report={report({ claims: [...report().claims, more, day] })} />);
@@ -241,7 +275,7 @@ describe("ReportView", () => {
     const details = detailsOf("What the numbers and reviews say");
     expect(details.hasAttribute("open")).toBe(false);
     const titles = within(details).getAllByRole("heading", { level: 3, hidden: true });
-    expect(titles.map((h) => h.textContent)).toEqual(["More crashes", "The sale", "Also found"]);
+    expect(titles.map((h) => h.textContent)).toEqual(["The numbers", "The reviews"]);
     const text = details.textContent ?? "";
     expect(text).toContain("Several players report crashes on load. supported by 3 reviews");
     expect(text).toContain("from 45 to 92. from 1,288 reviews");
@@ -249,9 +283,17 @@ describe("ReportView", () => {
     expect(text).toContain("Written by model-a and model-b, from data version 42");
   });
 
+  it("the_method_links_the_tests_behind_it", () => {
+    render(<ReportView report={report()} />);
+
+    const details = detailsOf("How we measured this");
+    const link = within(details).getByRole("link", { name: "How we test our reports", hidden: true });
+    expect(link.getAttribute("href")).toMatch(/^\/how-we-know\/?$/);
+  });
+
   it("withheld_shows_kinds_and_counts_only", () => {
     render(<ReportView report={report({ withheld: { V2: 2, V4: 1, V7: 1 } })} />);
-    const withheld = screen.getByText("The check withheld:").parentElement;
+    const withheld = screen.getByText("The check held back:").parentElement;
     const lines = [...(withheld?.querySelectorAll("li") ?? [])].map((li) => li.textContent);
     expect(lines).toEqual([
       "2 claims with a number that didn't match the data",
@@ -261,7 +303,7 @@ describe("ReportView", () => {
 
     cleanup();
     render(<ReportView report={report()} />);
-    expect(screen.queryByText("The check withheld:")).toBeNull();
+    expect(screen.queryByText("The check held back:")).toBeNull();
   });
 
   it("a_window_cut_at_the_data_says_so", () => {
@@ -283,16 +325,25 @@ describe("ReportView", () => {
   it("basic_report_says_so", () => {
     render(<ReportView report={report({ basic: true, model_ids: {} })} />);
     const text = detailsOf("What the numbers and reviews say").textContent;
-    expect(text).toContain("No language model answered when this report was due");
-    expect(text).toContain("Written without a language model, from data version 42");
-    expect(text).not.toContain("A language model wrote these sentences");
+    expect(text).toContain("No AI model answered when this report was due");
+    expect(text).toContain("Written without an AI, from data version 42");
+    expect(text).not.toContain("An AI wrote these sentences");
+  });
+
+  it("a_report_without_a_sentence_doesnt_announce_one", () => {
+    render(<ReportView report={report({ claims: [], withheld: { V2: 2 } })} />);
+    const text = detailsOf("What the numbers and reviews say").textContent;
+    expect(text).toContain("The AI wrote no sentence we can show for these days.");
+    expect(text).toContain("2 claims with a number that didn't match the data");
+    expect(text).not.toContain("An AI wrote these sentences");
+    expect(text).not.toContain("Written by");
   });
 
   it("a_basic_answer_says_to_ask_again", () => {
     const basic = report({ basic: true, model_ids: {}, scope: "question" });
     render(<ReportView report={basic} />);
     const text = detailsOf("What the numbers and reviews say").textContent;
-    expect(text).toContain("No language model answered this question");
+    expect(text).toContain("No AI model answered this question");
     expect(text).toContain("Ask it again in a while");
     expect(text).not.toContain("next update");
   });

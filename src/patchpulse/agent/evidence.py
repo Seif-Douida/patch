@@ -10,7 +10,7 @@ from dataclasses import dataclass, replace
 from datetime import date, timedelta
 
 from patchpulse.agent.around import AFTER_DAYS, BEFORE_DAYS
-from patchpulse.agent.bundle import Bundle, PatchRow
+from patchpulse.agent.bundle import Bundle, GameData, PatchRow
 from patchpulse.agent.rules import CoreEvidence, dated_start
 from patchpulse.agent.timing import Start, change_start
 from patchpulse.agent.tools import Tools
@@ -41,13 +41,18 @@ def days_in(window: tuple[date, date]) -> int:
     return (window[1] - window[0]).days + 1
 
 
+def first_post(game: GameData, bundle_id: str) -> PatchRow | None:
+    """The post an update's days are counted from, None when the game has no such update."""
+    members = [p for p in game.patches if p.bundle_id == bundle_id]
+    return min(members, key=lambda p: (p.day, p.patch_id)) if members else None
+
+
 def bundle_scope(bundle: Bundle, bundle_id: str, horizon: int) -> Scope:
     """A patch bundle's report: the `horizon` days from its first patch's day, and the
     BASELINE_DAYS before."""
     for game in bundle.games:
-        members = [p for p in game.patches if p.bundle_id == bundle_id]
-        if members:
-            first = min(members, key=lambda p: (p.day, p.patch_id))
+        first = first_post(game, bundle_id)
+        if first is not None:
             start = first.day
             return Scope(
                 appid=game.appid,

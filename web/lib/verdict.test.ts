@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import type { Around, Patch } from "./types";
+import type { Around } from "./types";
 import { answerLine, aroundWords, howSure, postUrl, rowWords } from "./verdict";
 import { quietVerdict, sampleVerdict } from "./verdict.fixture";
 
@@ -60,13 +60,7 @@ describe("what came out", () => {
   });
 
   it("a_post_is_found_by_its_steam_id", () => {
-    const post = (id: string): Patch => ({
-      date: "2026-07-02",
-      title: "Post",
-      url: `https://example.com/news/${id}`,
-      type: "patch",
-      treatment: true,
-    });
+    const post = (id: string) => ({ url: `https://example.com/news/${id}` });
     expect(postUrl([post("15011"), post("5011")], "5011")).toBe("https://example.com/news/5011");
     expect(postUrl([post("15011")], "5011")).toBeNull();
     expect(postUrl([post("5011")], null)).toBeNull();
@@ -93,8 +87,7 @@ describe("an update's row", () => {
     });
   });
 
-  it("waits_for_the_days_to_be_over_and_says_nothing_before_the_verdicts", () => {
+  it("waits_for_the_days_to_be_over", () => {
     expect(rowWords(null)).toEqual({ change: null, level: "Too soon to tell" });
-    expect(rowWords(undefined)).toBeNull();
   });
 });

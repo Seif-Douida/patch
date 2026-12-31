@@ -1,4 +1,4 @@
-// Aspect counts (schema 2) turned into what the heatmap and the patch list show. Shares are always
+// Aspect counts turned into what the heatmap and the patch list show. Shares are always
 // pooled - mentions summed over scored reviews summed - never an average of daily shares.
 
 import type { AspectModel, AspectSeries } from "./types";
@@ -32,13 +32,10 @@ export const ASPECT_LABELS: Record<string, string> = {
   access_drm: "Access and DRM",
   developer_trust: "Developer trust",
   [NO_REASON]: "Gives no reason",
-  // The four aspects replaced in December 2026: the live data has them until its first night with
-  // the ones above.
-  gameplay_balance: "Gameplay and balance",
-  story_world: "Story and world",
-  platform_policy: "Platform and policy",
-  off_topic: "Off topic",
 };
+
+/** How many topics the model looks for. */
+export const TOPIC_COUNT = Object.keys(ASPECT_LABELS).length - 1;
 
 export function aspectLabel(code: string): string {
   return ASPECT_LABELS[code] ?? code;
@@ -54,7 +51,8 @@ export function weakAspects(model: AspectModel | null | undefined): Set<string> 
   return new Set(Object.keys(f1).filter((code) => (f1[code] ?? 1) < MIN_ASPECT_F1));
 }
 
-export const WEAK_NOTE = `* Detected less reliably: F1 under ${MIN_ASPECT_F1} on our test set.`;
+export const WEAK_NOTE =
+  `* Found less reliably: the model scores under ${MIN_ASPECT_F1} out of 1 (F1) on this topic.`;
 
 /** The series with the reviews that give no reason as one more row; as it is without them. */
 export function withNoReason(series: AspectSeries): AspectSeries {

@@ -1,18 +1,25 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useId, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 
-import { FIRST_ROWS, MORE_ROWS, type Update, clearUpdates, updatesOf } from "@/lib/patches";
+import {
+  FIRST_ROWS,
+  MORE_ROWS,
+  type Update,
+  clearUpdates,
+  listNote,
+  updatesOf,
+} from "@/lib/patches";
 import { reportHref } from "@/lib/reports";
 import { PATCH_LABELS, formatDate } from "@/lib/series";
 import type { Patch } from "@/lib/types";
 import { fullDay, rowWords } from "@/lib/verdict";
 
-// The game page's updates: what the reviews did after each, newest first, eight at a time. The ones
-// followed by a clear change come first; the other updates and every post are one click away.
+// Every update of a game: what the reviews did after each, newest first, eight at a time. Those
+// followed by a clear change, and every post, are a click away. It opens under the game's picture.
 
-type View = "clear" | "updates" | "posts";
+type View = "updates" | "clear" | "posts";
 
 function UpdateRow({ appid, update }: { appid: number; update: Update }) {
   const words = rowWords(update.verdict);
@@ -21,13 +28,11 @@ function UpdateRow({ appid, update }: { appid: number; update: Update }) {
       <span className="update-name">{update.title}</span>
       <span className="update-day">
         {fullDay(update.start)}
-        {words?.change && `. ${words.change}.`}
+        {words.change && `. ${words.change}.`}
       </span>
-      {words && (
-        <span className="update-level" data-level={update.verdict?.level ?? "waiting"}>
-          {words.level}
-        </span>
-      )}
+      <span className="update-level" data-level={update.verdict?.level ?? "waiting"}>
+        {words.level}
+      </span>
     </>
   );
   return (
@@ -68,9 +73,8 @@ export function PatchList({ appid, patches }: { appid: number; patches: Patch[] 
   const updates = useMemo(() => updatesOf(patches), [patches]);
   const clear = useMemo(() => clearUpdates(updates), [updates]);
   const posts = useMemo(() => [...patches].sort((a, b) => b.date.localeCompare(a.date)), [patches]);
-  const [view, setView] = useState<View>(clear.length > 0 ? "clear" : "updates");
+  const [view, setView] = useState<View>(updates.length > 0 ? "updates" : "posts");
   const [shown, setShown] = useState(FIRST_ROWS);
-  const prefix = useId();
 
   function choose(next: View) {
     setView(next);
@@ -97,18 +101,16 @@ export function PatchList({ appid, patches }: { appid: number; patches: Patch[] 
     ["updates", `All updates (${updates.length})`],
     ["posts", `Every post (${posts.length})`],
   ];
-  if (clear.length > 0) views.unshift(["clear", `Clear changes (${clear.length})`]);
+  if (clear.length > 0) views.splice(1, 0, ["clear", `Clear changes (${clear.length})`]);
   const rows = view === "clear" ? clear : updates;
+  const note = listNote(appid);
 
   return (
-    <section ref={section} className="patch-list" aria-labelledby={`${prefix}-heading`}>
-      <h2 id={`${prefix}-heading`}>What the reviews did after each update</h2>
-      {clear.length > 0 && (
-        <p className="bar-key">
-          A change close to an update isn&apos;t always the update&apos;s doing. Each report says
-          what else came out.
-        </p>
-      )}
+    <section
+      ref={section}
+      className="patch-list"
+      aria-label="What the reviews did after each update"
+    >
       <div className="range-filter patch-views" role="group" aria-label="Updates shown">
         {views.map(([name, label]) => (
           <button key={name} type="button" aria-pressed={view === name} onClick={() => choose(name)}>
@@ -116,6 +118,13 @@ export function PatchList({ appid, patches }: { appid: number; patches: Patch[] 
           </button>
         ))}
       </div>
+      {note && <p className="bar-key">{note}</p>}
+      {view === "clear" && (
+        <p className="bar-key">
+          A change close to an update isn&apos;t always the update&apos;s doing. Each report says
+          what else came out.
+        </p>
+      )}
 
       {view !== "posts" &&
         (rows.length === 0 ? (

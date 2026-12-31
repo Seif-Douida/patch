@@ -6,7 +6,7 @@ import { loadIndex } from "@/lib/data";
 
 export const metadata: Metadata = {
   title: "Ask",
-  description: "Ask why a game's Steam reviews moved; the answer is checked against the data.",
+  description: "Ask what changed in a game's Steam reviews. Every answer is checked against the data.",
 };
 
 /**
@@ -15,17 +15,23 @@ export const metadata: Metadata = {
  * API from the browser.
  */
 export default function AskPage() {
+  const index = loadIndex();
   return (
-    <>
-      <header className="ask-header">
-        <h1>Ask why reviews moved</h1>
-        <p>
-          Pick a game and ask what changed in its reviews, and when. The answer is written from the
-          same data as the patch reports, and every number and claim in it is checked before you see
-          it.
+    <div className="answer-page ask-page">
+      <header className="answer">
+        <h1>
+          <span className="answer-subject">Ask</span> What changed in a game&apos;s reviews?
+        </h1>
+        <p className="answer-line">
+          Pick a game and ask what changed, and when. The answer follows the same rules as our
+          reports: every sentence is checked against the data, and none names a cause.
         </p>
       </header>
-      <AskForm games={askableGames(loadIndex())} apiUrl={process.env.NEXT_PUBLIC_API_URL ?? null} />
-    </>
+      <AskForm
+        games={askableGames(index)}
+        apiUrl={process.env.NEXT_PUBLIC_API_URL ?? null}
+        model={index.aspect_model}
+      />
+    </div>
   );
 }

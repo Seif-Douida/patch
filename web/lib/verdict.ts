@@ -2,7 +2,10 @@
 // is called, and an update's row on its game's page. Fixed words, never written by a model.
 
 import { dayName } from "./levelWords";
-import type { Around, Patch, PatchVerdict, Verdict, VerdictLevel } from "./types";
+import type { Around, PatchVerdict, Verdict, VerdictLevel } from "./types";
+
+/** Under this many points a change is never a clear one (CLEAR_PTS in agent/gate.py). */
+export const CLEAR_POINTS = 5;
 
 export function isClear(level: VerdictLevel): boolean {
   return level === "clear" || level === "back";
@@ -45,23 +48,20 @@ export function aroundWords(item: Around): string {
 }
 
 /** The studio's post, when the game's file has it: a Steam news link ends with the post's id. */
-export function postUrl(patches: readonly Patch[], gid: string | null): string | null {
+export function postUrl(posts: readonly { url: string }[], gid: string | null): string | null {
   if (gid === null) return null;
-  return patches.find((patch) => patch.url.endsWith(`/${gid}`))?.url ?? null;
+  return posts.find((post) => post.url.endsWith(`/${gid}`))?.url ?? null;
 }
 
-const LEVEL_NAMES: Record<VerdictLevel, string> = {
+export const LEVEL_NAMES: Record<VerdictLevel, string> = {
   clear: "Clear change",
   back: "Back to usual",
   none: "No clear change",
   no_data: "Not enough data",
 };
 
-/** An update's row: the numbers, and how sure we are of a change. Null before the verdicts. */
-export function rowWords(
-  verdict: PatchVerdict | null | undefined,
-): { change: string | null; level: string } | null {
-  if (verdict === undefined) return null; // site data from before the verdicts
+/** An update's row: the numbers, and how sure we are of a change. */
+export function rowWords(verdict: PatchVerdict | null): { change: string | null; level: string } {
   if (verdict === null) return { change: null, level: "Too soon to tell" };
   const { before, after, level } = verdict;
   if (before === null || after === null) return { change: null, level: LEVEL_NAMES[level] };

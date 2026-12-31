@@ -13,15 +13,24 @@ describe("MethodNote", () => {
       />,
     );
 
-    const note = screen.getByText(/Aspects are detected by a model/);
+    const note = screen.getByText(/^A small model finds the topics/);
     expect(note.textContent).toContain(
-      "Aspects are detected by a model (S0 20261012T223218Z, macro-F1 0.61 on English and " +
-        "French reviews labelled by an AI, not by people)",
+      "A small model finds the topics in each review. It scores 0.61 out of 1 (macro-F1) on " +
+        "English and French reviews it never trained on. An AI labelled those reviews, and no " +
+        "person has checked the labels.",
     );
     const link = screen.getByRole("link", { name: "How the model was evaluated" });
     expect(link.getAttribute("href")).toBe(EVAL_REPORT_URL);
     expect(EVAL_REPORT_URL).toBe(
       "https://github.com/Seif-Douida/patch/blob/main/reports/aspects/topics-v2-model.md",
+    );
+  });
+
+  it("without_a_score_it_names_none", () => {
+    render(<MethodNote model={{ family: "s0", version: "1", test_macro_f1: null }} />);
+    const note = screen.getByText(/^A small model finds the topics/);
+    expect(note.textContent).toBe(
+      "A small model finds the topics in each review. How the model was evaluated",
     );
   });
 

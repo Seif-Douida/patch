@@ -150,7 +150,7 @@ describe("awardsNote", () => {
     expect(awardsNote(list)).toEqual({
       lead: "Steam Awards week, 23 to 30 November, lifted 2 of these 3 games.",
       rest:
-        "A review earns part of a Steam badge that week, so the levels below don't count it. " +
+        "A review earns part of a Steam badge then, so the numbers below leave that week out. " +
         "With it, Game B would show 59% instead of 45%.",
     });
   });

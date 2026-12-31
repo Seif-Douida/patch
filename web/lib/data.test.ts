@@ -28,31 +28,26 @@ function siteData(schema: number): string {
     JSON.stringify({
       ...header,
       report: { report_id: "5001-14d", bundle_id: "5001", horizon: 14 },
-      ...(schema >= 6 ? { verdict: { level: "clear" } } : {}),
+      verdict: { level: "clear" },
     }),
   );
   return dir;
 }
 
 describe("site data", () => {
-  it("site_reads_schema_4_to_6", () => {
-    expect(SUPPORTED_SCHEMAS).toEqual([4, 5, 6]);
-    for (const schema of [4, 5, 6]) {
-      const dir = siteData(schema);
-      expect(loadIndex(dir).schema_version).toBe(schema);
-      expect(loadGame(900001, dir).schema_version).toBe(schema);
-    }
-    expect(loadReport("5001", siteData(5)).report.report_id).toBe("5001-14d");
-    // Schema 6 adds the verdicts; the live data has them from the first night after the deploy.
-    expect(loadReport("5001", siteData(5)).verdict).toBeUndefined();
-    expect(loadReport("5001", siteData(6)).verdict?.level).toBe("clear");
-    // Schema 3 predates the reports; the live data has been at 4 since Phase 5.
-    const old = siteData(3);
-    expect(() => loadIndex(old)).toThrow("site data has schema 3; this site reads 4 or 5 or 6");
-    expect(() => loadGame(900001, old)).toThrow("schema 3");
+  it("site_reads_schema_6", () => {
+    expect(SUPPORTED_SCHEMAS).toEqual([6]);
+    const dir = siteData(6);
+    expect(loadIndex(dir).schema_version).toBe(6);
+    expect(loadGame(900001, dir).schema_version).toBe(6);
+    expect(loadReport("5001", dir).verdict?.level).toBe("clear");
+    // Schema 5 has no verdicts; the live data has been at 6 since 25 December 2026.
+    const old = siteData(5);
+    expect(() => loadIndex(old)).toThrow("site data has schema 5; this site reads 6");
+    expect(() => loadGame(900001, old)).toThrow("schema 5");
     // A newer exporter than this site must fail the build, not render half the data.
     const future = siteData(7);
-    expect(() => loadIndex(future)).toThrow("site data has schema 7; this site reads 4 or 5 or 6");
+    expect(() => loadIndex(future)).toThrow("site data has schema 7; this site reads 6");
     expect(() => loadGame(900001, future)).toThrow("schema 7");
     expect(() => loadReport("5001", future)).toThrow("schema 7");
   });

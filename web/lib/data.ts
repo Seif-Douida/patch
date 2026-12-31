@@ -14,9 +14,9 @@ import type {
   SiteIndex,
 } from "./types";
 
-// Schemas 5 (the reviews that mention no topic) and 6 (the verdicts) only add fields, so this site
-// reads all three: the live data changes on the first night after a deploy.
-export const SUPPORTED_SCHEMAS: readonly number[] = [4, 5, 6];
+// To change the format, let the site read both versions first: the live data changes only on the
+// first night after a deploy.
+export const SUPPORTED_SCHEMAS: readonly number[] = [6];
 
 const DATA_DIR = path.resolve(process.cwd(), process.env.SITE_DATA_DIR ?? "fixtures");
 

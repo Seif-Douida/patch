@@ -125,7 +125,7 @@ function NightsTable({ nights }: { nights: OnlineNight[] }) {
           <th scope="col">Passed</th>
           <th scope="col">Withheld (by reason)</th>
           <th scope="col">Reworded</th>
-          <th scope="col">Written without the LLM</th>
+          <th scope="col">Written without an AI</th>
           <th scope="col">Judged by</th>
           {keys.map((key) => (
             <th scope="col" key={key}>
@@ -178,12 +178,10 @@ export function ReportsSection({
     <QuestionSection id="reports" question={QUESTIONS.reports} chip={chip}>
       <p className="section-text">
         Fixed rules write each report&apos;s conclusion, and Gemini drafts the rest from the data.
-        Before it&apos;s published, a verifier re-checks every claim: its numbers against the data
-        and its quotes against the reviews. A claim that fails is withheld, and so is one that names
-        a cause, because no report does. So what&apos;s published has passed. An alert opens when
-        fewer than{" "}
-        {Math.round(threshold * 100)}% of the claims in the last 10 reports pass, because reports
-        then lose too much.
+        Before a report is published, a program checks every claim: its numbers against the data and
+        its quotes against the reviews. A claim that fails is held back, and so is one that names a
+        cause, because no report does. An alert opens when fewer than {Math.round(threshold * 100)}%
+        of the claims in the last 10 reports pass, because reports then lose too much.
       </p>
       <IssueList alerts={issues} label="Open issues" />
       <FactCheckRows nights={online.nights} />
@@ -195,12 +193,10 @@ export function ReportsSection({
       </p>
       {online.nights.length > 0 && <NightsTable nights={online.nights} />}
       <p className="method-note">
-        How it&apos;s measured: the pre-verifier pass rate, the share of drafted claims the
-        verifier passed, reworded ones included. The verifier&apos;s rules (V1 to V7) run in order on every claim before anyone
-        sees it.{" "}
-        <a href={`${REPO_URL}/blob/main/src/patchpulse/agent/verifier.py`}>
-          The verifier&apos;s rules
-        </a>
+        How it&apos;s measured: the share of drafted claims that passed the check, reworded ones
+        included. The check&apos;s rules (V1 to V7) run in order on every claim before anyone sees
+        it.{" "}
+        <a href={`${REPO_URL}/blob/main/src/patchpulse/agent/verifier.py`}>The check&apos;s rules</a>
       </p>
     </QuestionSection>
   );

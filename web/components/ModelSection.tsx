@@ -206,8 +206,8 @@ export function AgreementRows({ agreement }: { agreement: MonitoringFile["agreem
 
 function paragraph(agreement: MonitoringFile["agreement"]): string {
   const opening =
-    "Every other night a large language model labels a sample of new reviews, and each week the small " +
-    "model's labels are compared with its labels.";
+    "Every other night a large AI model labels a sample of new reviews. Each week we compare the " +
+    "small model's labels with them.";
   if (agreement.reference === null) {
     return `${opening} Its agreement when trained isn't recorded yet, so no alert can open.`;
   }
@@ -260,7 +260,7 @@ export function ModelSection({
         </p>
       )}
       <p className="method-note">
-        How it&apos;s measured: macro-F1 over all the aspects, against the labels of{" "}
+        How it&apos;s measured: macro-F1 over all the topics, against the labels of{" "}
         {modelName(labeller)} ({distilled}), with a 95% bootstrap interval. The model is TF-IDF
         with logistic regression (&quot;S0&quot;).{" "}
         <a href={EVAL_REPORT_URL}>How the model was evaluated</a>

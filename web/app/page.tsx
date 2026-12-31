@@ -24,7 +24,8 @@ export default function Home() {
     <div className="answer-page">
       <header className="answer">
         <p className="answer-subject">
-          {games.length} {games.length === 1 ? "game" : "games"} on Steam
+          Steam reviews of {games.length} {games.length === 1 ? "game" : "games"}, read every other
+          night
         </p>
         <h1>{gamesTitle(games)}</h1>
         <p className="answer-line">{gamesLine([...away, ...usual, ...unknown])}</p>

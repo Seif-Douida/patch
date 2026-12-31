@@ -13,7 +13,7 @@ import {
   normalPoints,
 } from "./monitoring";
 import { formatDate } from "./series";
-import type { AlertRule, MonitoringFile, OpenAlert, PipelineRun } from "./types";
+import type { AlertRule, MonitoringFile, OpenAlert, PipelineRun, SiteIndex } from "./types";
 
 export type Answer = "yes" | "no" | "unknown";
 export type Status = { answer: Answer; line: string };
@@ -74,6 +74,20 @@ export type DataInputs = {
   staleHours: number;
   open: string[];
 };
+
+export function dataInputs(
+  monitoring: MonitoringFile,
+  index: Pick<SiteIndex, "generated_at" | "data_version">,
+  open: string[],
+): DataInputs {
+  return {
+    runs: monitoring.pipeline,
+    generatedAt: index.generated_at,
+    dataVersion: index.data_version,
+    staleHours: staleHours(monitoring.rules),
+    open,
+  };
+}
 
 function nightsBefore(runs: readonly PipelineRun[], dataVersion: number): string {
   const before = runs.filter((run) => run.run_id < dataVersion);
