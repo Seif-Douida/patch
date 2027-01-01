@@ -28,6 +28,7 @@ from patchpulse.export.site import (
     GameRow,
     PatchRow,
     _effects,
+    _longest_horizons,
     read_aspect_model,
     shape_site_export,
 )
@@ -498,6 +499,13 @@ BUNDLE_PATCHES = [
     patch(553850, date(2026, 8, 3), "Hotfix", "hotfix", patch_id="h"),  # not a candidate
     patch(553850, date(2026, 8, 20), "Patch 1.1", patch_id="c"),  # its own bundle, no report yet
 ]
+
+
+def test_a_group_with_another_update_close_behind_has_no_long_report() -> None:
+    close = patch(553850, date(2026, 8, 10), "Patch 1.0.2", patch_id="d")
+
+    assert _longest_horizons(BUNDLE_PATCHES) == {"a": 14, "c": 14}
+    assert _longest_horizons([*BUNDLE_PATCHES, close]) == {"a": 7, "d": 7, "c": 14}
 
 
 def test_reports_are_exported_as_public_copies() -> None:

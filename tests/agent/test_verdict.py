@@ -21,6 +21,7 @@ from patchpulse.agent.store import (
     StoredReport,
     bundle_verdicts,
     horizons_of,
+    longest_horizons,
     report_fingerprint,
     report_inputs,
     shown_reports,
@@ -478,6 +479,31 @@ def test_the_report_shown_is_the_longest() -> None:
     stored = {("p1", 14): stored_report(14), ("p1", 7): stored_report(7)}
     assert shown_reports(stored)["p1"].horizon == 14
     assert shown_reports({("p1", 7): stored["p1", 7]})["p1"].horizon == 7
+
+
+def test_a_report_on_days_that_no_longer_count_isnt_shown() -> None:
+    """Another update turned up in the 14 days: only the 7-day report is kept up to date, but a
+    Monster Hunter Wilds page showed the old 14-day one for weeks (1 January 2027)."""
+    stored = {("p1", 14): stored_report(14), ("p1", 7): stored_report(7)}
+
+    assert shown_reports(stored, {"p1": 7})["p1"].horizon == 7
+    assert shown_reports(stored, {"p1": 14})["p1"].horizon == 14
+    assert shown_reports({("p1", 14): stored["p1", 14]}, {"p1": 7}) == {}
+    assert shown_reports(stored, {"p2": 14}) == {}  # a group gone from tonight's data
+
+
+def test_the_longest_report_of_each_update_group() -> None:
+    bundle = make_bundle()
+    game = bundle.games[0]
+    start = {p.bundle_id: p.day for p in reversed(game.patches) if p.bundle_id}
+    found = longest_horizons(bundle)
+    assert set(found) == set(start)
+    for bundle_id, day in start.items():
+        alone = not any(0 < (other - day).days < 14 for other in start.values())
+        assert found[bundle_id] == (14 if alone else 7)
+    close = replace(game.patches[-1], patch_id="p8", bundle_id="p8", day=start["p1"] + timedelta(9))
+    crowded = replace(bundle, games=(replace(game, patches=(*game.patches, close)),))
+    assert longest_horizons(crowded)["p1"] == 7
 
 
 def test_a_new_verdict_version_or_the_switch_makes_every_report_due_again() -> None:

@@ -29,7 +29,7 @@ from pathlib import Path
 import httpx2
 from sqlalchemy import Engine
 
-from patchpulse.agent.bundle import Bundle, current_bundles
+from patchpulse.agent.bundle import Bundle
 from patchpulse.agent.graph import AgentDeps, Refusal, ReportRequest, RunRecord, run_recorded
 from patchpulse.agent.llm_cache import AGENT_CACHE_FILE, ReplayCache
 from patchpulse.agent.patch_notes import agent_steam
@@ -40,6 +40,7 @@ from patchpulse.agent.store import (
     Key,
     StoredReport,
     latest_reports,
+    longest_horizons,
     report_fingerprint,
     report_inputs,
     reports_due,
@@ -93,7 +94,7 @@ def reports_file(bundle: Bundle, stored: Mapping[Key, StoredReport], *, data_ver
         "data_version": data_version,
         "reports": {
             b: public_copy(row.report)
-            for b, row in shown_reports(stored, current_bundles(bundle)).items()
+            for b, row in shown_reports(stored, longest_horizons(bundle)).items()
         },
         "patches": dict(sorted(patches.items())),
     }

@@ -134,11 +134,22 @@ _SHARE_FIGURE = re.compile(  # "17.11 points", and the first figure of "from 8.2
 _POINTS = re.compile(r"(?<=\d)\s?(?:pp\b|percentage[ -]points?\b)", re.IGNORECASE)
 # Our word for the report's days, which the reader sees above the sentence.
 _IN_THE_WINDOW = re.compile(r"\s+(?:in|during|within|over) the window(?=[.,;])")
+_THE_WINDOW = re.compile(
+    r"\b((?:in|during|within|over|across|throughout|days of) the (?:total |whole |entire )?)"
+    r"window\b(?! mode)",
+    re.IGNORECASE,
+)
 # "from 8.21% to 12.93%", and the change between them stated beside it: " by 4.72 points".
 _ENDS = re.compile(
     rf"\bfrom (\d+(?:\.\d+)?)(?:{_SHARE})? to (\d+(?:\.\d+)?){_SHARE}", re.IGNORECASE
 )
 _BY = re.compile(rf" by (\d+(?:\.\d+)?){_SHARE}(?=[ ,])", re.IGNORECASE)
+_CHANGING_BY = re.compile(  # the same change said after them: ", a change of 4.72 points"
+    rf",? (?:changing by|an? (?:change|rise|increase|fall|drop|decrease) of)"
+    rf" (\d+(?:\.\d+)?){_SHARE}(?=[.,;]|$)",
+    re.IGNORECASE,
+)
+_FELL = re.compile(r"\bchanged by -(?=\d)", re.IGNORECASE)
 
 
 def _nearest(value: float) -> int:
@@ -154,23 +165,29 @@ def _whole(figure: str) -> str:
 
 
 def _without_the_change_between(text: str) -> str:
-    ends, by = _ENDS.search(text), _BY.search(text)
-    if ends is None or by is None:
+    ends = _ENDS.search(text)
+    if ends is None:
         return text
     between = abs(float(ends[2]) - float(ends[1]))
-    if abs(between - float(by[1])) > 0.05:  # the tool rounds each figure to two places
+    after = _CHANGING_BY.search(text, ends.end())
+    # Said of the two ends themselves, so a stored sentence's rounded figures may differ by 1.
+    if after is not None and abs(between - float(after[1])) <= 1:
+        return text[: after.start()] + text[after.end() :]
+    by = _BY.search(text)
+    if by is None or abs(between - float(by[1])) > 0.05:  # the tool rounds to two places
         return text
     return text[: by.start()] + text[by.end() :]
 
 
 def plain_figures(text: str) -> str:
     """A claim's sentence as a reader sees it: shares and changes as whole numbers, in points, and
-    without "in the window".
+    without our word "window". A sentence already plain stays as it is.
     Under 1, or just under 100%, a decimal stays, so some never reads as none or all; so it does
     for two ends that would read the same. A change stated beside its two ends goes: rounded
     apart, they don't add up. Other numbers (patch versions, hours, prices) are left alone.
     Applied after the checks, which read the exact figure; the claim keeps its `value`."""
-    text = _without_the_change_between(_IN_THE_WINDOW.sub("", text))
+    text = _THE_WINDOW.sub(r"\1period", _IN_THE_WINDOW.sub("", text))
+    text = _without_the_change_between(_FELL.sub("fell by ", text))
     ends = _ENDS.search(text)
     close = range(0)
     tenths = False
@@ -237,7 +254,8 @@ def confidence_for(report: Report) -> Confidence:
 
 
 def public_copy(report: Report) -> dict[str, Any]:
-    """What visitors see: no quote spans, no review ids, no withheld text."""
+    """What visitors see: no quote spans, no review ids, no withheld text. The sentences are made
+    plain here too, so a stored report follows today's rules without being written again."""
     verified = {c.claim_id for c in report.claims}
     findings = []
     for finding in report.findings:
@@ -269,7 +287,7 @@ def public_copy(report: Report) -> dict[str, Any]:
         "claims": [
             {
                 "claim_id": c.claim_id,
-                "text": c.text,
+                "text": plain_figures(c.text),
                 "claim_type": c.claim_type,
                 "value": c.value,
                 "unit": c.unit,

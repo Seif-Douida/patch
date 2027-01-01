@@ -71,7 +71,7 @@ from sqlalchemy import Connection, text
 from patchpulse.agent.report import Report, public_copy
 from patchpulse.agent.said import Said
 from patchpulse.agent.verdict import Verdict
-from patchpulse.causal.bundles import LONG_HORIZON, Patch, bundle_patches, window_complete
+from patchpulse.causal.bundles import LONG_HORIZON, Bundle, Patch, bundle_patches, window_complete
 from patchpulse.causal.config import CAUSAL_CONFIG_PATH, read_causal_config
 from patchpulse.causal.estimate import EFFECTS_VERSION, HORIZONS, Method, Sample
 from patchpulse.causal.its import POSITIVE_SHARE
@@ -286,18 +286,28 @@ def _horizon(days: int, ends: date, reason: str, row: EffectRow | None) -> dict[
     }
 
 
+def _bundles(patches: Sequence[PatchRow]) -> list[Bundle]:
+    """The bundles of the treatment candidates."""
+    return bundle_patches(
+        [
+            Patch(p.patch_id, p.appid, p.published_at.astimezone(UTC).date())
+            for p in patches
+            if p.is_treatment_candidate
+        ]
+    )
+
+
 def _bundle_ids(patches: Sequence[PatchRow]) -> dict[str, str]:
     """Each treatment candidate's bundle id (its bundle's first patch), by patch id."""
-    candidates = [
-        Patch(p.patch_id, p.appid, p.published_at.astimezone(UTC).date())
-        for p in patches
-        if p.is_treatment_candidate
-    ]
     return {
-        patch_id: bundle.bundle_id
-        for bundle in bundle_patches(candidates)
-        for patch_id in bundle.patch_ids
+        patch_id: bundle.bundle_id for bundle in _bundles(patches) for patch_id in bundle.patch_ids
     }
+
+
+def _longest_horizons(patches: Sequence[PatchRow]) -> dict[str, int]:
+    """Each bundle and the longest report it can have (agent/store.py's `shown_reports`)."""
+    return {b.bundle_id: max(h for h in HORIZONS if h < LONG_HORIZON or b.allow_14)
+            for b in _bundles(patches)}  # fmt: skip
 
 
 def _effect_blocks(
@@ -305,14 +315,9 @@ def _effect_blocks(
 ) -> dict[str, dict[str, Any]]:
     """Each treatment candidate's `effect`, by patch id: its bundle's, so every patch of a bundle
     shows the same estimate."""
-    candidates = [
-        Patch(p.patch_id, p.appid, p.published_at.astimezone(UTC).date())
-        for p in patches
-        if p.is_treatment_candidate
-    ]
     served = {(r.bundle_id, r.horizon): r for r in effects.rows}
     blocks: dict[str, dict[str, Any]] = {}
-    for bundle in bundle_patches(candidates):
+    for bundle in _bundles(patches):
         horizons = []
         for days in HORIZONS:
             ends = bundle.start + timedelta(days=days - 1)
@@ -612,6 +617,7 @@ def build_site_export(
         ).all()
     ]
     aspects = None if aspect_model is None else Aspects(aspect_model, _aspect_days(connection))
+    shown = shown_reports(latest_reports(connection), _longest_horizons(patches))
     return shape_site_export(
         games,
         days,
@@ -620,7 +626,7 @@ def build_site_export(
         generated_at=generated_at,
         aspects=aspects,
         effects=_effects(connection, causal_config_path),
-        reports={b: row.report for b, row in shown_reports(latest_reports(connection)).items()},
+        reports={b: row.report for b, row in shown.items()},
         verdicts=verdicts,
         said=said,
     )

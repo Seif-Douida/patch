@@ -1095,13 +1095,12 @@ def _basic_shown(run: _Run, bundle: Bundle | None) -> int | None:
     """How many of the reports the site shows (tonight's bundles', when there's a bundle) are
     basic; None when they can't be read."""
     try:
-        from patchpulse.agent.bundle import current_bundles
-        from patchpulse.agent.store import latest_reports, shown_reports
+        from patchpulse.agent.store import latest_reports, longest_horizons, shown_reports
 
-        current = None if bundle is None else current_bundles(bundle)
+        longest = None if bundle is None else longest_horizons(bundle)
         with run.engine.connect() as connection:
             stored = latest_reports(connection)
-        return sum(r.basic for r in shown_reports(stored, current).values())
+        return sum(r.basic for r in shown_reports(stored, longest).values())
     except Exception as error:
         log.warning("could not read the stored reports: %s", error)
         return None

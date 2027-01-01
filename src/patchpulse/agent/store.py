@@ -22,7 +22,7 @@ from typing import Any
 
 from sqlalchemy import Connection, func, insert, select
 
-from patchpulse.agent.bundle import Bundle
+from patchpulse.agent.bundle import Bundle, GameData
 from patchpulse.agent.evidence import HORIZONS, bundle_scope, core_evidence
 from patchpulse.agent.gate import CLEAR_PTS, PLACEBO_P
 from patchpulse.agent.prompts import PROMPT_VERSION
@@ -178,6 +178,25 @@ def horizons_of(start: date, others: Collection[date], last_day: date) -> list[i
     ]
 
 
+def _starts(game: GameData) -> dict[str, date]:
+    """Each update group of the game and its first day."""
+    starts: dict[str, date] = {}
+    for patch in game.patches:
+        if patch.bundle_id is not None:
+            known = starts.get(patch.bundle_id)
+            starts[patch.bundle_id] = patch.day if known is None else min(known, patch.day)
+    return starts
+
+
+def longest_horizons(bundle: Bundle) -> dict[str, int]:
+    """Each of tonight's update groups, and the longest report it can have."""
+    return {
+        bundle_id: max(horizons_of(start, starts.values(), date.max))
+        for starts in map(_starts, bundle.games)
+        for bundle_id, start in starts.items()
+    }
+
+
 def complete_horizons(bundle: Bundle) -> list[tuple[str, int, date]]:
     """(bundle id, horizon, the window's last day) for every horizon a report is due at: one whose
     days are all in, for its own game."""
@@ -185,11 +204,7 @@ def complete_horizons(bundle: Bundle) -> list[tuple[str, int, date]]:
     latest = max((g.days[-1].date for g in bundle.games if g.days), default=date.min)
     for game in bundle.games:
         last_day = latest if game.full_through is None else game.full_through
-        starts: dict[str, date] = {}
-        for patch in game.patches:
-            if patch.bundle_id is not None:
-                known = starts.get(patch.bundle_id)
-                starts[patch.bundle_id] = patch.day if known is None else min(known, patch.day)
+        starts = _starts(game)
         estimated = {(e.bundle_id, e.horizon) for e in game.estimates}
         for bundle_id, start in starts.items():
             for horizon in horizons_of(start, starts.values(), last_day):
@@ -217,13 +232,16 @@ def reports_due(
 
 
 def shown_reports(
-    stored: Mapping[Key, StoredReport], current: Collection[str] | None = None
+    stored: Mapping[Key, StoredReport], longest: Mapping[str, int] | None = None
 ) -> dict[str, StoredReport]:
     """The report the site and the API show for each bundle: the 14-day one once it exists, the
-    7-day one until then (both stay stored). With `current`, only those bundles' (tonight's)."""
+    7-day one until then (both stay stored). `longest` is tonight's bundles and the longest report
+    each can have: a stored report outside them isn't shown. Its bundle is gone (it began before
+    its game's history, or its first patch changed), or another update turned up in its days, so
+    nothing keeps it up to date."""
     shown: dict[str, StoredReport] = {}
     for (bundle_id, _), row in sorted(stored.items()):
-        if current is not None and bundle_id not in current:
+        if longest is not None and row.horizon > longest.get(bundle_id, 0):
             continue
         if bundle_id not in shown or row.horizon > shown[bundle_id].horizon:
             shown[bundle_id] = row

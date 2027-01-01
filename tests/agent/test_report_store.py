@@ -16,10 +16,11 @@ import pytest
 from agent_fixtures import ESTIMATES, PATCH_DAY, SAMPLE_QUOTE, make_bundle, sample_report
 from sqlalchemy import Engine, text
 
-from patchpulse.agent.bundle import Bundle, GameData, current_bundles
+from patchpulse.agent.bundle import Bundle, GameData
 from patchpulse.agent.store import (
     StoredReport,
     latest_reports,
+    longest_horizons,
     report_fingerprint,
     report_inputs,
     reports_due,
@@ -180,8 +181,9 @@ def test_shown_reports_keep_only_current_bundles(migrated_engine: Engine) -> Non
     with migrated_engine.begin() as connection:
         write_report(connection, sample_report("p9", 7), fingerprint="9" * 64, run_id=52)
 
-    assert current_bundles(bundle) == frozenset({"p0", "p1"})  # p0, and p1 with p2
-    assert set(shown_reports(stored(migrated_engine), current={"p0", "p1"})) == {"p1"}
+    longest = longest_horizons(bundle)
+    assert set(longest) == {"p0", "p1"}  # p0, and p1 with p2
+    assert set(shown_reports(stored(migrated_engine), longest)) == {"p1"}
     assert set(shown_reports(stored(migrated_engine))) == {"p1", "p9"}
 
 
