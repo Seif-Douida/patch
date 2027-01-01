@@ -5,7 +5,9 @@
 #
 # v1 (November 2026) had the ten old aspects. v2 holds 38 incidents and 30 attacks, recorded on
 # 1 January 2027 on data version 101.
-bundle: null
+bundle:
+  version: 2
+  sha256: 870e747888ba38d3a765cbbc75dd0325ddc19be97362b9cb9b920f54e93496df
 
 # tolerances: how far a PR's smoke metrics may move from main's newest baseline (spec §13).
 # Counts are cases of the golden or injection set; NDCG@10 and macro-F1 are raw scores.
