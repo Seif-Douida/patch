@@ -178,6 +178,8 @@ def test_acceptance_picks_bundles_by_the_rule_and_prints_coverage(tmp_path: Path
     verifier = table(text, "The verifier")
     assert verifier[1].startswith("| V2 | 10 |")
     assert verifier[3].startswith("| V4 | 8 |")
+    numbers = dict(row.split(" | ", 1) for row in table(text, "V2: numbers"))
+    assert sum(int(row.rstrip(" |").rsplit("| ", 1)[-1]) for row in numbers.values()) == 10
     assert "Allowed by the gate: 2." in text
     v4 = dict(row.split(" | ", 1) for row in table(text, "V4: causal claims"))
     assert v4["| range_includes_zero"] == "5 | 0 |"
@@ -217,7 +219,7 @@ def test_the_command_runs_on_a_local_bundle_file(
 
     def live(stack: Any, settings: Any, encoder_dir: Path, *, ask_sample: float) -> Any:
         samples.append(ask_sample)
-        return lambda bundle: replace(world.deps, bundle=bundle)
+        return lambda bundle: [replace(world.deps, bundle=bundle)]
 
     monkeypatch.setattr(cli, "get_lab_settings", lambda: LabSettings(**KEYS))
     monkeypatch.setattr(cli, "_live_deps", live)

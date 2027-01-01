@@ -30,6 +30,7 @@ from agent_world import (
     Scripted,
     World,
     draft_answer,
+    performance_change,
     report_of,
     scope_answer,
 )
@@ -42,7 +43,7 @@ from patchpulse.agent.graph import (
     run_report,
 )
 from patchpulse.agent.prompts import PROMPT_VERSION
-from patchpulse.agent.report import ModelUse, public_copy
+from patchpulse.agent.report import SHARE_TOLERANCE, ModelUse, public_copy
 from patchpulse.agent.verdict import LIMIT, verdict_text
 from patchpulse.labeling.taxonomy import NO_REASON
 
@@ -571,3 +572,28 @@ def test_without_the_causal_tool_h1_has_no_estimate(tmp_path: Path) -> None:
     h1 = next(h for h in record.hypotheses if h.code == "H1")
     assert h1.rule == "H1.no_estimate"
     assert all(c.tool != "estimate_patch_effect" for c in record.trace.calls)
+
+
+def test_figures_are_checked_as_written_and_shown_rounded(tmp_path: Path) -> None:
+    """The check reads the exact figure: one that only its rounding would save is withheld."""
+    change = performance_change()
+    exact = abs(change)
+    texts = {
+        "c1": f"Performance complaints moved by {exact:.2f} percentage points.",
+        "c2": f"Performance complaints moved by {exact + 0.01 + SHARE_TOLERANCE:.2f} points.",
+    }
+
+    def draft(user: str) -> dict[str, Any]:
+        answer = draft_answer(user)
+        good = next(c for c in answer["claims"] if c["unit"] == "pp" and c["value"] == change)
+        answer["claims"] = [{**good, "claim_id": i, "text": text} for i, text in texts.items()]
+        answer["findings"] = []
+        return answer
+
+    model = Scripted({**ANSWERS, "draft": draft})
+    report = report_of(World(tmp_path, model).run(ReportRequest.for_bundle("p1", 7)))
+
+    assert [c.text for c in report.claims] == [
+        f"Performance complaints moved by {exact:.0f} points."
+    ]
+    assert [w.claim.text for w in report.withheld_claims] == [texts["c2"]]

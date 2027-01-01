@@ -239,6 +239,52 @@ def test_a_claim_stating_a_number_in_words_fails_v2() -> None:
     assert withheld_rules(plain) == []
 
 
+@pytest.mark.parametrize(
+    "period",
+    [
+        "in the two weeks after",
+        "over the next seven days",
+        "after a three-week wait",
+        "among players with under two hours",
+        "among players with over two hundred hours",
+    ],
+)
+def test_a_period_in_words_isnt_a_figure(period: str) -> None:
+    """ "2 weeks" and "2 hours" always passed; the plainer prompt writes them in words (1 January
+    2027)."""
+    run = Run()
+    change = performance_change(run)
+
+    checked = run.verify(claim(f"Performance mentions changed {period}.", value=change))
+
+    assert withheld_rules(checked) == []
+
+
+def test_a_claim_withheld_by_v2_says_why() -> None:
+    run = Run()
+    change = performance_change(run)
+    points = f"{abs(change):.1f} points"
+    nowhere = "aspects.no_reason.negative.change"  # it stands beside the aspects
+
+    checked = run.verify(
+        claim("Performance mentions changed.", value=change, claim_id="c0", path=nowhere),
+        claim("Performance mentions changed.", value=change + 9),
+        claim("Performance mentions changed by forty points.", value=change, claim_id="c2"),
+        claim("Performance mentions changed by 77 points.", value=change, claim_id="c3"),
+        claim(f"Performance mentions among negative reviews rose by {points}.",
+              value=change, claim_id="c4"),
+    )  # fmt: skip
+
+    assert withheld_rules(checked) == ["V2"] * 5
+    assert [w.why for w in checked.withheld] == [
+        "missing",
+        "value",
+        "in_words",
+        "figure",
+        "direction",
+    ]
+
+
 def test_rise_and_fall_words_must_agree_with_the_change() -> None:
     run = Run()
     change = performance_change(run)  # performance mentions fell
@@ -653,6 +699,15 @@ def test_basic_claims_cite_core_calls_and_verify() -> None:
     assert all(c.claim_type != "causal" for c in claims)
     verified = run.verify(*claims)
     assert verified.withheld == []
+
+
+def test_a_basic_claim_gives_both_ends_or_the_change_never_both() -> None:
+    """Rounded apart, they don't add up: "from 7% to 34% (+28 points)" (1 January 2027)."""
+    texts = [c.text for c in basic_claims(core_evidence(Run()))]
+
+    moved = [text for text in texts if text.startswith("Among negative reviews")]
+    assert moved
+    assert all(" from " in text and "point" not in text for text in moved)
 
 
 def test_a_claim_resting_on_reviews_needs_a_quote() -> None:

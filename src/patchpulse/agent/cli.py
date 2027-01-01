@@ -8,8 +8,9 @@ does), builds the agent's bundle from the marts, and writes the due reports newe
 the same graph, store and rule as the nightly job (no report, a basic one, or one whose inputs
 changed), as one run in ops.pipeline_run. It never stores a basic report. When every model fails
 (Gemini's "high demand") it waits for the next model to be ready and tries the same report again,
-giving up after an hour of outage; when the day's quota is used up it stops. A later run picks up
-where it left off (current reports are skipped). It wakes the database, so it needs --yes.
+giving up after an hour of outage; when the day's quota is used up it stops. Every Google key in
+.env works at the same time. A later run picks up where it left off (current reports are skipped).
+It wakes the database, so it needs --yes.
 
 `acceptance` never touches the database: it reads the bundle the night published to
 `agent-data` (or --bundle, a local file), asks 10 bundles a templated question each with every
@@ -25,26 +26,32 @@ from __future__ import annotations
 import argparse
 import logging
 import sys
+import threading
 import time
+from collections import deque
 from collections.abc import Callable, Sequence
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field, replace
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import Protocol
 
 import httpx2
+import numpy as np
+from numpy.typing import NDArray
 from sqlalchemy import Connection, Engine
 
 from patchpulse.agent.acceptance import pick_bundles, run_acceptance, write_acceptance
 from patchpulse.agent.bundle import BUNDLE_FILE, Bundle, build_bundle, load_bundle
-from patchpulse.agent.graph import AgentDeps, ReportRequest, run_report
+from patchpulse.agent.graph import AgentDeps, Refusal, ReportRequest, run_report
 from patchpulse.agent.llm_cache import AGENT_CACHE_FILE, ReplayCache
 from patchpulse.agent.patch_notes import agent_steam
 from patchpulse.agent.report import Report
 from patchpulse.agent.router import ModelRouter, make_agent_clients, next_pacific_midnight
 from patchpulse.agent.search import ReviewSearch, open_pinned_search
 from patchpulse.agent.store import (
+    Key,
     latest_reports,
     report_fingerprint,
     report_inputs,
@@ -58,9 +65,10 @@ from patchpulse.api.settings import AGENT_DATA_URL
 from patchpulse.config import LabSettings, get_lab_settings
 from patchpulse.db.engine import connect_with_resume_retry, make_entra_engine
 from patchpulse.ingest.http import RateLimiter
-from patchpulse.labeling.limits import USAGE_FILE
+from patchpulse.labeling.google_keys import google_keys
 from patchpulse.labeling.teachers import load_model_config
 from patchpulse.pipeline.runs import finish_run, start_run
+from patchpulse.retrieval.search import QueryEmbedder
 
 log = logging.getLogger("patchpulse.agent")
 
@@ -76,9 +84,9 @@ ACCEPTANCE_DIR = Path("data/local/acceptance")
 ENCODER_DIR = Path("build/encoder")  # `patchpulse-ml retrieval encoder download --to build/encoder`
 BACKFILL_COST = (
     "`backfill-reports` wakes Azure SQL and keeps it awake while it writes (about an hour for 300 "
-    "reports, then the pause delay): about 4,000-6,000 of the month's 100,000 free vCore-s. Each "
-    "report also takes about 3 Gemini free-tier requests (a day's 1,000 cover about 300). Run it "
-    "again with --yes to go ahead."
+    "reports with one Google key, less with more, then the pause delay): up to 6,000 of the "
+    "month's 100,000 free vCore-s. Each report also takes about 3 Gemini free-tier requests (a "
+    "key's 1,000 a day cover about 300). Run it again with --yes to go ahead."
 )
 
 
@@ -94,9 +102,104 @@ class BackfillOutcome:
     stopped: str | None  # why the run ended early, if it did
 
 
+@dataclass
+class _List:
+    """The due reports the keys' workers share; `lock` guards every field."""
+
+    todo: deque[Key]
+    lock: threading.Lock = field(default_factory=threading.Lock)
+    done: int = 0
+    written: int = 0
+    skipped: int = 0
+    stops: set[str] = field(default_factory=set)  # why workers ended with reports left
+
+
+def write_due(
+    due: Sequence[Key],
+    workers: Sequence[AgentDeps],
+    write: Callable[[str, int, Report], bool],
+    *,
+    out: Callable[[str], None] = print,
+    every: int = PROGRESS_EVERY,
+    sleep: Callable[[float], None] = time.sleep,
+) -> BackfillOutcome:
+    """Write the due reports in order, one worker a Google key. A key that has used up its day, or
+    meets an hour of outage, leaves its report to the others and ends; the run stops early only
+    when reports are left and no worker is."""
+    shared = _List(deque(due))
+
+    def work(deps: AgentDeps) -> None:
+        router = deps.router
+        outage_since: datetime | None = None
+        while True:
+            with shared.lock:
+                if router.quota_spent():
+                    shared.stops.add(QUOTA_SPENT)
+                    return
+                if not shared.todo:
+                    return
+                bundle_id, horizon = shared.todo.popleft()
+            result: Report | Refusal | None = None
+            stop: str | None = None
+            while True:
+                outages = router.outages
+                try:
+                    result = run_report(ReportRequest.for_bundle(bundle_id, horizon), deps)
+                except Exception as error:
+                    # The type only: a message can carry the cluster's URL, a secret.
+                    log.warning("%s-%dd failed: %s", bundle_id, horizon, type(error).__name__)
+                    result = None
+                basic = isinstance(result, Report) and result.basic
+                if basic and router.quota_spent():
+                    stop = QUOTA_SPENT
+                if not basic or stop is not None or router.outages == outages:
+                    break
+                # Every model failed or rested: Gemini's outage, not this report.
+                now = router.clock()
+                outage_since = outage_since or now
+                if now - outage_since >= OUTAGE_LIMIT:
+                    stop = OUTAGE
+                    break
+                ready = router.next_ready()
+                wait = float(OUTAGE_PAUSE_S)
+                if ready is not None:
+                    wait = max(wait, (ready - now).total_seconds())
+                log.warning("%s-%dd: every model failed; waiting %.0f s before trying it again",
+                            bundle_id, horizon, wait)  # fmt: skip
+                sleep(wait)
+            if stop is not None:
+                with shared.lock:
+                    shared.todo.appendleft((bundle_id, horizon))
+                    shared.stops.add(stop)
+                return
+            written = False
+            if isinstance(result, Report) and not result.basic:
+                outage_since = None
+                written = write(bundle_id, horizon, result)
+            elif isinstance(result, Report):
+                log.warning("%s: a basic report (the draft didn't hold); skipped", result.report_id)
+            elif result is not None:
+                log.warning("%s-%dd: refused (%s); skipped", bundle_id, horizon, result.reason)
+            kept = isinstance(result, Report) and not result.basic
+            with shared.lock:
+                shared.done += 1
+                shared.written += int(written)
+                shared.skipped += int(not kept)
+                if shared.done % every == 0 and shared.done < len(due):
+                    out(f"{shared.done} of {len(due)} reports done")
+
+    if due and workers:
+        with ThreadPoolExecutor(max_workers=len(workers)) as pool:
+            list(pool.map(work, workers))  # raises what a worker raised
+    stopped = None
+    if shared.todo:
+        stopped = OUTAGE if OUTAGE in shared.stops else QUOTA_SPENT
+    return BackfillOutcome(len(due), shared.written, shared.skipped, stopped)
+
+
 def backfill_reports(
     engine: Engine,
-    deps_for: Callable[[Bundle], AgentDeps],
+    deps_for: Callable[[Bundle], Sequence[AgentDeps]],
     *,
     today: date,
     build: BundleBuilder = build_bundle,
@@ -104,96 +207,62 @@ def backfill_reports(
     every: int = PROGRESS_EVERY,
     sleep: Callable[[float], None] = time.sleep,
 ) -> BackfillOutcome:
-    """Write the due reports (the nightly's rule), newest first, as one run; `deps_for` gives the
-    agent its models, search and Steam for the bundle. A report that came out basic because every
-    model failed is tried again once a model is ready, for up to OUTAGE_LIMIT of outage."""
+    """Write the due reports (the nightly's rule), newest first, as one run; `deps_for` gives each
+    Google key's agent its models, search and Steam for the bundle. A report that came out basic
+    because every model failed is tried again once a model is ready, for up to OUTAGE_LIMIT of
+    outage."""
     with engine.begin() as connection:
         run_id = start_run(connection, kind=RUN_KIND, image_version=None)
     with engine.connect() as connection:
         bundle = build(connection, run_id=run_id, today=today)
         stored = latest_reports(connection)
     due = reports_due(bundle, stored)
-    deps = deps_for(bundle) if due else None
-    written = skipped = 0
-    stopped: str | None = None
-    outage_since: datetime | None = None
-    for done, (bundle_id, horizon) in enumerate(due, start=1):
-        if deps is None:
-            break
-        router = deps.router
-        while True:
-            outages = router.outages
-            try:
-                result = run_report(ReportRequest.for_bundle(bundle_id, horizon), deps)
-            except Exception as error:
-                # The type only: a message can carry the cluster's URL, a secret.
-                log.warning("%s-%dd failed: %s", bundle_id, horizon, type(error).__name__)
-                skipped += 1
-                result = None
-            basic = isinstance(result, Report) and result.basic
-            if not basic or router.quota_spent() or router.outages == outages:
-                break
-            # Every model failed or rested: Gemini's outage, not this report.
-            now = router.clock()
-            outage_since = outage_since or now
-            if now - outage_since >= OUTAGE_LIMIT:
-                stopped = OUTAGE
-                break
-            ready = router.next_ready()
-            wait = float(OUTAGE_PAUSE_S)
-            if ready is not None:
-                wait = max(wait, (ready - now).total_seconds())
-            log.warning("%s-%dd: every model failed; waiting %.0f s before trying it again",
-                        bundle_id, horizon, wait)  # fmt: skip
-            sleep(wait)
-        if stopped is not None:
-            break
-        if isinstance(result, Report) and result.basic:
-            if router.quota_spent():
-                stopped = QUOTA_SPENT
-                break
-            log.warning("%s: a basic report (the draft didn't hold); skipped", result.report_id)
-            skipped += 1
-        elif isinstance(result, Report):
-            outage_since = None
-            fingerprint = report_fingerprint(report_inputs(bundle, bundle_id, horizon))
-            with engine.begin() as connection:
-                written += int(
-                    write_report(connection, result, fingerprint=fingerprint, run_id=run_id)
-                )
-        elif result is not None:
-            log.warning("%s-%dd: refused (%s); skipped", bundle_id, horizon, result.reason)
-            skipped += 1
-        if done % every == 0 and done < len(due):
-            out(f"{done} of {len(due)} reports done")
-        if router.quota_spent():
-            stopped = QUOTA_SPENT
-            break
-    outcome = BackfillOutcome(len(due), written, skipped, stopped)
+    workers = deps_for(bundle) if due else []
+
+    def write(bundle_id: str, horizon: int, report: Report) -> bool:
+        fingerprint = report_fingerprint(report_inputs(bundle, bundle_id, horizon))
+        with engine.begin() as connection:
+            return write_report(connection, report, fingerprint=fingerprint, run_id=run_id)
+
+    outcome = write_due(due, workers, write, out=out, every=every, sleep=sleep)
     with engine.begin() as connection:
         finish_run(connection, run_id, status="succeeded", stages=asdict(outcome), error=None)
-    summary = f"{written} of {len(due)} due reports written"
-    if stopped is None:
+    summary = f"{outcome.written} of {len(due)} due reports written"
+    if outcome.stopped is None:
+        skipped = outcome.skipped
         out(f"{summary}." + (f" {skipped} skipped: run the command again." if skipped else ""))
-    elif stopped == QUOTA_SPENT and deps is not None:
-        reset = next_pacific_midnight(deps.router.clock()).astimezone(UTC)
+    elif outcome.stopped == QUOTA_SPENT:
+        reset = next_pacific_midnight(workers[0].router.clock()).astimezone(UTC)
         out(
-            f"Stopped: {stopped}. {summary}; run the command again after midnight Pacific "
+            f"Stopped: {outcome.stopped}. {summary}; run the command again after midnight Pacific "
             f"({reset:%H:%M} UTC) for the rest."
         )
     else:
         out(
-            f"Stopped: {stopped} (high demand). {summary}; run the command again later for the "
-            "rest."
+            f"Stopped: {outcome.stopped} (high demand). {summary}; run the command again later "
+            "for the rest."
         )
     return outcome
 
 
+class _OneAtATime:
+    """The query encoder, which the keys' workers share, encoding for one of them at a time."""
+
+    def __init__(self, embedder: QueryEmbedder) -> None:
+        self._embedder = embedder
+        self._lock = threading.Lock()
+
+    def embed_queries(self, texts: list[str], *, batch: int = 32) -> NDArray[np.float32]:
+        with self._lock:
+            return self._embedder.embed_queries(texts, batch=batch)
+
+
 def _live_deps(
     stack: ExitStack, settings: LabSettings, encoder_dir: Path, *, ask_sample: float = ASK_SAMPLE
-) -> Callable[[Bundle], AgentDeps]:
-    """The Gemini chain of config/models.yaml (counting requests with Phase 2's labeling, in
-    data/local), the pinned review search, Steam for patch notes, and Langfuse when its keys are
+) -> Callable[[Bundle], list[AgentDeps]]:
+    """An agent for each Google key in .env (google_keys.py), the project's first: the Gemini
+    chain of config/models.yaml with the key's own count of requests, in data/local. They share
+    the pinned review search, Steam for patch notes, and Langfuse when its keys are
     set (every report traced, questions at `ask_sample`; the month's units counted in the Qdrant
     cluster with Ask's)."""
     if settings.gemini_api_key is None:
@@ -206,19 +275,26 @@ def _live_deps(
         return datetime.now(UTC)
 
     http = stack.enter_context(httpx2.Client())
-    clients = make_agent_clients(
-        models,
-        settings.gemini_api_key.get_secret_value(),
-        http,
-        state_path=settings.data_dir / USAGE_FILE,
-        clock=now,
-        sleep=time.sleep,
-    )
-    router = ModelRouter(models.agent.chain, clients, ReplayCache(Path(AGENT_CACHE_FILE), "live"),
-                         clock=now)  # fmt: skip
+    routers = [
+        ModelRouter(
+            models.agent.chain,
+            make_agent_clients(
+                models,
+                key,
+                http,
+                state_path=settings.data_dir / file,
+                clock=now,
+                sleep=time.sleep,
+            ),
+            ReplayCache(Path(AGENT_CACHE_FILE), "live"),
+            clock=now,
+        )
+        for file, key in google_keys(settings)
+    ]
     search: ReviewSearch | None = None
     if settings.qdrant_url is not None and encoder_dir.is_dir():
         search = open_pinned_search(settings.qdrant_url, settings.qdrant_api_key, encoder_dir)
+        search = replace(search, embedder=_OneAtATime(search.embedder))
         stack.callback(search.client.close)
     else:
         log.warning("no review search (PP_QDRANT_URL or %s missing): reports cite no reviews",
@@ -234,8 +310,11 @@ def _live_deps(
     )
     stack.callback(tracer.close)
 
-    def deps(bundle: Bundle) -> AgentDeps:
-        return AgentDeps(bundle=bundle, router=router, search=search, steam=steam, tracer=tracer)
+    def deps(bundle: Bundle) -> list[AgentDeps]:
+        return [
+            AgentDeps(bundle=bundle, router=router, search=search, steam=steam, tracer=tracer)
+            for router in routers
+        ]
 
     return deps
 
@@ -302,7 +381,7 @@ def _acceptance(
         print(f"patchpulse-agent: {error}", file=sys.stderr)
         return 2
     with ExitStack() as stack:
-        deps = _live_deps(stack, settings, encoder_dir, ask_sample=1.0)(bundle)
+        deps = _live_deps(stack, settings, encoder_dir, ask_sample=1.0)(bundle)[0]
         runs = run_acceptance(deps, picks)
     text = write_acceptance(out_dir / f"v{bundle.data_version}", bundle.data_version, runs)
     print(text, end="")

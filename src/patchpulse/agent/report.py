@@ -12,6 +12,8 @@ the hypotheses' statuses.
 
 from __future__ import annotations
 
+import math
+import re
 from datetime import date
 from typing import Any, Literal
 
@@ -94,6 +96,7 @@ class Finding(_Model):
 class WithheldClaim(_Model):
     claim: Claim
     rule: str  # the verifier rule that withheld it: V1 to V7
+    why: str | None = None  # V2's part that failed (agent/verifier.py NUMBER_FAULTS)
 
 
 class DateWindow(_Model):
@@ -122,6 +125,34 @@ def renumbered(draft: Draft) -> Draft:
         for f in draft.findings
     ]
     return Draft(findings=findings, claims=claims)
+
+
+_SHARE = r"\s?(?:%|percent\b|pp\b|-?points?\b|percentage[ -]points?\b)"
+_SHARE_FIGURE = re.compile(  # "17.11 points", and the first figure of "from 8.21 to 12.93 points"
+    rf"(?<![\w.,])(\d+\.\d+)(?={_SHARE}|\s(?:to|and)\s\d+(?:\.\d+)?{_SHARE})", re.IGNORECASE
+)
+_POINTS = re.compile(r"(?<=\d)\s?(?:pp\b|percentage[ -]points?\b)", re.IGNORECASE)
+# Our word for the report's days, which the reader sees above the sentence.
+_IN_THE_WINDOW = re.compile(r"\s+(?:in|during|within|over) the window(?=[.,;])")
+
+
+def _whole(match: re.Match[str]) -> str:
+    value = float(match.group())
+    whole = math.floor(value + 0.5)
+    if value >= 1 and (whole != 100 or value == 100):
+        return str(whole)
+    tenth = f"{value:.1f}"
+    return tenth if float(tenth) not in (0.0, 100.0) else match.group()
+
+
+def plain_figures(text: str) -> str:
+    """A claim's sentence as a reader sees it: shares and changes as whole numbers, in points, and
+    without "in the window".
+    Under 1, or just under 100%, a decimal stays, so some never reads as none or all. Other
+    numbers (patch versions, hours, prices) are left alone. Applied after the checks, which read
+    the exact figure; the claim keeps its `value`."""
+    text = _POINTS.sub(" points", _SHARE_FIGURE.sub(_whole, _IN_THE_WINDOW.sub("", text)))
+    return re.sub(r"(?<![\d.,])1 points\b", "1 point", text)
 
 
 class ModelUse(_Model):

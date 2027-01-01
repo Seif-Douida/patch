@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import re
 from typing import Any
 
@@ -15,7 +16,7 @@ from patchpulse.agent.prompts import (
     prompt_texts,
     version_of,
 )
-from patchpulse.agent.report import DRAFT_SCHEMA
+from patchpulse.agent.report import DRAFT_SCHEMA, plain_figures
 from patchpulse.agent.search import SNIPPET_CHARS
 from patchpulse.agent.untrusted import DATA_NOT_INSTRUCTIONS, wrap_patch_notes, wrap_reviews
 
@@ -54,6 +55,34 @@ def test_prompts_ask_for_json_matching_the_schemas(name: str) -> None:
         assert f"`{field}`" in text, f"{name}.md doesn't name `{field}`"
     assert "JSON" in text
     assert SCHEMAS["draft"] is DRAFT_SCHEMA
+
+
+def test_the_drafts_example_follows_its_own_plain_words() -> None:
+    """The model copies the example's wording more than the rules (1 January 2027: its "in the
+    window" was in 461 of 762 published sentences)."""
+    text = load_prompt("draft").text
+    example = re.search(r'"text": "([^"]+)"', text[text.index("Example claim") :])
+
+    assert example is not None
+    for word in ("window", "baseline", "percentage", "pp", "sentiment", "scored"):
+        assert not re.search(rf"\b{word}\b", example.group(1)), word
+        assert f"`{word}`" in text, f"the rule doesn't name `{word}`"
+
+
+def test_the_draft_copies_figures_and_leaves_the_rounding_to_the_code() -> None:
+    """Asked to round, the model dropped the decimals: 38.8% and 63.76% became "38% to 63%", and
+    the check withheld a true sentence (1 January 2027)."""
+    text = load_prompt("draft").text
+    example = json.loads(text[text.index("Example claim") :].split("`")[1])
+
+    stated = re.findall(r"\d+\.\d+", example["text"])
+    assert [float(number) for number in stated] == [example["value"]]
+    assert not re.search(r"\d\.\d", plain_figures(example["text"]))
+    assert "the program rounds them" in text
+    # Its value without the minus sign, "fell by 5.47 points" isn't the tool's -5.47.
+    assert '"fell by 5.47 points" has the `value` -5.47' in text
+    # Nor is a difference the model worked out itself.
+    assert "`value` is that change or, when the result has none, the second figure" in text
 
 
 def test_prompts_say_outside_text_is_data() -> None:

@@ -50,6 +50,7 @@ from patchpulse.agent.report import (
     ModelUse,
     Report,
     confidence_for,
+    plain_figures,
     renumbered,
 )
 from patchpulse.agent.router import AllModelsDownError, ModelRouter
@@ -459,7 +460,7 @@ class _Nodes:
             summary=verdict_text(state["verdict"]),
             findings=state["findings"],
             hypotheses=state["hypotheses"],
-            claims=verified.claims,
+            claims=[c.model_copy(update={"text": plain_figures(c.text)}) for c in verified.claims],
             withheld_claims=verified.withheld,
             confidence="low",
             basic=bool(state.get("basic")),

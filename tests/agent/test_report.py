@@ -22,6 +22,7 @@ from patchpulse.agent.report import (
     Tolerance,
     WithheldClaim,
     confidence_for,
+    plain_figures,
     public_copy,
 )
 from patchpulse.agent.rules import HypothesisResult
@@ -234,3 +235,59 @@ def test_the_draft_schema_matches_the_draft_model() -> None:
         }
     )
     assert draft.claims[0].tolerance == Tolerance(absolute=None, relative=0.02)
+
+
+@pytest.mark.parametrize(
+    ("written", "shown"),
+    [
+        ("Crashes rose by 17.11 percentage points.", "Crashes rose by 17 points."),
+        ("They rose by 6.48 pp, then fell 2.50 pp.", "They rose by 6 points, then fell 3 points."),
+        ("Down from 5.00% to 3.92% of reviews.", "Down from 5% to 4% of reviews."),
+        ("Up from 8.21 to 12.93 points.", "Up from 8 to 13 points."),
+        ("It moved by 1.04 points.", "It moved by 1 point."),
+        ("Of the +3.24-point change, +1.61 points.", "Of the +3-point change, +2 points."),
+    ],
+)
+def test_a_reader_sees_shares_as_whole_numbers(written: str, shown: str) -> None:
+    assert plain_figures(written) == shown
+
+
+@pytest.mark.parametrize(
+    ("written", "shown"),
+    [
+        ("It moved by 0.42 points.", "It moved by 0.4 points."),  # not "0 points"
+        ("99.72% were positive.", "99.7% were positive."),  # not "100%"
+        ("0.04% mention it.", "0.04% mention it."),
+        ("100.00% were positive.", "100% were positive."),
+    ],
+)
+def test_rounding_never_turns_some_into_none_or_all(written: str, shown: str) -> None:
+    assert plain_figures(written) == shown
+
+
+@pytest.mark.parametrize(
+    ("written", "shown"),
+    [
+        ("New players made up 19% of all reviewers in the window.",
+         "New players made up 19% of all reviewers."),
+        ("During the window, crashes led.", "During the window, crashes led."),  # not a tail
+        ("Players crash when they resize in the windowed mode.",
+         "Players crash when they resize in the windowed mode."),
+    ],
+)  # fmt: skip
+def test_our_word_for_the_days_isnt_shown(written: str, shown: str) -> None:
+    assert plain_figures(written) == shown
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Patch 1.03.2 changed the boss.",
+        "Patch 1.03 changed 12 points of balance.",
+        "They had played 12.5 hours.",
+        "It costs 29.99 euros.",
+        "No figure at all.",
+    ],
+)
+def test_other_numbers_are_left_alone(text: str) -> None:
+    assert plain_figures(text) == text

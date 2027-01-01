@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import logging
 import random
+import threading
 import time
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
@@ -47,19 +48,24 @@ class SteamUnavailableError(SteamError):
 
 @dataclass
 class RateLimiter:
-    """Spaces requests at least `min_interval_s` apart. Share one instance for all of Steam."""
+    """Spaces requests at least `min_interval_s` apart. Share one instance for all of Steam, over
+    threads too: a second one waits its turn after the first."""
 
     min_interval_s: float = 2.25  # ~133 requests per 5 minutes; Steam allows ~150
     clock: Callable[[], float] = time.monotonic
     sleep: Callable[[float], None] = time.sleep
     _last: float | None = field(default=None, init=False, repr=False)
+    _turn: threading.Lock = field(
+        default_factory=threading.Lock, init=False, repr=False, compare=False
+    )
 
     def wait(self) -> None:
-        if self._last is not None:
-            remaining = self._last + self.min_interval_s - self.clock()
-            if remaining > 0:
-                self.sleep(remaining)
-        self._last = self.clock()
+        with self._turn:
+            if self._last is not None:
+                remaining = self._last + self.min_interval_s - self.clock()
+                if remaining > 0:
+                    self.sleep(remaining)
+            self._last = self.clock()
 
     def slow_down(self, factor: float = 1.5, ceiling_s: float = 5.0) -> None:
         self.min_interval_s = min(self.min_interval_s * factor, ceiling_s)
