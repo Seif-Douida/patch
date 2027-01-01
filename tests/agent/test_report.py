@@ -280,6 +280,37 @@ def test_our_word_for_the_days_isnt_shown(written: str, shown: str) -> None:
 
 
 @pytest.mark.parametrize(
+    ("written", "shown"),
+    [
+        ("Bug complaints rose by 19.69 points in negative reviews, moving from 36.56% to 56.25%.",
+         "Bug complaints rose in negative reviews, moving from 37% to 56%."),
+        ("Crashes rose by 30.96 points from 20.29% to 51.25%.", "Crashes rose from 20% to 51%."),
+        ("Lag fell by 3.72 pp, from 9.90 percent to 6.18 percent.",
+         "Lag fell, from 10 percent to 6 percent."),
+        # Another change than the one between the two ends stays.
+        ("Bugs rose by 5.20 points while crashes went from 3.10% to 9.40%.",
+         "Bugs rose by 5 points while crashes went from 3% to 9%."),
+    ],
+)  # fmt: skip
+def test_a_change_isnt_shown_beside_its_two_ends(written: str, shown: str) -> None:
+    """Rounded apart they don't add up: "rose by 20 points, moving from 37% to 56%"."""
+    assert plain_figures(written) == shown
+
+
+@pytest.mark.parametrize(
+    ("written", "shown"),
+    [
+        ("Graphics rose from 6.67% to 7.31% of positive reviews.",
+         "Graphics rose from 6.7% to 7.3% of positive reviews."),
+        ("It went from 6.71 to 6.74 points.", "It went from 6.71 to 6.74 points."),
+        ("It stayed from 7.00% to 7.00%.", "It stayed from 7% to 7%."),
+    ],
+)  # fmt: skip
+def test_two_ends_that_differ_never_read_the_same(written: str, shown: str) -> None:
+    assert plain_figures(written) == shown
+
+
+@pytest.mark.parametrize(
     "text",
     [
         "Patch 1.03.2 changed the boss.",

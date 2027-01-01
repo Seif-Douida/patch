@@ -134,24 +134,57 @@ _SHARE_FIGURE = re.compile(  # "17.11 points", and the first figure of "from 8.2
 _POINTS = re.compile(r"(?<=\d)\s?(?:pp\b|percentage[ -]points?\b)", re.IGNORECASE)
 # Our word for the report's days, which the reader sees above the sentence.
 _IN_THE_WINDOW = re.compile(r"\s+(?:in|during|within|over) the window(?=[.,;])")
+# "from 8.21% to 12.93%", and the change between them stated beside it: " by 4.72 points".
+_ENDS = re.compile(
+    rf"\bfrom (\d+(?:\.\d+)?)(?:{_SHARE})? to (\d+(?:\.\d+)?){_SHARE}", re.IGNORECASE
+)
+_BY = re.compile(rf" by (\d+(?:\.\d+)?){_SHARE}(?=[ ,])", re.IGNORECASE)
 
 
-def _whole(match: re.Match[str]) -> str:
-    value = float(match.group())
-    whole = math.floor(value + 0.5)
+def _nearest(value: float) -> int:
+    return math.floor(value + 0.5)
+
+
+def _whole(figure: str) -> str:
+    value, whole = float(figure), _nearest(float(figure))
     if value >= 1 and (whole != 100 or value == 100):
         return str(whole)
     tenth = f"{value:.1f}"
-    return tenth if float(tenth) not in (0.0, 100.0) else match.group()
+    return tenth if float(tenth) not in (0.0, 100.0) else figure
+
+
+def _without_the_change_between(text: str) -> str:
+    ends, by = _ENDS.search(text), _BY.search(text)
+    if ends is None or by is None:
+        return text
+    between = abs(float(ends[2]) - float(ends[1]))
+    if abs(between - float(by[1])) > 0.05:  # the tool rounds each figure to two places
+        return text
+    return text[: by.start()] + text[by.end() :]
 
 
 def plain_figures(text: str) -> str:
     """A claim's sentence as a reader sees it: shares and changes as whole numbers, in points, and
     without "in the window".
-    Under 1, or just under 100%, a decimal stays, so some never reads as none or all. Other
-    numbers (patch versions, hours, prices) are left alone. Applied after the checks, which read
-    the exact figure; the claim keeps its `value`."""
-    text = _POINTS.sub(" points", _SHARE_FIGURE.sub(_whole, _IN_THE_WINDOW.sub("", text)))
+    Under 1, or just under 100%, a decimal stays, so some never reads as none or all; so it does
+    for two ends that would read the same. A change stated beside its two ends goes: rounded
+    apart, they don't add up. Other numbers (patch versions, hours, prices) are left alone.
+    Applied after the checks, which read the exact figure; the claim keeps its `value`."""
+    text = _without_the_change_between(_IN_THE_WINDOW.sub("", text))
+    ends = _ENDS.search(text)
+    close = range(0)
+    tenths = False
+    if ends is not None and ends[1] != ends[2]:
+        first, last = float(ends[1]), float(ends[2])
+        if _nearest(first) == _nearest(last):
+            close, tenths = range(*ends.span()), f"{first:.1f}" != f"{last:.1f}"
+
+    def shown(match: re.Match[str]) -> str:
+        if match.start() not in close:
+            return _whole(match.group())
+        return f"{float(match.group()):.1f}" if tenths else match.group()
+
+    text = _POINTS.sub(" points", _SHARE_FIGURE.sub(shown, text))
     return re.sub(r"(?<![\d.,])1 points\b", "1 point", text)
 
 
