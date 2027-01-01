@@ -174,6 +174,18 @@ export const DATA_CHECKS: Record<string, DataCheck> = {
     name: "Verdicts not updated",
     meaning: "The site kept the verdicts its reports were written with",
   },
+  said_skipped: {
+    name: "What players say not updated",
+    meaning: "Counting the complaints failed, so new falls waited for the next night",
+  },
+  said_failed: {
+    name: "Complaints of one fall not counted",
+    meaning: "The complaints of one fall couldn't be counted, so it waited for the next night",
+  },
+  said_not_shown: {
+    name: "What players say not shown",
+    meaning: "The stored sentences couldn't be read, so the reports went out without them",
+  },
   effects_skipped: {
     name: "Patch estimates not updated",
     meaning: "The patches couldn't be re-estimated that night, so the night before's estimates stayed",

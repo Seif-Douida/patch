@@ -38,7 +38,9 @@ from patchpulse.agent.bundle import (
     MentionRow,
     PatchRow,
 )
-from patchpulse.agent.store import bundle_verdicts
+from patchpulse.agent.evidence import Scope, bundle_scope
+from patchpulse.agent.said import Days, period
+from patchpulse.agent.store import bundle_verdicts, complete_horizons
 from patchpulse.agent.verdict import Level, Verdict
 from patchpulse.causal.bundles import Patch, bundle_patches
 from patchpulse.causal.config import CausalConfig, read_causal_config
@@ -294,6 +296,24 @@ class Replay:
 
     def verdict(self, case: DateCase) -> Verdict:
         """What the site would open the report with, had the case's update come out that day."""
+        tonight, bundle_id = self._tonight(case)
+        found = bundle_verdicts(tonight, only=bundle_id).get(bundle_id)
+        if found is None:
+            raise ValueError("the days after this date aren't in the data")
+        return found
+
+    def scope(self, case: DateCase) -> Scope:
+        """The days that report covers, and those it compares them with."""
+        tonight, bundle_id = self._tonight(case)
+        horizon = max(h for found, h, _ in complete_horizons(tonight) if found == bundle_id)
+        return bundle_scope(tonight, bundle_id, horizon)
+
+    def days(self, appid: int, first: date, last: date, *, awards: bool = True) -> Days:
+        """A game's days with their review counts."""
+        return period(self._games[appid].days, first, last, awards=awards)
+
+    def _tonight(self, case: DateCase) -> tuple[Bundle, str]:
+        """The data had the case's update come out that day, and that update's bundle."""
         updates = list(self._updates.get(case.appid, ()))
         if case.hides is not None:
             hidden = next(b for b in bundle_patches(updates) if b.start == case.hides)
@@ -309,10 +329,7 @@ class Replay:
         posts = tuple(_post(p, ids[p.patch_id]) for p in updates)
         game = replace(self._games[case.appid], patches=posts)
         tonight = Bundle(0, self._last + timedelta(days=1), self._config, (game,))
-        found = bundle_verdicts(tonight, only=bundle.bundle_id).get(bundle.bundle_id)
-        if found is None:
-            raise ValueError("the days after this date aren't in the data")
-        return found
+        return tonight, bundle.bundle_id
 
 
 def _post(patch: Patch, bundle_id: str) -> PatchRow:

@@ -1425,6 +1425,16 @@ table {
   gap: 2.75rem 3.5rem;
 }
 
+/* Full width: its sentences are longer than a topic's name. */
+.players-say {
+  grid-column: 1 / -1;
+  max-width: 48rem;
+}
+
+.players-say .bar-key:last-child {
+  margin-top: 1rem;
+}
+
 .around-list,
 .also-list {
   list-style: none;

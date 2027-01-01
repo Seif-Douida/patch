@@ -12,7 +12,7 @@ import re
 from collections.abc import Iterable
 
 from patchpulse.agent.patch_notes import PATCH_NOTES_CHARS
-from patchpulse.agent.search import snippet
+from patchpulse.agent.search import SNIPPET_CHARS, snippet
 from patchpulse.models.text import clean_text
 
 DATA_NOT_INSTRUCTIONS = (
@@ -30,16 +30,16 @@ def _clean(text: str) -> str:
     return _LOOK_ALIKE.sub("&lt;", text)
 
 
-def review_snippet(text: str) -> str:
-    """What the model sees of one review: cleaned, then cut to SNIPPET_CHARS."""
-    return snippet(_clean(text))
+def review_snippet(text: str, chars: int = SNIPPET_CHARS) -> str:
+    """What the model sees of one review: cleaned, then cut to `chars`."""
+    return snippet(_clean(text), chars)
 
 
-def wrap_reviews(reviews: Iterable[tuple[int, str]]) -> str:
-    """Review snippets (id, text), each cleaned, cut to SNIPPET_CHARS and tagged."""
+def wrap_reviews(reviews: Iterable[tuple[int, str]], *, chars: int = SNIPPET_CHARS) -> str:
+    """Review snippets (id, text), each cleaned, cut to `chars` and tagged."""
     lines = [DATA_NOT_INSTRUCTIONS]
     for review_id, text in reviews:
-        lines.append(f'<review id="{int(review_id)}">{review_snippet(text)}</review>')
+        lines.append(f'<review id="{int(review_id)}">{review_snippet(text, chars)}</review>')
     return "\n".join(lines)
 
 

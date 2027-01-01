@@ -99,17 +99,17 @@ def open_pinned_search(
     return ReviewSearch(make_client(url, api_key), pin.collection, embedder)
 
 
-def snippet(text: str) -> str:
-    """The start of `text`, at most SNIPPET_CHARS long, cut at a space when one falls in the
-    second half."""
-    if len(text) <= SNIPPET_CHARS:
+def snippet(text: str, chars: int = SNIPPET_CHARS) -> str:
+    """The start of `text`, at most `chars` long, cut at a space when one falls in the second
+    half."""
+    if len(text) <= chars:
         return text
-    cut = text[:SNIPPET_CHARS]
+    cut = text[:chars]
     boundary = max(cut.rfind(" "), cut.rfind("\n"))
-    return cut[:boundary].rstrip() if boundary >= SNIPPET_CHARS // 2 else cut
+    return cut[:boundary].rstrip() if boundary >= chars // 2 else cut
 
 
-def _day_key(day: date) -> int:
+def day_key(day: date) -> int:
     return day.year * 10_000 + day.month * 100 + day.day
 
 
@@ -142,8 +142,8 @@ def find_reviews(
             )
         buckets = PLAYTIME_FLOORS[int(min_playtime)]
     filters = SearchFilters(
-        start_day=_day_key(window[0]),
-        end_day=_day_key(window[1]),
+        start_day=day_key(window[0]),
+        end_day=day_key(window[1]),
         voted_up=voted_up,
         aspect=aspect,
         review_language=language,

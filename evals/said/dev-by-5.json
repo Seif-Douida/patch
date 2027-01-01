@@ -1,0 +1,1593 @@
+{
+ "method": "d739f71ba27e",
+ "made": "2026-12-27",
+ "sections": [
+  {
+   "period": "553850-2026-02-23",
+   "kind": "fall",
+   "game": "Helldivers 2",
+   "days": [
+    "2026-02-23",
+    "2026-03-08"
+   ],
+   "counted": [
+    500,
+    1329
+   ],
+   "counted_before": [
+    500,
+    864
+   ],
+   "sentences": [
+    {
+     "text": "The developers refuse to fix long-standing bugs.",
+     "outcome": "dropped",
+     "share": 14,
+     "before": 13,
+     "copied": false
+    },
+    {
+     "text": "Updates constantly introduce poor balance changes and nerfs.",
+     "outcome": "not_new",
+     "share": 15,
+     "before": 11,
+     "copied": false
+    },
+    {
+     "text": "Enemies can shoot and move through solid walls.",
+     "outcome": "dropped",
+     "share": 7,
+     "before": 5,
+     "copied": false
+    },
+    {
+     "text": "The game suffers from severe performance drops and crashes.",
+     "outcome": "dropped",
+     "share": 4,
+     "before": 5,
+     "copied": false
+    },
+    {
+     "text": "The game lacks proper optimization for pc hardware.",
+     "outcome": "dropped",
+     "share": 10,
+     "before": 11,
+     "copied": false
+    },
+    {
+     "text": "The community and developers display toxic behavior toward criticism.",
+     "outcome": "shown",
+     "share": 28,
+     "before": 4,
+     "copied": false
+    },
+    {
+     "text": "Enemies spawn directly behind players out of nowhere.",
+     "outcome": "dropped",
+     "share": 3,
+     "before": 3,
+     "copied": false
+    },
+    {
+     "text": "The developers ignore player feedback and requests.",
+     "outcome": "shown",
+     "share": 17,
+     "before": 8,
+     "copied": false
+    },
+    {
+     "text": "The developers ignore feedback and censor criticism on official platforms.",
+     "outcome": "dropped",
+     "share": 7,
+     "before": 1,
+     "copied": false
+    },
+    {
+     "text": "The studio failed to address the doxxing of a community member.",
+     "outcome": "shown",
+     "share": 21,
+     "before": 2,
+     "copied": false
+    },
+    {
+     "text": "The developers use stealth nerfs to weaken player equipment.",
+     "outcome": "rare",
+     "share": 4,
+     "before": 1,
+     "copied": false
+    },
+    {
+     "text": "The game suffers from frequent crashes and performance issues.",
+     "outcome": "dropped",
+     "share": 4,
+     "before": 10,
+     "copied": false
+    },
+    {
+     "text": "Enemies frequently spawn behind players or clip through solid objects.",
+     "outcome": "dropped",
+     "share": 5,
+     "before": 6,
+     "copied": false
+    },
+    {
+     "text": "The developers prioritize paid content over fixing existing game bugs.",
+     "outcome": "dropped",
+     "share": 6,
+     "before": 4,
+     "copied": false
+    },
+    {
+     "text": "The game balance is poor and makes higher difficulties feel unfair.",
+     "outcome": "dropped",
+     "share": 11,
+     "before": 10,
+     "copied": false
+    },
+    {
+     "text": "The community has become toxic and hostile toward dissenting players.",
+     "outcome": "dropped",
+     "share": 27,
+     "before": 3,
+     "copied": false
+    },
+    {
+     "text": "The developers refuse to play their own game at high difficulties.",
+     "outcome": "dropped",
+     "share": 2,
+     "before": 1,
+     "copied": false
+    },
+    {
+     "text": "The game lacks meaningful endgame content for long-term players.",
+     "outcome": "dropped",
+     "share": 4,
+     "before": 1,
+     "copied": false
+    }
+   ]
+  },
+  {
+   "period": "553850-2026-04-18",
+   "kind": "fall",
+   "game": "Helldivers 2",
+   "days": [
+    "2026-04-18",
+    "2026-05-01"
+   ],
+   "counted": [
+    500,
+    3763
+   ],
+   "counted_before": [
+    371,
+    371
+   ],
+   "sentences": [
+    {
+     "text": "The studio ignores player feedback and community complaints.",
+     "outcome": "shown",
+     "share": 29,
+     "before": 14,
+     "copied": false
+    },
+    {
+     "text": "The developers repeatedly nerf weapons and equipment.",
+     "outcome": "shown",
+     "share": 16,
+     "before": 12,
+     "copied": false
+    },
+    {
+     "text": "Updates make enemies stronger while weakening the players.",
+     "outcome": "shown",
+     "share": 17,
+     "before": 6,
+     "copied": false
+    },
+    {
+     "text": "The new update introduces severe performance drops and crashes.",
+     "outcome": "dropped",
+     "share": 2,
+     "before": 0,
+     "copied": false
+    },
+    {
+     "text": "The new content is locked behind expensive microtransactions.",
+     "outcome": "dropped",
+     "share": 9,
+     "before": 2,
+     "copied": false
+    },
+    {
+     "text": "The anti-cheat update breaks all user-created mods.",
+     "outcome": "how_many",
+     "share": 0,
+     "before": null,
+     "copied": false
+    },
+    {
+     "text": "The developers release new content that is locked behind paid warbonds.",
+     "outcome": "extra",
+     "share": 15,
+     "before": 4,
+     "copied": false
+    },
+    {
+     "text": "The developers buff enemies while nerfing player equipment in every update.",
+     "outcome": "dropped",
+     "share": 11,
+     "before": 6,
+     "copied": false
+    },
+    {
+     "text": "The developers ignore community feedback and fail to communicate effectively.",
+     "outcome": "dropped",
+     "share": 25,
+     "before": 12,
+     "copied": false
+    },
+    {
+     "text": "The developers prioritize monetization over fixing long-standing game bugs.",
+     "outcome": "dropped",
+     "share": 11,
+     "before": 5,
+     "copied": false
+    },
+    {
+     "text": "The developers do not playtest their own game updates before release.",
+     "outcome": "dropped",
+     "share": 6,
+     "before": 4,
+     "copied": false
+    },
+    {
+     "text": "The game performance has worsened with recent updates causing frame rate drops.",
+     "outcome": "cause",
+     "share": 0,
+     "before": null,
+     "copied": false
+    },
+    {
+     "text": "The developers make balance changes that remove fun and creative interactions.",
+     "outcome": "dropped",
+     "share": 10,
+     "before": 6,
+     "copied": false
+    },
+    {
+     "text": "The game is monetized like a free-to-play title despite its purchase price.",
+     "outcome": "rare",
+     "share": 10,
+     "before": 5,
+     "copied": false
+    },
+    {
+     "text": "The developers make misleading statements about game patches and updates.",
+     "outcome": "dropped",
+     "share": 6,
+     "before": 6,
+     "copied": false
+    },
+    {
+     "text": "The developers force players into a specific playstyle instead of allowing variety.",
+     "outcome": "dropped",
+     "share": 5,
+     "before": 6,
+     "copied": false
+    }
+   ]
+  },
+  {
+   "period": "553850-2026-10-10",
+   "kind": "fall",
+   "game": "Helldivers 2",
+   "days": [
+    "2026-10-10",
+    "2026-10-23"
+   ],
+   "counted": [
+    500,
+    4047
+   ],
+   "counted_before": [
+    193,
+    193
+   ],
+   "sentences": [
+    {
+     "text": "The new anti-cheat update prevents the game from launching.",
+     "outcome": "dropped",
+     "share": 16,
+     "before": 2,
+     "copied": false
+    },
+    {
+     "text": "The anti-cheat update broke community mods.",
+     "outcome": "shown",
+     "share": 28,
+     "before": 0,
+     "copied": false
+    },
+    {
+     "text": "The new anti-cheat causes frequent game crashes.",
+     "outcome": "cause",
+     "share": 0,
+     "before": null,
+     "copied": false
+    },
+    {
+     "text": "The developers refuse to fix long-standing bugs.",
+     "outcome": "shown",
+     "share": 23,
+     "before": 9,
+     "copied": false
+    },
+    {
+     "text": "The new anti-cheat software prevents the game from launching.",
+     "outcome": "extra",
+     "share": 11,
+     "before": 1,
+     "copied": false
+    },
+    {
+     "text": "The update disabled community mods that fixed long-standing game issues.",
+     "outcome": "shown",
+     "share": 26,
+     "before": 1,
+     "copied": false
+    },
+    {
+     "text": "The game crashes frequently since the latest update.",
+     "outcome": "dropped",
+     "share": 8,
+     "before": 2,
+     "copied": false
+    },
+    {
+     "text": "The anti-cheat software fails to stop actual cheaters.",
+     "outcome": "dropped",
+     "share": 10,
+     "before": 0,
+     "copied": false
+    },
+    {
+     "text": "The game does not run on virtual machines or Linux anymore.",
+     "outcome": "dropped",
+     "share": 3,
+     "before": 0,
+     "copied": false
+    },
+    {
+     "text": "The developers ignore community requests for quality of life improvements.",
+     "outcome": "rare",
+     "share": 9,
+     "before": 2,
+     "copied": false
+    },
+    {
+     "text": "The developers prioritize paid content over fixing game-breaking bugs.",
+     "outcome": "dropped",
+     "share": 5,
+     "before": 2,
+     "copied": false
+    },
+    {
+     "text": "The game performance has significantly decreased after the update.",
+     "outcome": "dropped",
+     "share": 5,
+     "before": 3,
+     "copied": false
+    }
+   ]
+  },
+  {
+   "period": "949230-2026-04-22",
+   "kind": "fall",
+   "game": "Cities: Skylines II",
+   "days": [
+    "2026-04-22",
+    "2026-05-05"
+   ],
+   "counted": [
+    107,
+    107
+   ],
+   "counted_before": [
+    74,
+    74
+   ],
+   "sentences": [
+    {
+     "text": "The game runs with terrible performance and low frame rates.",
+     "outcome": "common",
+     "share": 23,
+     "before": 24,
+     "copied": false
+    },
+    {
+     "text": "The game crashes constantly and deletes save files.",
+     "outcome": "dropped",
+     "share": 4,
+     "before": 0,
+     "copied": false
+    },
+    {
+     "text": "The in-game mod platform is difficult to use and breaks saves.",
+     "outcome": "dropped",
+     "share": 0,
+     "before": 1,
+     "copied": false
+    },
+    {
+     "text": "The developers focus on selling expensive downloadable content instead of fixing bugs.",
+     "outcome": "rare",
+     "share": 4,
+     "before": 4,
+     "copied": false
+    },
+    {
+     "text": "The traffic artificial intelligence behaves unrealistically and creates massive congestion.",
+     "outcome": "rare",
+     "share": 7,
+     "before": 5,
+     "copied": false
+    },
+    {
+     "text": "The game lacks content compared to the previous title.",
+     "outcome": "dropped",
+     "share": 7,
+     "before": 9,
+     "copied": false
+    },
+    {
+     "text": "The game crashes frequently and causes loss of progress.",
+     "outcome": "cause",
+     "share": 0,
+     "before": null,
+     "copied": false
+    },
+    {
+     "text": "Performance remains poor even on high-end hardware.",
+     "outcome": "dropped",
+     "share": 9,
+     "before": 12,
+     "copied": false
+    },
+    {
+     "text": "The game requires a separate account to access mods.",
+     "outcome": "dropped",
+     "share": 2,
+     "before": 0,
+     "copied": false
+    },
+    {
+     "text": "The built-in mod manager is unreliable and difficult to use.",
+     "outcome": "dropped",
+     "share": 6,
+     "before": 11,
+     "copied": false
+    },
+    {
+     "text": "The game lacks essential features present in the first title.",
+     "outcome": "rare",
+     "share": 7,
+     "before": 8,
+     "copied": false
+    },
+    {
+     "text": "Traffic AI behaves erratically and causes constant congestion.",
+     "outcome": "cause",
+     "share": 0,
+     "before": null,
+     "copied": false
+    },
+    {
+     "text": "Updates frequently break existing save files or mod configurations.",
+     "outcome": "dropped",
+     "share": 4,
+     "before": 3,
+     "copied": false
+    },
+    {
+     "text": "The game is sold as a base product with minimal content.",
+     "outcome": "common",
+     "share": 10,
+     "before": 8,
+     "copied": false
+    },
+    {
+     "text": "The game lacks an effective automatic save system.",
+     "outcome": "dropped",
+     "share": 2,
+     "before": 3,
+     "copied": false
+    },
+    {
+     "text": "The user interface is unintuitive and difficult to navigate.",
+     "outcome": "dropped",
+     "share": 4,
+     "before": 1,
+     "copied": false
+    }
+   ]
+  },
+  {
+   "period": "949230-2026-09-23",
+   "kind": "fall",
+   "game": "Cities: Skylines II",
+   "days": [
+    "2026-09-23",
+    "2026-10-06"
+   ],
+   "counted": [
+    486,
+    486
+   ],
+   "counted_before": [
+    122,
+    122
+   ],
+   "sentences": [
+    {
+     "text": "The community management team insulted players from Turkey.",
+     "outcome": "shown",
+     "share": 15,
+     "before": 1,
+     "copied": false
+    },
+    {
+     "text": "The optimization is so poor that performance drops constantly.",
+     "outcome": "rare",
+     "share": 7,
+     "before": 3,
+     "copied": false
+    },
+    {
+     "text": "The game is full of bugs that cause frequent crashes.",
+     "outcome": "cause",
+     "share": 0,
+     "before": null,
+     "copied": false
+    },
+    {
+     "text": "The developers focus entirely on selling expensive downloadable content.",
+     "outcome": "dropped",
+     "share": 4,
+     "before": 12,
+     "copied": false
+    },
+    {
+     "text": "The traffic simulation and pathfinding are completely broken.",
+     "outcome": "dropped",
+     "share": 4,
+     "before": 3,
+     "copied": false
+    },
+    {
+     "text": "The game lacks official language support for Turkish.",
+     "outcome": "dropped",
+     "share": 7,
+     "before": 1,
+     "copied": false
+    },
+    {
+     "text": "The built-in mod system fails to work properly and breaks save files.",
+     "outcome": "dropped",
+     "share": 0,
+     "before": 1,
+     "copied": false
+    },
+    {
+     "text": "",
+     "outcome": "person",
+     "share": 0,
+     "before": null,
+     "copied": false
+    },
+    {
+     "text": "",
+     "outcome": "person",
+     "share": 0,
+     "before": null,
+     "copied": false
+    },
+    {
+     "text": "The publisher failed to issue a formal apology for discriminatory moderation.",
+     "outcome": "shown",
+     "share": 14,
+     "before": 1,
+     "copied": false
+    },
+    {
+     "text": "The game suffers from severe performance issues and frame rate drops.",
+     "outcome": "dropped",
+     "share": 10,
+     "before": 15,
+     "copied": false
+    },
+    {
+     "text": "The simulation mechanics are shallow and lack logical depth.",
+     "outcome": "rare",
+     "share": 6,
+     "before": 4,
+     "copied": false
+    },
+    {
+     "text": "The game feels like an unfinished product despite being released years ago.",
+     "outcome": "dropped",
+     "share": 9,
+     "before": 14,
+     "copied": false
+    },
+    {
+     "text": "The developer prioritizes selling expensive DLC over fixing core game issues.",
+     "outcome": "dropped",
+     "share": 8,
+     "before": 23,
+     "copied": false
+    },
+    {
+     "text": "The game lacks official Turkish language support.",
+     "outcome": "rare",
+     "share": 6,
+     "before": 1,
+     "copied": false
+    },
+    {
+     "text": "The modding system is difficult to use and unreliable.",
+     "outcome": "dropped",
+     "share": 3,
+     "before": 10,
+     "copied": false
+    },
+    {
+     "text": "The economy system feels fake and lacks meaningful consequences.",
+     "outcome": "dropped",
+     "share": 5,
+     "before": 3,
+     "copied": false
+    }
+   ]
+  },
+  {
+   "period": "949230-2026-11-01",
+   "kind": "fall",
+   "game": "Cities: Skylines II",
+   "days": [
+    "2026-11-01",
+    "2026-11-14"
+   ],
+   "counted": [
+    160,
+    160
+   ],
+   "counted_before": [
+    59,
+    59
+   ],
+   "sentences": [
+    {
+     "text": "The game suffers from terrible optimization and low frame rates.",
+     "outcome": "dropped",
+     "share": 23,
+     "before": 10,
+     "copied": false
+    },
+    {
+     "text": "The game crashes frequently during startup and gameplay.",
+     "outcome": "dropped",
+     "share": 5,
+     "before": 5,
+     "copied": false
+    },
+    {
+     "text": "The downloadable content is overpriced and lacks sufficient content.",
+     "outcome": "dropped",
+     "share": 5,
+     "before": 5,
+     "copied": false
+    },
+    {
+     "text": "The user interface is confusing and difficult to navigate.",
+     "outcome": "dropped",
+     "share": 3,
+     "before": 2,
+     "copied": false
+    },
+    {
+     "text": "The traffic simulation logic is broken and frustrating.",
+     "outcome": "dropped",
+     "share": 3,
+     "before": 10,
+     "copied": false
+    },
+    {
+     "text": "The graphics look unappealing and feel like a downgrade.",
+     "outcome": "rare",
+     "share": 8,
+     "before": 3,
+     "copied": false
+    },
+    {
+     "text": "The game relies heavily on mods to fix missing features.",
+     "outcome": "dropped",
+     "share": 5,
+     "before": 7,
+     "copied": false
+    },
+    {
+     "text": "The game suffers from severe performance issues and low frame rates.",
+     "outcome": "shown",
+     "share": 27,
+     "before": 10,
+     "copied": false
+    },
+    {
+     "text": "The game frequently crashes during gameplay or while loading.",
+     "outcome": "not_new",
+     "share": 18,
+     "before": 15,
+     "copied": false
+    },
+    {
+     "text": "The game lacks the depth and charm of the first title.",
+     "outcome": "dropped",
+     "share": 2,
+     "before": 3,
+     "copied": false
+    },
+    {
+     "text": "The interface is clunky and difficult to navigate.",
+     "outcome": "dropped",
+     "share": 3,
+     "before": 3,
+     "copied": false
+    },
+    {
+     "text": "The game requires expensive DLCs to feel like a complete product.",
+     "outcome": "rare",
+     "share": 8,
+     "before": 3,
+     "copied": false
+    },
+    {
+     "text": "The custom mod platform is unreliable and causes technical errors.",
+     "outcome": "cause",
+     "share": 0,
+     "before": null,
+     "copied": false
+    },
+    {
+     "text": "The simulation mechanics are shallow and often behave illogically.",
+     "outcome": "dropped",
+     "share": 4,
+     "before": 10,
+     "copied": false
+    },
+    {
+     "text": "The game is poorly optimized for modern hardware configurations.",
+     "outcome": "dropped",
+     "share": 19,
+     "before": 10,
+     "copied": false
+    },
+    {
+     "text": "The road and zoning tools are frustrating and unintuitive to use.",
+     "outcome": "dropped",
+     "share": 3,
+     "before": 2,
+     "copied": false
+    },
+    {
+     "text": "The game feels like an unfinished product despite years of updates.",
+     "outcome": "rare",
+     "share": 8,
+     "before": 8,
+     "copied": false
+    }
+   ]
+  },
+  {
+   "period": "2694490-2025-12-12",
+   "kind": "fall",
+   "game": "Path of Exile 2",
+   "days": [
+    "2025-12-12",
+    "2025-12-25"
+   ],
+   "counted": [
+    500,
+    727
+   ],
+   "counted_before": [
+    97,
+    97
+   ],
+   "sentences": [
+    {
+     "text": "The game crashes constantly during regular gameplay.",
+     "outcome": "common",
+     "share": 10,
+     "before": 6,
+     "copied": false
+    },
+    {
+     "text": "The servers suffer from severe lag and unexpected disconnections.",
+     "outcome": "dropped",
+     "share": 2,
+     "before": 2,
+     "copied": false
+    },
+    {
+     "text": "The optimization causes massive frame drops and stuttering.",
+     "outcome": "cause",
+     "share": 0,
+     "before": null,
+     "copied": false
+    },
+    {
+     "text": "The campaign maps are too large and tedious.",
+     "outcome": "rare",
+     "share": 5,
+     "before": 3,
+     "copied": false
+    },
+    {
+     "text": "The endgame progression is repetitive and unrewarding.",
+     "outcome": "dropped",
+     "share": 1,
+     "before": 1,
+     "copied": false
+    },
+    {
+     "text": "The trials for ascendancy points are extremely frustrating.",
+     "outcome": "dropped",
+     "share": 6,
+     "before": 4,
+     "copied": false
+    },
+    {
+     "text": "The crafting system is overly complicated and dependent on RNG.",
+     "outcome": "dropped",
+     "share": 1,
+     "before": 0,
+     "copied": false
+    },
+    {
+     "text": "The microtransaction prices are outrageously expensive.",
+     "outcome": "dropped",
+     "share": 4,
+     "before": 4,
+     "copied": false
+    },
+    {
+     "text": "The customer support bans innocent players without explanation.",
+     "outcome": "dropped",
+     "share": 2,
+     "before": 3,
+     "copied": false
+    },
+    {
+     "text": "The combat movement feels sluggish and unresponsive.",
+     "outcome": "dropped",
+     "share": 1,
+     "before": 1,
+     "copied": false
+    },
+    {
+     "text": "The game forces players to complete long, tedious interlude acts.",
+     "outcome": "dropped",
+     "share": 1,
+     "before": 0,
+     "copied": false
+    },
+    {
+     "text": "The game features annoying, forced dialogue lines for player characters.",
+     "outcome": "dropped",
+     "share": 1,
+     "before": 0,
+     "copied": false
+    },
+    {
+     "text": "The game has severe performance issues and stuttering on high-end hardware.",
+     "outcome": "rare",
+     "share": 3,
+     "before": 4,
+     "copied": false
+    },
+    {
+     "text": "The game is plagued by frequent, unskippable loading screens.",
+     "outcome": "dropped",
+     "share": 0,
+     "before": 0,
+     "copied": false
+    },
+    {
+     "text": "The game punishes players with experience loss upon death.",
+     "outcome": "dropped",
+     "share": 3,
+     "before": 3,
+     "copied": false
+    },
+    {
+     "text": "The game lacks build diversity and forces players into specific meta builds.",
+     "outcome": "dropped",
+     "share": 4,
+     "before": 4,
+     "copied": false
+    },
+    {
+     "text": "The game has predatory microtransactions and expensive supporter packs.",
+     "outcome": "dropped",
+     "share": 2,
+     "before": 3,
+     "copied": false
+    },
+    {
+     "text": "The game has broken, frustrating ascendancy trials that waste player time.",
+     "outcome": "rare",
+     "share": 1,
+     "before": 1,
+     "copied": false
+    },
+    {
+     "text": "The game has poor controller support and limited UI interaction.",
+     "outcome": "dropped",
+     "share": 1,
+     "before": 0,
+     "copied": false
+    },
+    {
+     "text": "The game has an unfair account banning policy for players.",
+     "outcome": "dropped",
+     "share": 4,
+     "before": 6,
+     "copied": false
+    }
+   ]
+  },
+  {
+   "period": "2694490-2026-05-22",
+   "kind": "fall",
+   "game": "Path of Exile 2",
+   "days": [
+    "2026-05-22",
+    "2026-06-04"
+   ],
+   "counted": [
+    500,
+    804
+   ],
+   "counted_before": [
+    99,
+    99
+   ],
+   "sentences": [
+    {
+     "text": "The game suffers from severe performance issues and frequent crashes.",
+     "outcome": "common",
+     "share": 10,
+     "before": 4,
+     "copied": false
+    },
+    {
+     "text": "The campaign is excessively long and tedious to replay.",
+     "outcome": "rare",
+     "share": 7,
+     "before": 10,
+     "copied": false
+    },
+    {
+     "text": "The servers experience frequent disconnects and high latency.",
+     "outcome": "dropped",
+     "share": 4,
+     "before": 3,
+     "copied": false
+    },
+    {
+     "text": "The combat pace feels sluggish and overly reliant on dodging.",
+     "outcome": "dropped",
+     "share": 3,
+     "before": 3,
+     "copied": false
+    },
+    {
+     "text": "The game servers are out of sync with the latest update.",
+     "outcome": "dropped",
+     "share": 1,
+     "before": 0,
+     "copied": false
+    },
+    {
+     "text": "The game requires third-party software that is blocked in some regions.",
+     "outcome": "dropped",
+     "share": 1,
+     "before": 0,
+     "copied": false
+    },
+    {
+     "text": "Support refuses to restore items lost due to game bugs.",
+     "outcome": "cause",
+     "share": 0,
+     "before": null,
+     "copied": false
+    },
+    {
+     "text": "The campaign is too long and lacks an option to skip.",
+     "outcome": "dropped",
+     "share": 1,
+     "before": 3,
+     "copied": false
+    },
+    {
+     "text": "Performance issues cause frequent frame drops and game crashes.",
+     "outcome": "cause",
+     "share": 0,
+     "before": null,
+     "copied": false
+    },
+    {
+     "text": "Melee combat feels slow and unresponsive.",
+     "outcome": "dropped",
+     "share": 0,
+     "before": 0,
+     "copied": false
+    },
+    {
+     "text": "The game forces players to use specific mechanics to progress.",
+     "outcome": "dropped",
+     "share": 1,
+     "before": 3,
+     "copied": false
+    },
+    {
+     "text": "The game lacks an account-wide identifier for character names.",
+     "outcome": "dropped",
+     "share": 1,
+     "before": 0,
+     "copied": false
+    },
+    {
+     "text": "The game has persistent connection and latency issues.",
+     "outcome": "common",
+     "share": 11,
+     "before": 10,
+     "copied": false
+    },
+    {
+     "text": "The game is not optimized for modern hardware.",
+     "outcome": "dropped",
+     "share": 1,
+     "before": 2,
+     "copied": false
+    }
+   ]
+  },
+  {
+   "period": "2694490-2026-12-01",
+   "kind": "fall",
+   "game": "Path of Exile 2",
+   "days": [
+    "2026-12-01",
+    "2026-12-14"
+   ],
+   "counted": [
+    500,
+    1416
+   ],
+   "counted_before": [
+    81,
+    81
+   ],
+   "sentences": [
+    {
+     "text": "Innocent players lose their accounts to permanent bans.",
+     "outcome": "dropped",
+     "share": 7,
+     "before": 26,
+     "copied": false
+    },
+    {
+     "text": "Constant lag spikes and server issues make the game unplayable.",
+     "outcome": "dropped",
+     "share": 4,
+     "before": 5,
+     "copied": false
+    },
+    {
+     "text": "Severe stuttering and performance drops ruin the combat experience.",
+     "outcome": "dropped",
+     "share": 3,
+     "before": 2,
+     "copied": false
+    },
+    {
+     "text": "The customer support team refuses to help with account bans.",
+     "outcome": "dropped",
+     "share": 6,
+     "before": 23,
+     "copied": false
+    },
+    {
+     "text": "The campaign boss difficulty and mechanics feel unfair and frustrating.",
+     "outcome": "rare",
+     "share": 7,
+     "before": 9,
+     "copied": false
+    },
+    {
+     "text": "The Act 5 boss is poorly designed and frustratingly difficult.",
+     "outcome": "number",
+     "share": 0,
+     "before": null,
+     "copied": false
+    },
+    {
+     "text": "The game has severe performance issues and constant stuttering.",
+     "outcome": "rare",
+     "share": 4,
+     "before": 9,
+     "copied": false
+    },
+    {
+     "text": "The game requires an internet connection even for singleplayer.",
+     "outcome": "dropped",
+     "share": 3,
+     "before": 1,
+     "copied": false
+    },
+    {
+     "text": "The account support team is unhelpful and dismisses ban appeals.",
+     "outcome": "rare",
+     "share": 3,
+     "before": 22,
+     "copied": false
+    },
+    {
+     "text": "Microtransactions are prohibitively expensive and feel predatory.",
+     "outcome": "dropped",
+     "share": 4,
+     "before": 5,
+     "copied": false
+    },
+    {
+     "text": "The game lacks accessibility options for players who need them.",
+     "outcome": "dropped",
+     "share": 2,
+     "before": 0,
+     "copied": false
+    },
+    {
+     "text": "The game forces players to use specific skills for weapon types.",
+     "outcome": "dropped",
+     "share": 1,
+     "before": 0,
+     "copied": false
+    },
+    {
+     "text": "The game does not allow players to choose their own character names.",
+     "outcome": "dropped",
+     "share": 0,
+     "before": 0,
+     "copied": false
+    },
+    {
+     "text": "The game is poorly optimized and causes hardware overheating.",
+     "outcome": "cause",
+     "share": 0,
+     "before": null,
+     "copied": false
+    },
+    {
+     "text": "The game lacks clear navigation and quest markers.",
+     "outcome": "dropped",
+     "share": 2,
+     "before": 0,
+     "copied": false
+    }
+   ]
+  },
+  {
+   "period": "553850-2025-01-03",
+   "kind": "quiet",
+   "game": "Helldivers 2",
+   "days": [
+    "2025-01-03",
+    "2025-01-09"
+   ],
+   "counted": [
+    213,
+    213
+   ],
+   "counted_before": [
+    500,
+    670
+   ],
+   "sentences": [
+    {
+     "text": "The game constantly crashes to the desktop during missions.",
+     "outcome": "dropped",
+     "share": 2,
+     "before": 6,
+     "copied": false
+    },
+    {
+     "text": "The servers frequently disconnect players from ongoing matches.",
+     "outcome": "dropped",
+     "share": 7,
+     "before": 10,
+     "copied": false
+    },
+    {
+     "text": "The developers ignore community feedback about weapon balance and bugs.",
+     "outcome": "dropped",
+     "share": 2,
+     "before": 3,
+     "copied": false
+    },
+    {
+     "text": "The updates ruined the game performance and caused severe stuttering.",
+     "outcome": "cause",
+     "share": 0,
+     "before": null,
+     "copied": false
+    },
+    {
+     "text": "The anti-cheat software blocks harmless quality of life mods.",
+     "outcome": "dropped",
+     "share": 4,
+     "before": 2,
+     "copied": false
+    },
+    {
+     "text": "The repetitive mission design makes the gameplay boring over time.",
+     "outcome": "rare",
+     "share": 3,
+     "before": 3,
+     "copied": false
+    },
+    {
+     "text": "The microtransactions and battle passes feel overpriced and greedy.",
+     "outcome": "dropped",
+     "share": 4,
+     "before": 12,
+     "copied": false
+    },
+    {
+     "text": "The game frequently crashes to the desktop during missions.",
+     "outcome": "dropped",
+     "share": 4,
+     "before": 6,
+     "copied": false
+    },
+    {
+     "text": "Connection errors prevent players from joining or staying in lobbies.",
+     "outcome": "common",
+     "share": 11,
+     "before": 14,
+     "copied": false
+    },
+    {
+     "text": "Performance has significantly worsened with recent updates.",
+     "outcome": "rare",
+     "share": 5,
+     "before": 6,
+     "copied": false
+    },
+    {
+     "text": "The game suffers from severe stuttering and frame rate drops.",
+     "outcome": "rare",
+     "share": 4,
+     "before": 3,
+     "copied": false
+    },
+    {
+     "text": "Developers ignore community feedback regarding balance and bugs.",
+     "outcome": "rare",
+     "share": 6,
+     "before": 3,
+     "copied": false
+    },
+    {
+     "text": "Weapon balancing makes higher difficulties feel frustrating and unrewarding.",
+     "outcome": "dropped",
+     "share": 2,
+     "before": 1,
+     "copied": false
+    },
+    {
+     "text": "The game is repetitive with limited mission variety.",
+     "outcome": "dropped",
+     "share": 6,
+     "before": 5,
+     "copied": false
+    },
+    {
+     "text": "Crossplay between PC and console is broken and unreliable.",
+     "outcome": "dropped",
+     "share": 1,
+     "before": 0,
+     "copied": false
+    },
+    {
+     "text": "The game requires an account for features that do not work.",
+     "outcome": "dropped",
+     "share": 0,
+     "before": 0,
+     "copied": false
+    },
+    {
+     "text": "Anti-cheat software causes system instability and performance issues.",
+     "outcome": "cause",
+     "share": 0,
+     "before": null,
+     "copied": false
+    }
+   ]
+  },
+  {
+   "period": "949230-2025-07-03",
+   "kind": "quiet",
+   "game": "Cities: Skylines II",
+   "days": [
+    "2025-07-03",
+    "2025-07-16"
+   ],
+   "counted": [
+    122,
+    122
+   ],
+   "counted_before": [
+    160,
+    160
+   ],
+   "sentences": [
+    {
+     "text": "Updates routinely break save files and prevent the game from starting.",
+     "outcome": "dropped",
+     "share": 1,
+     "before": 1,
+     "copied": false
+    },
+    {
+     "text": "The in-game modification platform is slow and clunky compared to the workshop.",
+     "outcome": "dropped",
+     "share": 7,
+     "before": 7,
+     "copied": false
+    },
+    {
+     "text": "The game suffers from severe performance drops and low frame rates.",
+     "outcome": "dropped",
+     "share": 8,
+     "before": 9,
+     "copied": false
+    },
+    {
+     "text": "Vehicles frequently ignore traffic rules and cause massive congestion.",
+     "outcome": "cause",
+     "share": 0,
+     "before": null,
+     "copied": false
+    },
+    {
+     "text": "The simulation lacks depth and features numerous economic flaws.",
+     "outcome": "dropped",
+     "share": 2,
+     "before": 2,
+     "copied": false
+    },
+    {
+     "text": "The game crashes frequently or fails to launch after updates.",
+     "outcome": "dropped",
+     "share": 14,
+     "before": 18,
+     "copied": false
+    },
+    {
+     "text": "The internal mod platform is slow and difficult to use.",
+     "outcome": "dropped",
+     "share": 8,
+     "before": 10,
+     "copied": false
+    },
+    {
+     "text": "The game lacks essential features present in the first title.",
+     "outcome": "dropped",
+     "share": 6,
+     "before": 8,
+     "copied": false
+    },
+    {
+     "text": "The simulation of traffic and economic systems is broken.",
+     "outcome": "dropped",
+     "share": 2,
+     "before": 3,
+     "copied": false
+    },
+    {
+     "text": "The game requires constant troubleshooting to remain playable.",
+     "outcome": "rare",
+     "share": 7,
+     "before": 6,
+     "copied": false
+    },
+    {
+     "text": "The game performance is poor even on high-end hardware.",
+     "outcome": "common",
+     "share": 11,
+     "before": 9,
+     "copied": false
+    },
+    {
+     "text": "The game deletes or corrupts save files during crashes.",
+     "outcome": "rare",
+     "share": 4,
+     "before": 2,
+     "copied": false
+    },
+    {
+     "text": "The game requires mods to fix basic gameplay and design flaws.",
+     "outcome": "rare",
+     "share": 6,
+     "before": 2,
+     "copied": false
+    },
+    {
+     "text": "The developer releases paid content instead of fixing core issues.",
+     "outcome": "dropped",
+     "share": 3,
+     "before": 5,
+     "copied": false
+    },
+    {
+     "text": "The game is an unfinished product despite being released years ago.",
+     "outcome": "common",
+     "share": 12,
+     "before": 10,
+     "copied": false
+    }
+   ]
+  },
+  {
+   "period": "2694490-2026-09-14",
+   "kind": "quiet",
+   "game": "Path of Exile 2",
+   "days": [
+    "2026-09-14",
+    "2026-09-27"
+   ],
+   "counted": [
+    103,
+    103
+   ],
+   "counted_before": [
+    146,
+    146
+   ],
+   "sentences": [
+    {
+     "text": "The customer support bans accounts permanently and refuses to help hacked players.",
+     "outcome": "dropped",
+     "share": 4,
+     "before": 5,
+     "copied": false
+    },
+    {
+     "text": "The game suffers from severe performance issues, stuttering, and high ping.",
+     "outcome": "dropped",
+     "share": 4,
+     "before": 5,
+     "copied": false
+    },
+    {
+     "text": "The mandatory campaign is far too long and repetitive on new characters.",
+     "outcome": "dropped",
+     "share": 5,
+     "before": 6,
+     "copied": false
+    },
+    {
+     "text": "The gameplay pace is extremely slow and resembles a difficult souls game.",
+     "outcome": "dropped",
+     "share": 7,
+     "before": 1,
+     "copied": false
+    },
+    {
+     "text": "The boss fights feature unfair mechanics, one-shot attacks, and invulnerability phases.",
+     "outcome": "dropped",
+     "share": 1,
+     "before": 0,
+     "copied": false
+    },
+    {
+     "text": "The trade economy and crafting system are broken and heavily inflated.",
+     "outcome": "dropped",
+     "share": 1,
+     "before": 0,
+     "copied": false
+    },
+    {
+     "text": "The game runs poorly on the Steam Deck and fails to meet performance expectations.",
+     "outcome": "dropped",
+     "share": 3,
+     "before": 0,
+     "copied": false
+    },
+    {
+     "text": "The game suffers from severe performance issues and constant stuttering.",
+     "outcome": "rare",
+     "share": 5,
+     "before": 4,
+     "copied": false
+    },
+    {
+     "text": "The campaign is excessively long and tedious to replay for every character.",
+     "outcome": "rare",
+     "share": 7,
+     "before": 10,
+     "copied": false
+    },
+    {
+     "text": "The game forces a slow and punishing combat style similar to souls-like games.",
+     "outcome": "rare",
+     "share": 9,
+     "before": 1,
+     "copied": false
+    },
+    {
+     "text": "Boss fights are frustrating due to one-shot mechanics and invulnerability phases.",
+     "outcome": "cause",
+     "share": 0,
+     "before": null,
+     "copied": false
+    },
+    {
+     "text": "The support team refuses to help players with account bans or hacking issues.",
+     "outcome": "rare",
+     "share": 10,
+     "before": 10,
+     "copied": false
+    },
+    {
+     "text": "The game requires an internet connection even for solo play.",
+     "outcome": "dropped",
+     "share": 1,
+     "before": 3,
+     "copied": false
+    },
+    {
+     "text": "The economy is broken and heavily favors players who speedrun the game.",
+     "outcome": "dropped",
+     "share": 0,
+     "before": 1,
+     "copied": false
+    },
+    {
+     "text": "The game is poorly optimized for the Steam Deck despite being verified.",
+     "outcome": "dropped",
+     "share": 2,
+     "before": 0,
+     "copied": false
+    },
+    {
+     "text": "Microtransactions are overpriced and lack account-wide cosmetic application.",
+     "outcome": "dropped",
+     "share": 1,
+     "before": 0,
+     "copied": false
+    },
+    {
+     "text": "The game lacks clear guidance and forces players to rely on external guides.",
+     "outcome": "rare",
+     "share": 5,
+     "before": 4,
+     "copied": false
+    }
+   ]
+  }
+ ],
+ "planted": []
+}

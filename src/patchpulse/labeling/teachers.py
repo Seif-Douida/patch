@@ -44,6 +44,9 @@ class ModelConfig(BaseModel):
     system_instruction: bool
     use_fraction: float = Field(default=0.5, gt=0, le=1)
     even_pace: bool = False  # spread requests over the minute instead of sending them in bursts
+    # Requests a minute that differ only by their review, over every key at once: Google refuses
+    # them past a rate it doesn't publish. Measured, so `use_fraction` doesn't apply.
+    similar_per_minute: PositiveInt | None = None
 
     @model_validator(mode="after")
     def _gemini_has_limits(self) -> ModelConfig:

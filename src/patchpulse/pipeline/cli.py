@@ -11,6 +11,8 @@
                      pp_writer: a new game's, started by hand on pp-nightly between two nights.
     score            Score reviews with the champion (PP_MODEL_DIR) and nothing else, as pp_writer:
                      a new model's first pass over the history, started by hand like `history`.
+    said             Write the missing sections of "What players say" and nothing else, as
+                     pp_writer: the first ones, started by hand like `history`.
     create-local-db  Local and CI only: create PP_DB_NAME on the SQL Server container.
     retrain          Train a challenger S0 on the silver and spot-check labels, compare it with
                      the champion (PP_MODEL_DIR) by config/retrain.yaml's rule, log both to MLflow
@@ -53,6 +55,7 @@ from patchpulse.pipeline.runner import (
     run_due_reports,
     run_history,
     run_nightly,
+    run_said,
     run_score,
 )
 from patchpulse.publish.github import GitHubPublisher, usable_private_key
@@ -208,6 +211,17 @@ def _score(settings: Settings) -> int:
     return 0
 
 
+def _said(settings: Settings) -> int:
+    engine = make_engine(settings)
+    connect_with_resume_retry(engine).close()  # wake a paused database first
+    try:
+        run_said(settings, engine=engine, now=datetime.now(UTC).replace(microsecond=0))
+    except PipelineError as error:
+        log.error("%s", error)
+        return 1
+    return 0
+
+
 def _retrain(settings: Settings) -> int:
     """pp-retrain (Phase 7 design D5): 0 with either decision, 1 when the run fails."""
     # Lazy: MLflow and the trainer are the `retrain` group, which the nightly doesn't need.
@@ -319,6 +333,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         "--games-file", type=Path, default=GAMES_FILE, help=f"default: {GAMES_FILE}"
     )
     commands.add_parser("score", help="score reviews with the champion only (pp_writer)")
+    commands.add_parser("said", help='write the missing "What players say" sections (pp_writer)')
     commands.add_parser("create-local-db", help="local/CI only: create PP_DB_NAME on the container")
     commands.add_parser(
         "retrain", help="train a challenger S0 and decide its promotion (pp-retrain, pp_writer)"
@@ -365,6 +380,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             return _history(settings, args.games_file)
         if args.command == "score":
             return _score(settings)
+        if args.command == "said":
+            return _said(settings)
         if args.command == "retrain":
             return _retrain(settings)
         return _create_local_db(settings)

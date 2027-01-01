@@ -12,6 +12,7 @@ from agent_fixtures import SAMPLE_QUOTE, sample_report, sample_verdict
 from sqlalchemy import Connection
 
 from patchpulse.agent.report import Finding, Report
+from patchpulse.agent.said import Point, Said
 from patchpulse.agent.verdict import Verdict
 from patchpulse.causal.config import CAUSAL_CONFIG_PATH, read_causal_config
 from patchpulse.export.site import (
@@ -78,6 +79,7 @@ def export(
     effects: Effects | None = None,
     reports: dict[str, Report] | None = None,
     verdicts: dict[str, Verdict] | None = None,
+    said: dict[str, Said] | None = None,
 ) -> dict[str, bytes]:
     return shape_site_export(
         games,
@@ -89,6 +91,7 @@ def export(
         effects=effects,
         reports=reports,
         verdicts=verdicts,
+        said=said,
     )
 
 
@@ -570,6 +573,35 @@ def test_patches_and_reports_carry_tonights_verdict() -> None:
     document = load(files, "reports/a.json")
     assert document["verdict"] == tonight["a"].model_dump(mode="json")
     assert "verdict" not in document["report"]
+
+
+def test_a_report_carries_what_players_say_when_there_is_a_section() -> None:
+    said = Said(
+        version="1a2b3c",
+        points=(Point(text="The game crashes when a mission starts.", share=35, before=None),),
+        counted=500,
+        total=4_772,
+        counted_before=36,
+        total_before=36,
+        withheld=("rare",),
+    )
+    stored = {"a": sample_report("a", 14), "c": sample_report("c", 7)}
+
+    files = export([HD2], [], BUNDLE_PATCHES, reports=stored, said={"a": said, "gone": said})
+
+    assert load(files, "reports/a.json")["said"] == {
+        "version": "1a2b3c",
+        "points": [
+            {"text": "The game crashes when a mission starts.", "share": 35, "before": None}
+        ],
+        "counted": 500,
+        "total": 4772,
+        "counted_before": 36,
+        "total_before": 36,
+        "grew": True,
+        "withheld": ["rare"],
+    }
+    assert load(files, "reports/c.json")["said"] is None
 
 
 def test_without_tonights_verdict_a_report_keeps_its_own() -> None:

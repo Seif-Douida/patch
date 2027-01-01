@@ -107,6 +107,18 @@ def test_even_pace_follows_the_request_limit_when_tokens_are_few(tmp_path: Path)
     assert clock.now - START == timedelta(seconds=30)
 
 
+def test_similar_requests_have_a_lower_limit_of_their_own(tmp_path: Path) -> None:
+    # Short questions leave the token limit far away, and Google refuses them well before it
+    # (26 Dec 2026).
+    clock = FakeClock(START)
+    pacer = limiter(tmp_path, clock, even().model_copy(update={"similar_per_minute": 4}))
+
+    for _ in range(3):
+        pacer.acquire(10)
+
+    assert clock.now - START == timedelta(seconds=30)
+
+
 def test_even_pace_never_delays_a_request_that_comes_late_enough(tmp_path: Path) -> None:
     clock = FakeClock(START)
     pacer = limiter(tmp_path, clock, even())

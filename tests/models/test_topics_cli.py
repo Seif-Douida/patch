@@ -9,6 +9,7 @@ from pathlib import Path
 import httpx2
 import pandas as pd
 import pytest
+from fast_models import models_without_waiting
 
 from patchpulse.config import LabSettings, Settings
 from patchpulse.labeling.gold import AUDIT_FILE, CLAUDE_LABELS_FILE, SAMPLE_FILE
@@ -17,7 +18,6 @@ from patchpulse.models import topics_cli
 from patchpulse.models.cli import main
 from patchpulse.models.snapshot import Snapshot
 
-REPO = Path(__file__).resolve().parents[2]
 KEYS = {
     "PP_GEMINI_API_KEY": "fake-main",
     "KEY_PROJECT1": "fake-one",
@@ -52,9 +52,7 @@ def lab(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> list[httpx2.Request]
         monkeypatch.setenv(name, value)
     monkeypatch.chdir(tmp_path)
     (tmp_path / "config").mkdir()
-    models = (REPO / "config" / "models.yaml").read_text("utf-8")
-    fast = models.replace("rpm: 200\n", "rpm: 200000\n").replace("tpm: 50000\n", "tpm: 90000000\n")
-    (tmp_path / "config" / "models.yaml").write_text(fast, encoding="utf-8")  # no waiting
+    (tmp_path / "config" / "models.yaml").write_text(models_without_waiting(), encoding="utf-8")
     gold = tmp_path / "data" / "gold"
     gold.mkdir(parents=True)
     ids = list(range(1, 61))
@@ -86,7 +84,7 @@ def pilot_dir(tmp_path: Path) -> Path:
 
 
 def test_the_extra_keys_never_reach_azures_settings() -> None:
-    assert {"key_project1", "key_project2"} <= set(LabSettings.model_fields)
+    assert {f"key_project{n}" for n in (1, 2, 3, 4)} <= set(LabSettings.model_fields)
     assert not [name for name in Settings.model_fields if name.startswith("key_")]
 
 

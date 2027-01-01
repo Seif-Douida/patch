@@ -154,6 +154,16 @@ class Verdict(_Model):
     limit: str | None = None
 
 
+def fell(verdict: Verdict) -> bool:
+    """Whether the verdict is a clear fall in the share of positive reviews."""
+    return (
+        verdict.level in CLEAR_LEVELS
+        and verdict.before is not None
+        and verdict.after is not None
+        and verdict.after < verdict.before
+    )
+
+
 def _day(day: date) -> str:
     return f"{day.day} {day:%B} {day.year}"
 
@@ -317,6 +327,19 @@ def _around(evidence: CoreEvidence) -> tuple[list[Around], int, str | None]:
     )
 
 
+def complaint_rate(share: float, asked: int, positives: int, reviews: int) -> tuple[float, float]:
+    """A complaint made in `share` of the `asked` negative reviews, per 100 reviews of all kinds,
+    and the variance of that share of all reviews."""
+    negative = 1 - positives / reviews
+    variance = negative**2 * share * (1 - share) / asked if asked else 0.0
+    return 100 * share * negative, variance + share**2 * negative * (1 - negative) / reviews
+
+
+def stands_out(moved: float, variance: float) -> bool:
+    """Whether a complaint that moved by `moved` per 100 reviews did so clearly."""
+    return moved >= COMPLAINT_PTS and moved >= 100 * COMPLAINT_Z * sqrt(EXTRA_VARIANCE * variance)
+
+
 def _complaints(evidence: CoreEvidence, change: Change) -> tuple[list[Complaint], str | None]:
     """The topics whose complaints moved the way the share did: more of them in a fall, fewer in a
     rise."""
@@ -335,15 +358,11 @@ def _complaints(evidence: CoreEvidence, change: Change) -> tuple[list[Complaint]
             if aspect in NOT_SHOWN or scored == 0:
                 break
             topic = side[f"{name}_mentions"] / scored
-            negative = 1 - period["positives"] / reviews
-            rates[name] = 100 * topic * negative
-            variance += negative**2 * topic * (1 - topic) / scored
-            variance += topic**2 * negative * (1 - negative) / reviews
+            rates[name], added = complaint_rate(topic, scored, period["positives"], reviews)
+            variance += added
         else:
             moved = (rates["window"] - rates["baseline"]) * (1 if fell else -1)
-            if moved >= COMPLAINT_PTS and moved >= 100 * COMPLAINT_Z * sqrt(
-                EXTRA_VARIANCE * variance
-            ):
+            if stands_out(moved, variance):
                 before, after = round(rates["baseline"], 1), round(rates["window"], 1)
                 found.append((moved, Complaint(aspect=aspect, before=before, after=after)))
     if not found:

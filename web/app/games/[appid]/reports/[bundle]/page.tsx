@@ -52,7 +52,7 @@ export default async function ReportPage({ params }: Props) {
   const { appid, bundle } = await params;
   if (bundle === NO_REPORTS) notFound();
   const game = loadGame(Number(appid));
-  const { report, verdict } = loadReport(bundle);
+  const { report, verdict, said } = loadReport(bundle);
   if (report.appid !== game.appid) notFound();
   const shown = verdict ?? report.verdict ?? null;
   const share = reportShare(game.series, report.window, shown);
@@ -62,6 +62,7 @@ export default async function ReportPage({ params }: Props) {
     <ReportView
       report={report}
       verdict={shown}
+      said={said}
       heading="h1"
       fallbackTitle={heading(update)}
       game={game}

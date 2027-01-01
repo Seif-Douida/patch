@@ -1,7 +1,7 @@
 import { cleanup, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
 
-import type { PublicReport, ReportClaim } from "@/lib/types";
+import type { PublicReport, ReportClaim, Said } from "@/lib/types";
 import { quietVerdict, sampleVerdict } from "@/lib/verdict.fixture";
 
 import { ReportView } from "./ReportView";
@@ -49,6 +49,24 @@ function report(extra: Partial<PublicReport> = {}): PublicReport {
     ],
     withheld: {},
     rule_pass_rates: { V1: 1, V2: 1 },
+    ...extra,
+  };
+}
+
+// Invented.
+function players(extra: Partial<Said> = {}): Said {
+  return {
+    version: "1a2b3c",
+    points: [
+      { text: "The game crashes when a mission starts.", share: 35, before: 4 },
+      { text: "Logging in now needs a second account.", share: 12, before: null },
+    ],
+    counted: 500,
+    total: 4772,
+    counted_before: 151,
+    total_before: 151,
+    grew: true,
+    withheld: [],
     ...extra,
   };
 }
@@ -110,6 +128,53 @@ describe("ReportView", () => {
     const around = screen.getByRole("region", { name: "What came out in these days" });
     expect(within(around).getByText("And 2 more.")).toBeTruthy();
     expect(within(around).queryByRole("link")).toBeNull(); // a post the page doesn't know of
+  });
+
+  it("what_players_say_comes_first_with_a_count_behind_each_sentence", () => {
+    render(<ReportView report={report()} verdict={sampleVerdict()} said={players()} />);
+
+    const section = screen.getByRole("region", { name: "What players say" });
+    const rows = within(section).getAllByRole("listitem");
+    expect(rows.map((row) => row.textContent)).toEqual([
+      "The game crashes when a mission starts. 35 from 4",
+      "Logging in now needs a second account. 12",
+    ]);
+    expect(within(section).getByText(/^In every 100 negative reviews\./)).toBeTruthy();
+    expect(section.textContent).toContain(
+      "Counted by an AI on 500 of the 4,772 negative reviews long enough to read, picked at random.",
+    );
+    expect(section.textContent).toContain("not a cause we found");
+    const titles = screen.getAllByRole("heading", { level: 2 }).map((h) => h.textContent);
+    expect(titles[1]).toBe("What players say"); // right after the report's own title
+    expect(detailsOf("How we measured this").textContent).toContain("at least 10 in every 100");
+  });
+
+  it.each([
+    [{ counted: 151, total: 151 }, "on all 151 negative reviews long enough to read."],
+    [{ counted: 149, total: 151 }, "on 149 of the 151 negative reviews long enough to read."],
+  ])("a_small_period_is_counted_whole_%#", (counts, words) => {
+    render(<ReportView report={report()} verdict={sampleVerdict()} said={players(counts)} />);
+
+    expect(screen.getByRole("region", { name: "What players say" }).textContent).toContain(words);
+  });
+
+  it("when_no_complaint_grew_the_section_says_so", () => {
+    const { rerender } = render(
+      <ReportView report={report()} verdict={sampleVerdict()} said={players({ grew: false })} />,
+    );
+    expect(screen.getByText(/none of them clearly grew\.$/)).toBeTruthy();
+
+    rerender(<ReportView report={report()} verdict={sampleVerdict()} said={players()} />);
+    expect(screen.queryByText(/none of them clearly grew\.$/)).toBeNull();
+  });
+
+  it("without_a_section_or_a_clear_change_nothing_is_said", () => {
+    const { rerender } = render(<ReportView report={report()} verdict={sampleVerdict()} />);
+    expect(screen.queryByText("What players say")).toBeNull();
+    expect(detailsOf("How we measured this").textContent).not.toContain("in every 100 negative");
+
+    rerender(<ReportView report={report()} verdict={quietVerdict()} said={players()} />);
+    expect(screen.queryByText("What players say")).toBeNull();
   });
 
   it("the_complaints_stand_against_the_weeks_before", () => {

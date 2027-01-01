@@ -10,6 +10,7 @@ So are the reports (schema 4), one of each kind the report page shows: tonight's
 change, an older one that still held a claim about what the update did (the exporter drops it), and
 a basic report written without a model. Their quote spans and review ids are invented too, and the
 exporter drops them as it drops the real ones.
+What players say (schema 6) on the clear fall is invented as well.
 The verdicts (schema 6) are the real rules' (agent/verdict.py) on invented evidence that agrees
 with those reports, so their wording is always the code's own.
 
@@ -31,6 +32,7 @@ import rule_fixtures as made
 from patchpulse.agent.evidence import Scope
 from patchpulse.agent.report import Report
 from patchpulse.agent.rules import CoreEvidence, decide
+from patchpulse.agent.said import Point, Said
 from patchpulse.agent.timing import Start
 from patchpulse.agent.verdict import Verdict, decide_verdict, verdict_text
 from patchpulse.export.site import (
@@ -226,6 +228,7 @@ def sample_files() -> dict[str, bytes]:
         aspects=Aspects(MODEL, aspect_days),
         reports=REPORTS,
         verdicts=VERDICTS,
+        said=SAID,
     )
     return {**site, "monitoring.json": _monitoring_sample(), "alerts.json": _alerts_sample()}
 
@@ -347,6 +350,27 @@ VERDICTS = {
     ),
     "5011": _verdict("5011", date(2026, 7, 2), 62.1, 62.9, 7.0, usual=62, reviews=(640, 1288)),
     "5012": _verdict("5012", date(2026, 8, 20), 61.8, 60.9, 7.0, usual=62, reviews=(640, 630)),
+}
+
+
+SAID = {
+    "5001": Said(
+        version="sample",
+        points=(
+            Point(
+                text="Unlocking anything takes far too long in the new progression.",
+                share=41,
+                before=6,
+            ),
+            Point(text="Progress made before the update was reset.", share=27, before=1),
+            Point(text="Enemies in the late game take too many hits.", share=16, before=7),
+        ),
+        counted=500,
+        total=1_214,
+        counted_before=187,
+        total_before=187,
+        withheld=("not_new", "rare"),
+    ),
 }
 
 

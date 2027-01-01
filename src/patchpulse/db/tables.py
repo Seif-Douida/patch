@@ -1,6 +1,6 @@
 """SQLAlchemy Core definitions of the tables Alembic owns, for the loaders.
 
-They mirror migrations 0001 to 0011; `test_table_definitions_match_the_migrated_schema` keeps
+They mirror migrations 0001 to 0012; `test_table_definitions_match_the_migrated_schema` keeps
 them in step. Datetime columns hold naive UTC (DATETIME2 has no time zone).
 """
 
@@ -300,6 +300,22 @@ report = Table(
     Column("basic", Boolean, nullable=False),
     Column("report_json", UnicodeText, nullable=False),
     Column("public_json", UnicodeText, nullable=False),
+    Column("created_at", DateTime, nullable=False),
+    schema="app",
+)
+
+# "What players say" (migration 0012), one row per section written.
+said = Table(
+    "said",
+    metadata,
+    Column("bundle_id", Unicode(32), primary_key=True),
+    Column("horizon", TINYINT, primary_key=True, autoincrement=False),
+    Column("run_id", BigInteger, primary_key=True, autoincrement=False),
+    Column("version", Unicode(16), nullable=False),
+    Column("window_start", Date, nullable=False),
+    Column("window_end", Date, nullable=False),
+    Column("said_json", UnicodeText, nullable=False),
+    Column("evidence_json", UnicodeText, nullable=False),
     Column("created_at", DateTime, nullable=False),
     schema="app",
 )

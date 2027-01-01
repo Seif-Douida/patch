@@ -59,8 +59,8 @@ files = ["src", "tests"]
 # torch, transformers and huggingface_hub are in the local-only gpu group: absent from CI.
 module = [
     "huggingface_hub", "huggingface_hub.*", "joblib", "joblib.*", "mssql_python", "mssql_python.*",
-    "onnxruntime", "onnxruntime.*", "sklearn", "sklearn.*", "statsmodels", "statsmodels.*",
-    "streamlit", "streamlit.*", "threadpoolctl", "threadpoolctl.*", "torch", "torch.*",
+    "onnxruntime", "onnxruntime.*", "pyarrow", "pyarrow.*", "sklearn", "sklearn.*",
+    "statsmodels", "statsmodels.*", "streamlit", "streamlit.*", "threadpoolctl", "threadpoolctl.*", "torch", "torch.*",
     "transformers", "transformers.*",
 ]
 ignore_missing_imports = true

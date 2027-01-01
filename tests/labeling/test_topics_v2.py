@@ -233,6 +233,22 @@ def test_a_spent_key_hands_its_review_to_the_others(store: ScoreStore) -> None:
     assert run.stopped == {"key 1": "daily quota"}
 
 
+def test_a_run_ends_when_its_time_is_up(store: ScoreStore) -> None:
+    client = FakeDecider()
+
+    run = score_reviews(
+        [client],
+        store,
+        reviews("a", "b", "c"),
+        prompt_d2(),
+        model="m",
+        stop=lambda: len(client.texts) == 2,
+    )
+
+    assert (run.scored, run.remaining) == (2, 1)
+    assert run.stopped == {"key 1": "out of time"}
+
+
 @pytest.mark.parametrize(
     ("error", "why"),
     [
@@ -272,6 +288,78 @@ def test_a_key_google_keeps_refusing_stops_early(store: ScoreStore) -> None:
     assert run.refused == {"http_400": REFUSALS_IN_A_ROW}
     assert run.stopped == {"key 1": f"{REFUSALS_IN_A_ROW} refusals in a row"}
     assert run.remaining == 50
+
+
+class Several:
+    """Reads the reviews of a request; `blocked` texts make Google refuse the whole request."""
+
+    def __init__(self, blocked: str | None = None, code: str = "safety") -> None:
+        self.blocked, self.code = blocked, code
+        self.asked: list[list[str]] = []
+        self.questions: dict[str, str] = {}
+
+    def decide(self, input_text: str, questions: Mapping[str, str]) -> DecisionAnswer:
+        lines = [json.loads(line) for line in input_text.splitlines() if line.startswith("{")]
+        texts = {f"r{line['review']}": line["text"] for line in lines}
+        self.asked.append(list(texts.values()))
+        self.questions = dict(questions)
+        if self.blocked in texts.values():
+            raise DecisionError(400, "refused", code=self.code)
+        # What each answer is worth says which review it is about.
+        return DecisionAnswer({k: int(texts[k.split("_")[0]]) / 100 for k in questions}, 10)
+
+
+def several(together: int = 5) -> DecisionPrompt:
+    questions = {"p1": 'Does the review make this complaint: "Fix the review page."', "p2": "?"}
+    return DecisionPrompt("count", "Rules.\n", questions, "digest", together)
+
+
+def test_several_reviews_share_a_request_and_keep_their_own_answers(store: ScoreStore) -> None:
+    client = Several()
+
+    run = score_reviews([client], store, reviews(*map(str, range(1, 13))), several(), model="m")
+
+    assert (run.scored, run.remaining) == (12, 0)
+    assert [len(texts) for texts in client.asked] == [5, 5, 2]
+    kept = store.get_many(range(1, 13), model="m", digest="digest")
+    assert kept == {n: {"p1": n / 100, "p2": n / 100} for n in range(1, 13)}
+    # The question names its review; the complaint's own words stay as they are.
+    assert client.questions["r2_p1"] == (
+        'Does review 2 make this complaint: "Fix the review page."'
+    )
+
+
+def test_a_refused_request_is_asked_again_one_review_at_a_time(store: ScoreStore) -> None:
+    client = Several(blocked="3")
+
+    run = score_reviews([client], store, reviews(*map(str, range(1, 11))), several(), model="m")
+
+    assert (run.scored, run.remaining, run.refused) == (9, 1, {"safety": 1})
+    assert client.asked[1:6] == [["1"], ["2"], ["3"], ["4"], ["5"]]
+    assert 3 not in store.get_many(range(1, 11), model="m", digest="digest")
+
+
+def test_a_key_that_only_refuses_stops_with_several_reviews_too(store: ScoreStore) -> None:
+    class Refuses(Several):
+        def decide(self, input_text: str, questions: Mapping[str, str]) -> DecisionAnswer:
+            self.asked.append([])
+            raise DecisionError(400, "API key not valid")
+
+    client = Refuses()
+    run = score_reviews([client], store, reviews(*map(str, range(1, 51))), several(), model="m")
+
+    assert run.stopped == {"key 1": f"{REFUSALS_IN_A_ROW} refusals in a row"}
+    assert (run.scored, run.remaining, len(client.asked)) == (0, 50, 1 + REFUSALS_IN_A_ROW)
+
+
+def test_a_spent_key_hands_all_its_reviews_back(store: ScoreStore) -> None:
+    spent = FakeDecider(after=0)
+
+    run = score_reviews(
+        [spent, Several()], store, reviews(*map(str, range(1, 11))), several(), model="m"
+    )
+
+    assert (run.scored, run.remaining) == (10, 0)
 
 
 def test_ctrl_c_stops_every_key_after_its_request(

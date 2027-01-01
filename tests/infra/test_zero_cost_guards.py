@@ -46,13 +46,20 @@ _JSON_LITERAL = re.compile(r"^\[json\('(-?[0-9.]+)'\)\]$")
 # The Container Apps free grant, per subscription per month; pp-api and the jobs share it.
 GRANT_VCPU_SECONDS = 180_000
 GRANT_GIB_SECONDS = 360_000
+# What a month of nights may use at worst: Ask's daily cap below rests on it.
+NIGHTS_VCPU_SECONDS = 60_000
 # Ask's daily cap (ADR-017 amendment, 4 Nov 2026): the grant under cost-guard's 80% line, less a
-# month of nights (60,000), the uptime pings to come (6,000) and deploys (1,000), over 30 days, at
-# the measured ~49 vCPU-s an isolated question keeps pp-api up: 52.
-ASK_DAILY_CAP_MAX = (GRANT_VCPU_SECONDS * 8 // 10 - 60_000 - 6_000 - 1_000) // 30 // 49
+# month of nights, the uptime pings to come (6,000) and deploys (1,000), over 30 days, at the
+# measured ~49 vCPU-s an isolated question keeps pp-api up: 52.
+ASK_DAILY_CAP_MAX = (GRANT_VCPU_SECONDS * 8 // 10 - NIGHTS_VCPU_SECONDS - 6_000 - 1_000) // 30 // 49
+# Every job but the nightly stops here (ADR-009).
+OTHER_JOBS_SECONDS = 2_700
+# "What players say" once it's turned on: a big fall takes about 13 minutes to count.
+SAID_MINUTES = 15
 # A fixed minute and hour, every day or every other day (ADR-017 amendment, 4 Nov 2026): at most
 # one run a day, whatever the timeout math assumes.
 _AT_MOST_DAILY_CRON = re.compile(r"^[0-9]{1,2} [0-9]{1,2} (\*|\*/2) \* \*$")
+_RUNS_A_MONTH = {"*": 31, "*/2": 16}  # at most: 31 days, or its odd ones
 _TRIGGER_CONFIG = {
     "Schedule": "scheduleTriggerConfig",
     "Manual": "manualTriggerConfig",
@@ -191,8 +198,9 @@ def test_container_apps_scale_to_zero_with_capped_size(resources: list[dict[str,
 def test_jobs_have_capped_size_timeout_and_no_retries(resources: list[dict[str, Any]]) -> None:
     for job in of_type(resources, "microsoft.app/jobs"):
         config = job["properties"]["configuration"]
-        # The cost guard caps every execution at this (cost_guard.MAX_JOB_SECONDS): keep them equal.
-        assert literal_number(config["replicaTimeout"]) <= MAX_JOB_SECONDS, job["name"]
+        # The cost guard counts no execution beyond MAX_JOB_SECONDS, the nightly's timeout.
+        longest = MAX_JOB_SECONDS if job["name"] == "pp-nightly" else OTHER_JOBS_SECONDS
+        assert literal_number(config["replicaTimeout"]) <= longest, job["name"]
         # A retry doubles a failed night's usage; the next night catches up instead (ADR-009).
         assert literal_number(config["replicaRetryLimit"]) == 0, job["name"]
         assert literal_number(trigger_config(job)["parallelism"]) == 1, job["name"]
@@ -226,6 +234,18 @@ def test_the_schedule_rule_allows_at_most_one_run_a_day(cron: str, allowed: bool
     assert bool(_AT_MOST_DAILY_CRON.match(cron)) is allowed
 
 
+def most_runs_a_month(cron: str) -> int:
+    match = _AT_MOST_DAILY_CRON.match(cron)
+    assert match, f"{cron!r} runs more than daily"
+    return _RUNS_A_MONTH[match[1]]
+
+
+def test_a_night_this_long_may_not_run_every_day() -> None:
+    # ADR-017 amendment, 27 Dec 2026: 60 minutes fit because the job runs every other day.
+    assert most_runs_a_month("0 3 */2 * *") * NIGHT_SECONDS <= NIGHTS_VCPU_SECONDS
+    assert most_runs_a_month("0 3 * * *") * NIGHT_SECONDS > GRANT_VCPU_SECONDS / 2
+
+
 def test_scheduled_jobs_run_at_most_once_a_day(resources: list[dict[str, Any]]) -> None:
     scheduled = [
         job
@@ -241,19 +261,21 @@ def test_scheduled_jobs_run_at_most_once_a_day(resources: list[dict[str, Any]]) 
 def test_worst_case_scheduled_job_usage_is_under_half_the_grant(
     resources: list[dict[str, Any]],
 ) -> None:
-    # Every scheduled run hits its timeout, every day of a 31-day month (one run a day, above).
+    # Every scheduled run of the longest month hits its timeout.
     vcpu_seconds = gib_seconds = 0.0
     for job in of_type(resources, "microsoft.app/jobs"):
         config = job["properties"]["configuration"]
         if config["triggerType"] != "Schedule":
             continue
-        month = 31 * literal_number(config["replicaTimeout"])
+        runs = most_runs_a_month(trigger_config(job)["cronExpression"])
+        month = runs * literal_number(config["replicaTimeout"])
         for container in job["properties"]["template"]["containers"]:
             vcpu_seconds += month * literal_number(container["resources"]["cpu"])
             gib_seconds += month * gibibytes(container["resources"]["memory"])
 
     assert vcpu_seconds <= GRANT_VCPU_SECONDS / 2
     assert gib_seconds <= GRANT_GIB_SECONDS / 2
+    assert vcpu_seconds <= NIGHTS_VCPU_SECONDS  # what Ask's cap leaves for the nights
 
 
 def test_job_credentials_come_from_container_app_secrets(resources: list[dict[str, Any]]) -> None:
@@ -348,7 +370,9 @@ def test_stage_budgets_leave_time_for_the_rest(resources: list[dict[str, Any]]) 
         )
     )
     timeout_minutes = literal_number(nightly["properties"]["configuration"]["replicaTimeout"]) / 60
-    assert budgets <= timeout_minutes - 8
+    # "What players say" is off (0) until its first real sections are read; its time is kept.
+    said = max(int(env["PP_SAID_BUDGET_MINUTES"]), SAID_MINUTES)
+    assert budgets + said <= timeout_minutes - 8
 
 
 def test_metric_alerts_stay_inside_the_free_time_series(resources: list[dict[str, Any]]) -> None:
