@@ -289,7 +289,7 @@ def test_the_live_agents_trace_with_the_langfuse_keys(tmp_path: Path) -> None:
                 stack, Settings(**db, **langfuse), bundle, steam=NO_STEAM,
                 clock=lambda: 0.0, deadline=float("inf"),
             )  # fmt: skip
-            backfill = _live_deps(stack, LabSettings(**langfuse), tmp_path)(bundle)
+            (backfill,) = _live_deps(stack, LabSettings(**langfuse), tmp_path)(bundle)
             api = LiveDeps(ApiSettings(ask_trace_sample=0.5, **langfuse), SecretStr("k"))(bundle)
             tracers = [cast(Any, nightly).keywords["deps"].tracer, backfill.tracer, api.tracer]
             kind = LangfuseTracer if traced else NoTracer

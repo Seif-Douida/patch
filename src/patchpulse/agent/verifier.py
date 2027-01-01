@@ -141,6 +141,11 @@ NUMBER_WORDS = re.compile(
     r"|\bone(?=[\s-]+(?:point|percent|percentage|hundred|thousand)\b)",
     re.IGNORECASE,
 )
+# A period in words states no figure, as "14 days" and "2 hours" don't (_EXEMPT_AFTER, _LABELS).
+# Kept apart from NUMBER_WORDS, which "What players say" reads too.
+_PERIOD_WORDS = re.compile(
+    rf"(?:(?:{NUMBER_WORDS.pattern})[\s-]+)+(?=(?:days?|weeks?|hours?)\b)", re.IGNORECASE
+)
 # Labels that name things rather than state values: a horizon, a patch version, a playtime
 # group (the rehearsal's summaries and claims use all three).
 _LABELS = re.compile(
@@ -310,17 +315,18 @@ def _cited_result(call: ToolCall, tools: Tools) -> Any:
     return call.result if call.tool in NETWORK_TOOLS else tools.rerun(call)
 
 
-def _value_matches(claim: Claim, call: ToolCall | None, tools: Tools) -> bool:
-    if claim.value is None or claim.evidence is None or call is None:
-        return False
+def _cited_figure(claim: Claim, call: ToolCall | None, tools: Tools) -> float | None:
+    """The number where the claim says its value is; None when there's none."""
+    if claim.evidence is None or call is None:
+        return None
     result = _cited_result(call, tools)
     try:
         actual = extract(result, claim.evidence.json_path)
     except (KeyError, IndexError, ValueError):
-        return False
+        return None
     if isinstance(actual, bool) or not isinstance(actual, int | float):
-        return False
-    return claim.tolerance.accepts(claim.value, float(actual))
+        return None
+    return float(actual)
 
 
 def _leaves(value: Any) -> list[float]:
@@ -333,13 +339,38 @@ def _leaves(value: Any) -> list[float]:
     return []
 
 
+# What V2 found wrong with a claim, in the order it looks.
+NUMBER_FAULTS = {
+    "missing": "no figure where the claim says it is",
+    "value": "another figure than the tool's",
+    "in_words": "a number in words",
+    "not_cited": "a figure with nothing cited for it",
+    "figure": "a figure the tool never gave",
+    "direction": "a rise called a fall, or the reverse",
+}
+
+
+def _number_fault(claim: Claim, call: ToolCall | None, tools: Tools, trace: Trace) -> str | None:
+    """Which of NUMBER_FAULTS a claim has; None when its numbers match the data."""
+    if claim.value is not None:
+        actual = _cited_figure(claim, call, tools)
+        if actual is None:
+            return "missing"
+        if not claim.tolerance.accepts(claim.value, actual):
+            return "value"
+    if NUMBER_WORDS.search(_PERIOD_WORDS.sub(" ", claim.text)):
+        return "in_words"
+    if claim.value is None and _stated(claim.text):
+        return "not_cited"
+    if not _numbers_hold(claim, call, trace):
+        return "figure"
+    return None if _direction_holds(claim, call) else "direction"
+
+
 def _numbers_hold(claim: Claim, call: ToolCall | None, trace: Trace) -> bool:
     """Every number the sentence states is the claim's value (within its tolerance) or, as
     rounded, a number in this run's results of the cited tool (the window's and the baseline's
-    series are two calls of one tool); a claim without a value states no number. A number in
-    words fails: it can't be checked."""
-    if NUMBER_WORDS.search(claim.text):
-        return False
+    series are two calls of one tool); a claim without a value states no number."""
     stated = _stated(claim.text)
     if not stated:
         return True
@@ -410,36 +441,33 @@ def _verify(
     tally: _Tally,
     checks: list[CausalCheck],
     gate_of: Callable[[StoredEstimate], Gate],
-) -> tuple[Claim | None, str | None]:
+) -> tuple[Claim | None, str | None, str | None]:
+    """The claim as shipped, or None with the rule that withheld it and, for V2, why."""
     call = None if claim.evidence is None else trace.find(claim.evidence.call_id)
     v1 = call is not None if claim.evidence is not None else (
         claim.value is None and bool(claim.quote_spans)
     )  # fmt: skip
     if not tally.check("V1", v1):
-        return None, "V1"
-    v2 = (
-        (claim.value is None or _value_matches(claim, call, tools))
-        and _numbers_hold(claim, call, trace)
-        and _direction_holds(claim, call)
-    )
-    if not tally.check("V2", v2):
-        return None, "V2"
+        return None, "V1", None
+    fault = _number_fault(claim, call, tools, trace)
+    if not tally.check("V2", fault is None):
+        return None, "V2", fault
     if claim.supporting_reviews and not tally.check("V3", _quotes_hold(claim, trace.retrieved)):
-        return None, "V3"
+        return None, "V3", None
     if _is_causal(claim):
         row = _cited_row(claim, call, tools)
         gate = None if row is None else gate_of(row)
         tally.check("V4", gate is not None and gate.allowed)
         if row is None or gate is None:
             checks.append(CausalCheck(claim.claim_id, "withheld", NO_ESTIMATE_CITED))
-            return None, "V4"
+            return None, "V4", None
         if gate.allowed:
             checks.append(CausalCheck(claim.claim_id, "allowed", None))
             if gate.caveat:
                 claim = claim.model_copy(update={"text": f"{claim.text} {gate.caveat}"})
         elif row.effect is None or row.lo90 is None or row.hi90 is None:
             checks.append(CausalCheck(claim.claim_id, "withheld", gate.blocked_by))
-            return None, "V4"
+            return None, "V4", None
         else:
             checks.append(CausalCheck(claim.claim_id, "reworded", gate.blocked_by))
             claim = claim.model_copy(
@@ -448,14 +476,14 @@ def _verify(
     if claim.claim_type != "causal" and not tally.check(
         "V5", CAUSAL_LEXICON.search(claim.text) is None
     ):
-        return None, "V5"
+        return None, "V5", None
     leaked = leaks(claim.text, runs) or (claim.unit is not None and leaks(claim.unit, runs))
     if not tally.check("V7", not leaked):
-        return None, "V7"
+        return None, "V7", None
     basis = None
     if call is not None and claim.evidence is not None:
         basis = review_basis(call.tool, _cited_result(call, tools), claim.evidence.json_path)
-    return claim.model_copy(update={"based_on": basis}), None
+    return claim.model_copy(update={"based_on": basis}), None, None
 
 
 def verify_claims(
@@ -480,11 +508,11 @@ def verify_claims(
     withheld: list[WithheldClaim] = []
     checks: list[CausalCheck] = []
     for claim in claims:
-        verified, rule = _verify(claim, trace, tools, runs, tally, checks, gate_of)
+        verified, rule, why = _verify(claim, trace, tools, runs, tally, checks, gate_of)
         if verified is not None:
             kept.append(verified)
         else:
-            withheld.append(WithheldClaim(claim=claim, rule=rule or "V1"))
+            withheld.append(WithheldClaim(claim=claim, rule=rule or "V1", why=why))
     return Verified(kept, withheld, tally.rates(), tuple(checks))
 
 
@@ -605,8 +633,8 @@ def basic_claims(evidence: CoreEvidence) -> list[Claim]:
     if "window" in ids and window.get("share") is not None and baseline.get("share") is not None:
         drafts.append(
             {
-                "text": f"The positive share went from {baseline['share']:.1f}% in the baseline "
-                f"to {window['share']:.1f}% in the window.",
+                "text": f"The positive share went from {baseline['share']:.1f}% before "
+                f"to {window['share']:.1f}%.",
                 "claim_type": "comparative",
                 "value": window["share"],
                 "unit": "%",
@@ -617,7 +645,7 @@ def basic_claims(evidence: CoreEvidence) -> list[Claim]:
         drafts.append(
             {
                 "text": f"Players with under 2 hours wrote {window['new_players_share']:.1f}% of "
-                "the window's reviews.",
+                "the reviews.",
                 "claim_type": "descriptive",
                 "value": window["new_players_share"],
                 "unit": "%",
@@ -670,8 +698,7 @@ def basic_claims(evidence: CoreEvidence) -> list[Claim]:
         drafts.append(
             {
                 "text": f"Among negative reviews, mentions of {ASPECT_WORDS.get(code, code)} went "
-                f"from {side['baseline_share']:.1f}% to {side['window_share']:.1f}% "
-                f"({side['change']:+.1f} points).",
+                f"from {side['baseline_share']:.1f}% to {side['window_share']:.1f}%.",
                 "claim_type": "comparative",
                 "value": side["change"],
                 "unit": "pp",

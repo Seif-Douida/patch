@@ -34,6 +34,7 @@ from patchpulse.agent.tracing import Observer, Tracer
 from patchpulse.agent.verifier import (
     HYPOTHESIS_TITLES,
     NO_ESTIMATE_CITED,
+    NUMBER_FAULTS,
     CausalCheck,
 )
 from patchpulse.causal.its import POSITIVE_SHARE
@@ -295,6 +296,10 @@ def coverage_text(data_version: int, runs: Sequence[AcceptanceRun]) -> str:
     lines += ["", "## The verifier", "", "| Rule | Fired | What it counts |", "|---|---|---|"]
     lines += [_row(rule, fired[rule], RULE_COUNTS[rule]) for rule in RULES]
     never += [rule for rule in RULES if not fired[rule]]
+
+    whys = Counter(w.why for report in reports for w in report.withheld_claims if w.rule == "V2")
+    lines += ["", "## V2: numbers", "", "| What was wrong | Withheld |", "|---|---|"]
+    lines += [_row(words, whys[why]) for why, words in NUMBER_FAULTS.items()]
 
     allowed = sum(1 for c in checks if c.outcome == "allowed")
     lines += ["", "## V4: causal claims", "", f"Allowed by the gate: {allowed}.", ""]
