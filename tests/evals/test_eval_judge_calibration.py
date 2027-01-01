@@ -4,6 +4,7 @@ and 20 figure items, his labels (no text), and Cohen's kappa per question with t
 from __future__ import annotations
 
 from collections import Counter
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -22,6 +23,7 @@ from patchpulse.evals.judge_audit import (
     LABEL_COLUMNS,
     JudgeAuditSession,
     export_audit,
+    labels_on,
     read_audit,
     read_labels,
 )
@@ -217,3 +219,20 @@ def test_the_labels_file_holds_no_text(tmp_path: Path) -> None:
     assert SENTINEL not in written
     assert written.splitlines()[0] == ",".join(LABEL_COLUMNS)
     assert SENTINEL in audit.read_text(encoding="utf-8")  # the text stays in the local export
+
+
+def test_a_label_counts_only_for_the_claim_seif_read(tmp_path: Path) -> None:
+    """Ids are places in a draft: a new recording has other claims under the same ones, and a
+    report compared November's labels with January's answers (1 January 2027)."""
+    path = tmp_path / "data" / "local" / "evals" / "judge_audit.jsonl"
+    read = items(4, 0)
+    export_audit(calibration_sample(read), path)
+    labels = {i.item_id: JudgeLabel("citation", True, False, "abc123") for i in read}
+    now = [
+        read[0],
+        replace(read[1], claim_text="another claim"),
+        replace(read[2], evidence="another review"),
+    ]
+
+    assert list(labels_on(now, labels, read_audit(path))) == [read[0].item_id]
+    assert labels_on(now, labels, []) == {}  # without the texts he read, nothing can be matched

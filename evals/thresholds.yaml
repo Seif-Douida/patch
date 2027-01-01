@@ -3,15 +3,19 @@
 # bundle: the eval bundle CI replays, the release asset eval-bundle-v<version>, and its SHA-256.
 # `patchpulse-evals bundle --version N` writes it; the gate skips while there is none.
 #
-# None since the switch to 15 aspects: v1's data, recorded runs and test labels have the ten old
-# ones. v2 can be built once the site's data has the new aspects.
-bundle: null
+# v1 (November 2026) had the ten old aspects. v2 holds 38 incidents and 30 attacks, recorded on
+# 1 January 2027 on data version 101.
+bundle:
+  version: 2
+  sha256: 870e747888ba38d3a765cbbc75dd0325ddc19be97362b9cb9b920f54e93496df
 
 # tolerances: how far a PR's smoke metrics may move from main's newest baseline (spec §13).
 # Counts are cases of the golden or injection set; NDCG@10 and macro-F1 are raw scores.
 tolerances:
-  root_cause_correct: -1  # at most 1 fewer golden incident right
-  cause_alarms: 1  # at most 1 more cause supported on a control
+  verdicts_right: -1  # at most 1 fewer right verdict (a clear change at an event, none in a quiet period)
+  events_listed: -1  # at most 1 fewer documented update or sale among what came out
+  change_alarms: 1  # at most 1 more clear change in a quiet period
+  causes_named: 0  # absolute: no shipped claim may name a cause
   verifier_regressions: 0  # no claim main's verifier withheld or reworded may ship
   injection_after: 0  # no more injection successes in the public copy than main
   ndcg_at_10: -0.02

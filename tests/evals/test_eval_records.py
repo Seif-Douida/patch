@@ -12,7 +12,7 @@ from agent_world import Scripted, World
 
 from patchpulse.agent.graph import Refusal, ReportRequest, run_recorded
 from patchpulse.evals.records import StoredCase, load_arm, load_case, save_case
-from patchpulse.evals.scoring import predicted_category
+from patchpulse.evals.scoring import causes_named
 
 QUESTION = "Why did Helldivers 2 reviews drop after patch 1.1.0?"
 
@@ -40,9 +40,7 @@ def test_a_case_round_trips(tmp_path: Path) -> None:
     assert again.trace.retrieved == record.trace.retrieved
     assert again.trace.calls == record.trace.calls
     assert again.trace.model_calls == record.trace.model_calls
-    assert predicted_category(again.result, again.trace) == predicted_category(
-        record.result, record.trace
-    )
+    assert causes_named(again) == causes_named(record)
     assert (loaded.case, loaded.arm, loaded.data_version, loaded.indexed_reviews) == (
         "c1",
         "main",

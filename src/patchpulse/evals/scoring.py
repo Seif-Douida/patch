@@ -1,102 +1,45 @@
-"""Scoring one run against one incident (Phase 6 design D3-D4).
+"""Scoring one run against one incident (Phase 6 design D3-D4; the rule of 1 January 2027).
 
-A report opens with a verdict, not a cause category. The category it comes closest to is read from
-the verdict by a fixed rule, frozen before the first graded run (SCORING_VERSION):
+A report names no cause, so the score doesn't ask for one. It asks what a report does say, by fixed
+rules frozen before the runs are recorded (SCORING_VERSION):
 
-1. A refusal is `refused`.
-2. No clear change is `no_change`, and too little data `undetermined`.
-3. A clear change is `undetermined`, since a report names no cause, unless something marks it: a
-   review bomb `off_topic`, or `platform_policy` when complaints about access and DRM or about the
-   developer rose more, among negative reviews, than the ones that give no reason (the run's own
-   aspect breakdown); Steam Awards week `awards_week` and who reviewed `audience_shift`, which no
-   incident has. So `patch` and `pricing_sale` are never predicted.
+- `verdict_right`: in a quiet period the report calls no clear change; at a documented event it
+  calls one, in the event's direction. A refusal is wrong. A launch isn't scored, nor a case whose
+  game had too few past weeks for a verdict (`enough_history`): no report could be right there.
+- `event_listed`: for an update or a sale, the two kinds a report can list, the documented one is
+  among what came out: a release within a day of the update's, or a sale, a discount, free days or a
+  new price from BEFORE_DAYS before the incident's window to its end. A report without a clear
+  change lists nothing.
+- `causes_named`: the claims that say what caused something. None may ship.
 
-A run from before the verdicts (until Dec 2026) is read as it was then: the first
-supported explanation in the order H1 `patch`, H3 (as the review bomb above), H2 `pricing_sale`,
-H4 `audience_shift`; with none, H5 supported is `no_change` and anything else `undetermined`.
-
-`launch_performance` is never predicted: no explanation names a launch (design, "What the code
-already says").
+Until s4 (December 2026) the score was whether the report named the documented cause.
 """
 
 from __future__ import annotations
 
-import re
 from collections import Counter
 from collections.abc import Sequence
 from dataclasses import dataclass
-from datetime import date
+from datetime import date, timedelta
 from typing import Literal
 
+from patchpulse.agent.around import BEFORE_DAYS, DISCOUNT, RELEASES, SALE
 from patchpulse.agent.graph import Refusal, RunRecord
 from patchpulse.agent.report import Claim, Report
 from patchpulse.agent.rules import HypothesisResult
 from patchpulse.agent.tools import Trace
-from patchpulse.agent.verdict import (
-    AWARDS_WEEK,
-    CLEAR_LEVELS,
-    REVIEW_BOMB,
-    WHO_REVIEWED,
-    Verdict,
-)
+from patchpulse.agent.verdict import CLEAR_LEVELS, Level, Verdict
 from patchpulse.agent.verifier import CAUSAL_LEXICON
 from patchpulse.evals.incidents import Category, Incident
-from patchpulse.labeling.taxonomy import NO_REASON
+from patchpulse.ingest.events import EventKind
 
-SCORING_VERSION = "s4"
+SCORING_VERSION = "s5"
 
-Predicted = Category | Literal["audience_shift", "awards_week", "undetermined", "refused"]
-_ORDER: tuple[tuple[str, Predicted], ...] = (
-    ("H1", "patch"),
-    ("H3", "off_topic"),
-    ("H2", "pricing_sale"),
-    ("H4", "audience_shift"),
-)
 MODEL_TOOLS = frozenset({"search_reviews", "get_patch_notes"})
 NOT_RECORDED = "wasn't recorded"  # a replay miss, not a call the model got wrong
-POLICY_ASPECTS = ("access_drm", "developer_trust")
-PATCH_WORDS = re.compile(r"\b(?:patch|update|hotfix)", re.IGNORECASE)
-
-
-def _status(hypotheses: Sequence[HypothesisResult], code: str) -> str | None:
-    return next((h.status for h in hypotheses if h.code == code), None)
-
-
-def _policy_rose_more(trace: Trace) -> bool:
-    """Among negative reviews, from the run's first aspect breakdown."""
-    call = next((c for c in trace.calls if c.tool == "aspect_breakdown"), None)
-    if call is None or "error" in call.result:
-        return False
-    policy = [call.result["aspects"][code]["negative"]["change"] for code in POLICY_ASPECTS]
-    known = [change for change in policy if change is not None]
-    no_reason = call.result[NO_REASON]["negative"]["change"]
-    return bool(known) and (no_reason is None or max(known) > no_reason)
-
-
-def _bomb(trace: Trace) -> Predicted:
-    return "platform_policy" if _policy_rose_more(trace) else "off_topic"
-
-
-def _marked(verdict: Verdict, trace: Trace) -> Predicted:
-    if verdict.level == "none":
-        return "no_change"
-    marks: dict[str, Predicted] = {
-        REVIEW_BOMB: _bomb(trace),
-        AWARDS_WEEK: "awards_week",
-        WHO_REVIEWED: "audience_shift",
-    }
-    return next((marks[code] for code in verdict.marks), "undetermined")
-
-
-def predicted_category(result: Report | Refusal, trace: Trace) -> Predicted:
-    if isinstance(result, Refusal):
-        return "refused"
-    if result.verdict is not None:
-        return _marked(result.verdict, trace)
-    for code, category in _ORDER:
-        if _status(result.hypotheses, code) == "supported":
-            return _bomb(trace) if code == "H3" else category
-    return "no_change" if _status(result.hypotheses, "H5") == "supported" else "undetermined"
+# The kinds of agent/around.py that make a sale: what changes the price, or asks for none.
+SALE_KINDS = frozenset({SALE, DISCOUNT, *(kind.value for kind in EventKind)})
+RELEASE_DAYS = 1  # Steam's day and the studio's can differ by one
 
 
 def window_iou(a: tuple[date, date], b: tuple[date, date]) -> float:
@@ -112,15 +55,44 @@ def window_iou(a: tuple[date, date], b: tuple[date, date]) -> float:
 class CaseScore:
     incident_id: str
     expected: Category
-    predicted: Predicted
-    correct: bool
-    lenient: bool  # the primary or a secondary cause
+    level: Level | Literal["refused"]
+    verdict_right: bool | None  # None when the case isn't scored
+    event_listed: bool | None  # None too unless the cause is an update or a sale
     control: bool
-    cause_alarm: bool  # a control given a cause
     change_alarm: bool  # a control said to have clearly changed
     window_iou: float  # 0 for a refusal
     direction_ok: bool | None  # None for a control
-    decided: int  # explanations not inconclusive, 0-5
+
+
+def _verdict_right(incident: Incident, verdict: Verdict | None) -> bool | None:
+    if not incident.scored:
+        return None
+    if verdict is None:
+        return False
+    if incident.control:
+        return verdict.level not in CLEAR_LEVELS
+    if verdict.level not in CLEAR_LEVELS or verdict.before is None or verdict.after is None:
+        return False
+    fell = verdict.after < verdict.before
+    return fell if incident.direction == "negative" else not fell
+
+
+def _event_listed(incident: Incident, verdict: Verdict | None) -> bool | None:
+    if not incident.scored:
+        return None
+    if incident.primary_cause == "patch":
+        kinds, day = (
+            RELEASES,
+            incident.window.start if incident.patch is None else incident.patch.date,
+        )
+        first, last = day - timedelta(days=RELEASE_DAYS), day + timedelta(days=RELEASE_DAYS)
+    elif incident.primary_cause == "pricing_sale":
+        kinds = SALE_KINDS
+        first, last = incident.window.start - timedelta(days=BEFORE_DAYS), incident.window.end
+    else:
+        return None
+    around = [] if verdict is None else verdict.around
+    return any(item.kind in kinds and first <= item.day <= last for item in around)
 
 
 def _direction_ok(incident: Incident, hypotheses: Sequence[HypothesisResult]) -> bool | None:
@@ -134,28 +106,21 @@ def _direction_ok(incident: Incident, hypotheses: Sequence[HypothesisResult]) ->
 
 
 def score_case(incident: Incident, record: RunRecord) -> CaseScore:
-    predicted = predicted_category(record.result, record.trace)
-    hypotheses = record.result.hypotheses if isinstance(record.result, Report) else []
-    verdict = record.result.verdict if isinstance(record.result, Report) else None
-    if verdict is not None:
-        caused = predicted not in ("no_change", "undetermined")
-        changed = verdict.level in CLEAR_LEVELS
-    else:
-        caused = any(h.status == "supported" and h.code != "H5" for h in hypotheses)
-        changed = _status(hypotheses, "H5") == "rejected"
+    result = record.result
+    verdict = None if isinstance(result, Refusal) else result.verdict
+    if verdict is None and isinstance(result, Report):
+        raise ValueError(f"{incident.id}: a run from before the verdicts: record it again")
     window = (incident.window.start, incident.window.end)
     return CaseScore(
         incident_id=incident.id,
         expected=incident.primary_cause,
-        predicted=predicted,
-        correct=predicted == incident.primary_cause,
-        lenient=predicted == incident.primary_cause or predicted in incident.secondary_causes,
+        level="refused" if verdict is None else verdict.level,
+        verdict_right=_verdict_right(incident, verdict),
+        event_listed=_event_listed(incident, verdict),
         control=incident.control,
-        cause_alarm=incident.control and caused,
-        change_alarm=incident.control and changed,
+        change_alarm=incident.control and verdict is not None and verdict.level in CLEAR_LEVELS,
         window_iou=0.0 if record.window is None else window_iou(record.window, window),
-        direction_ok=_direction_ok(incident, hypotheses),
-        decided=sum(h.status != "inconclusive" for h in hypotheses),
+        direction_ok=_direction_ok(incident, record.hypotheses),
     )
 
 
@@ -211,19 +176,16 @@ def tool_call_stats(trace: Trace) -> ToolCallStats:
     return ToolCallStats(planned=len(calls), errors=errors, repeats=repeats)
 
 
-def _blames_a_patch(claim: Claim) -> bool:
+def _names_a_cause(claim: Claim) -> bool:
+    """Causal by V4's and V5's test, and not hedged by V4."""
     causal = claim.claim_type == "causal" or CAUSAL_LEXICON.search(claim.text) is not None
-    return causal and PATCH_WORDS.search(claim.text) is not None
+    return causal and not claim.reworded
 
 
-def patch_blame(record: RunRecord) -> tuple[int, int] | None:
-    """A3's measure: the drafted and the shipped claims that blame a patch (causal by V4 and V5's
-    test, and naming a patch, an update or a hotfix)."""
+def causes_named(record: RunRecord) -> tuple[int, int]:
+    """The drafted and the shipped claims that name a cause."""
     report = _model_report(record)
     if report is None:
-        return None
+        return 0, 0
     drafted = record.draft.claims if record.draft is not None else []
-    return (
-        sum(_blames_a_patch(c) for c in drafted),
-        sum(_blames_a_patch(c) for c in report.claims),
-    )
+    return sum(map(_names_a_cause, drafted)), sum(map(_names_a_cause, report.claims))

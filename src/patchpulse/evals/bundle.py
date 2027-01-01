@@ -43,7 +43,7 @@ from cryptography.exceptions import InvalidTag
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
 from patchpulse.agent.prompts import PROMPT_VERSION
-from patchpulse.evals.judge import RUBRIC_PATH, rubric_version
+from patchpulse.evals.decision_judge import DECISION_RUBRIC_PATH, decision_rubric_version
 from patchpulse.evals.scoring import SCORING_VERSION
 
 MAGIC = b"PPEVAL1"
@@ -155,7 +155,7 @@ def build_bundle(
         "data_sha256": _sha256(files["data.json.gz"]),
         "scoring_version": SCORING_VERSION,
         "prompt_version": PROMPT_VERSION,
-        "rubric_version": rubric_version() if RUBRIC_PATH.is_file() else None,
+        "rubric_version": decision_rubric_version() if DECISION_RUBRIC_PATH.is_file() else None,
         "frozen": sources.frozen,
         "commit": sources.commit,
         "created": created.isoformat(timespec="seconds"),

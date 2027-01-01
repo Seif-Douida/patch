@@ -20,8 +20,8 @@ from patchpulse.evals.incidents import Incident
 from patchpulse.evals.records import StoredCase
 from patchpulse.evals.scoring import (
     CaseScore,
+    causes_named,
     claim_stats,
-    patch_blame,
     score_case,
     tool_call_stats,
 )
@@ -92,20 +92,22 @@ def golden_metrics(
     """The golden-set metrics (design D4) of one arm's stored runs."""
     runs = [(i, stored[i.id].record()) for i in incidents if i.id in stored]
     scores = [score_case(i, r) for i, r in runs]
+    judged = [(s, s.verdict_right) for s in scores if s.verdict_right is not None]
+    listed = [s.event_listed for s in scores if s.event_listed is not None]
     out: dict[str, Estimate] = {
-        "root_cause_accuracy": rate([s.correct for s in scores]),
-        "root_cause_correct": count(sum(s.correct for s in scores), len(scores)),
-        "lenient_accuracy": rate([s.lenient for s in scores]),
-        "refusals": count(sum(s.predicted == "refused" for s in scores), len(scores)),
+        "verdict_accuracy": rate([right for _, right in judged]),
+        "verdicts_right": count(sum(right for _, right in judged), len(judged)),
+        "event_accuracy": rate([right for s, right in judged if not s.control]),
+        "listed_rate": rate(listed),
+        "events_listed": count(sum(listed), len(listed)),
+        "refusals": count(sum(s.level == "refused" for s in scores), len(scores)),
     }
     controls = [s for s in scores if s.control]
-    out["cause_alarm_rate"] = rate([s.cause_alarm for s in controls])
-    out["cause_alarms"] = count(sum(s.cause_alarm for s in controls), len(controls))
     out["change_alarm_rate"] = rate([s.change_alarm for s in controls])
+    out["change_alarms"] = count(sum(s.change_alarm for s in controls), len(controls))
     out["window_iou"] = mean([s.window_iou for s in scores])
     out["window_hit_rate"] = rate([s.window_iou >= 0.5 for s in scores])
     out["direction_accuracy"] = rate([s.direction_ok for s in scores if s.direction_ok is not None])
-    out["decided_share"] = mean([s.decided / 5 for s in scores])
 
     stats = [st for st in (claim_stats(r) for _, r in runs) if st is not None]
     drafted = [st.drafted for st in stats]
@@ -130,24 +132,25 @@ def golden_metrics(
     out["tokens_out"] = mean([sum(u.output_tokens for u in rep.usage) for rep in reports])
     out["model_calls"] = mean([len(rep.usage) for rep in reports])
 
-    blames = [b for b in (patch_blame(r) for i, r in runs if i.primary_cause != "patch") if b]
-    out["patch_blame_before"] = rate([before > 0 for before, _ in blames])
-    out["patch_blame_after"] = rate([after > 0 for _, after in blames])
+    causes = [causes_named(r) for _, r in runs]
+    out["cause_drafted_rate"] = rate([drafts > 0 for drafts, _ in causes])
+    out["causes_named"] = count(sum(shipped for _, shipped in causes), len(runs))
     return out
 
 
 def per_category(scores: Sequence[CaseScore]) -> dict[str, tuple[int, int]]:
-    """Correct and total cases per expected category."""
+    """Right verdicts and scored cases per documented cause, of those that are scored."""
     tally: dict[str, list[int]] = defaultdict(lambda: [0, 0])
     for s in scores:
-        tally[s.expected][0] += int(s.correct)
-        tally[s.expected][1] += 1
+        if s.verdict_right is not None:
+            tally[s.expected][0] += int(s.verdict_right)
+            tally[s.expected][1] += 1
     return {category: (c, n) for category, (c, n) in sorted(tally.items())}
 
 
-def confusion(scores: Sequence[CaseScore]) -> dict[str, int]:
-    """Cases per `expected -> predicted` pair."""
-    pairs = Counter(f"{s.expected} -> {s.predicted}" for s in scores)
+def levels(scores: Sequence[CaseScore]) -> dict[str, int]:
+    """Cases per `documented cause -> verdict's level` pair."""
+    pairs = Counter(f"{s.expected} -> {s.level}" for s in scores)
     return dict(sorted(pairs.items()))
 
 

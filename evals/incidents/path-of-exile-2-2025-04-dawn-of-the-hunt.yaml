@@ -1,0 +1,34 @@
+id: path-of-exile-2-2025-04-dawn-of-the-hunt
+game: "Path of Exile 2"
+appid: 2694490
+window:
+  start: 2025-04-04
+  end: 2025-04-10
+question: "What did players think of Path of Exile 2's Dawn of the Hunt update?"
+primary_cause: patch
+secondary_causes: []
+direction: negative
+patch:
+  date: 2025-04-04
+  name: "Dawn of the Hunt"
+key_facts:
+  - "Dawn of the Hunt, released on 4 April 2025, added the Huntress class and reworked skills and classes."
+  - "Steam reviews turned negative within days, over strong monsters, slow progression, long boss fights and weak player damage."
+  - "On 7 April the studio wrote that many people found gameplay too slow, and set out the changes it was making."
+acceptable_evidence:
+  - "the studio's posts of 7 to 10 April 2025 on the changes it was making"
+  - "negative reviews about balance and difficulty rising from the update day"
+  - "the positive share falling from the high 70s to the 40s on far more reviews than usual"
+sources:
+  - url: https://steamcommunity.com/games/2694490/announcements/detail/521961674873242447
+    published: 2025-04-07
+    shows: "the studio on the reports of slow gameplay, and the changes made and planned"
+  - url: https://www.notebookcheck.net/Recent-Path-of-Exile-2-reviews-on-Steam-criticize-Dawn-of-the-Hunt-update.994057.0.html
+    published: 2025-04-06
+    shows: "the release on 4 April, the recent Steam rating down to Mixed, and what players complained about"
+  - url: https://www.pcgamer.com/games/strategy/path-of-exile-2s-nerf-happy-update-has-the-playerbase-revolting-review-bombing-their-baby-and-scorning-the-developers-promises-like-reading-a-blizzard-post-on-fixing-diablo-4
+    published: 2025-04-07
+    shows: "players review-bombing the game over the update's nerfs"
+confidence: high
+researched: 2027-01-01
+notes: "Our list holds the update under the title of its Twitch Drops post, dated by the build of 4 April. Picked as the game's most reported event, after our verdicts for the game were already on the site. Our counts: 13,482 reviews at 47.8% in the window vs 3,652 at 77.0% in the 28 days before; no sale."

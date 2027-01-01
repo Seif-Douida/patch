@@ -10,11 +10,8 @@ from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import Any
 
-import httpx2
-import pytest
 from eval_fixtures import aspects_call, claim, hypotheses
 from eval_fixtures import report as make_report
-from pydantic import SecretStr
 
 from patchpulse.agent.graph import RunRecord
 from patchpulse.agent.llm_cache import ReplayCache
@@ -22,7 +19,6 @@ from patchpulse.agent.report import Claim, EvidenceRef, WithheldClaim
 from patchpulse.agent.router import ModelRouter
 from patchpulse.agent.search import SNIPPET_CHARS
 from patchpulse.agent.tools import ToolCall, Trace
-from patchpulse.config import LabSettings
 from patchpulse.evals.judge import (
     JUDGE_SCHEMA,
     RUBRIC_PATH,
@@ -30,14 +26,10 @@ from patchpulse.evals.judge import (
     judge,
     judge_items,
     judge_metrics,
-    make_judge_router,
     rubric_version,
 )
 from patchpulse.evals.records import StoredCase
-from patchpulse.labeling.gemini import GeminiClient
 from patchpulse.labeling.llm import LLMResponse
-from patchpulse.labeling.openai_compat import OpenAICompatClient
-from patchpulse.labeling.teachers import load_model_config
 
 REPO = Path(__file__).resolve().parents[2]
 LONG = "the servers keep dropping me mid match " * 40  # over SNIPPET_CHARS
@@ -249,40 +241,3 @@ def test_judge_metrics_count_shipped_items_per_kind() -> None:
     assert metrics["citation_support"].value == 0.5
     assert metrics["citation_support"].n == 1
     assert metrics["figure_faithfulness"].value == 1.0
-
-
-def test_the_judge_router_tries_the_server_then_google(tmp_path: Path) -> None:
-    settings = LabSettings(
-        data_dir=tmp_path,
-        llm_server_url="http://judge.invalid/v1",
-        llm_server_key=SecretStr("server-key"),
-        gemini_api_key=SecretStr("gemini-key"),
-    )
-    cache = ReplayCache(tmp_path / "a.sqlite", "fill")
-    models = load_model_config(REPO / "config" / "models.yaml")
-
-    with httpx2.Client() as http:
-        built = make_judge_router(models, settings, http, cache, clock=now)
-
-    assert built.chain == ["selfhosted-gemma-4-31b", "gemma-4-31b"]
-    assert isinstance(built.clients["selfhosted-gemma-4-31b"], OpenAICompatClient)
-    assert isinstance(built.clients["gemma-4-31b"], GeminiClient)
-
-
-def test_the_judge_router_skips_a_model_without_its_settings(
-    tmp_path: Path, caplog: pytest.LogCaptureFixture
-) -> None:
-    settings = LabSettings(data_dir=tmp_path, gemini_api_key=SecretStr("gemini-key"),
-                           llm_server_url=None, llm_server_key=None)  # fmt: skip
-    cache = ReplayCache(tmp_path / "a.sqlite", "fill")
-    models = load_model_config(REPO / "config" / "models.yaml")
-    nothing = LabSettings(data_dir=tmp_path, gemini_api_key=None, llm_server_url=None,
-                          llm_server_key=None)  # fmt: skip
-
-    with httpx2.Client() as http:
-        built = make_judge_router(models, settings, http, cache, clock=now)
-        with pytest.raises(ValueError, match="PP_GEMINI_API_KEY"):
-            make_judge_router(models, nothing, http, cache, clock=now)
-
-    assert built.chain == ["gemma-4-31b"]
-    assert "PP_LLM_SERVER_URL" in caplog.text

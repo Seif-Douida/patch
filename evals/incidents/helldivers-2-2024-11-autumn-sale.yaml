@@ -8,6 +8,7 @@ question: "Why did Helldivers 2's reviews get so much more positive at the end o
 primary_cause: pricing_sale
 secondary_causes: []
 direction: positive
+enough_history: false  # 5 past weeks, and a verdict needs 9
 key_facts:
   - "Steam's Autumn Sale ran from 27 November to 4 December 2024, and the Steam Awards nominations opened with it."
   - "Helldivers 2 was 30% off for Black Friday, its lowest price yet."

@@ -50,6 +50,9 @@ class Incident(_Strict):
     primary_cause: Category
     secondary_causes: list[Category]
     direction: Direction
+    # False when the game had too few past weeks for a verdict (MIN_PLACEBOS, causal/placebos.py):
+    # any report says "Not enough data to tell", so the case isn't scored. A test counts them.
+    enough_history: bool = True
     patch: PatchRef | None = None
     key_facts: list[str] = Field(min_length=1)
     acceptable_evidence: list[str] = Field(min_length=1)
@@ -63,6 +66,11 @@ class Incident(_Strict):
         if self.window.end < self.window.start:
             raise ValueError("the window ends before it starts")
         return self
+
+    @property
+    def scored(self) -> bool:
+        """Whether a report could get the verdict right: the game had a past to compare with."""
+        return self.primary_cause != "launch_performance" and self.enough_history
 
     @property
     def control(self) -> bool:

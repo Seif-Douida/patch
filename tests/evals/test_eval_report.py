@@ -10,8 +10,7 @@ from pathlib import Path
 
 import mlflow
 import pytest
-from eval_fixtures import WINDOW, aspects_call, claim, hypotheses, incident
-from eval_fixtures import report as make_report
+from eval_fixtures import WINDOW, aspects_call, claim, incident, told
 
 from patchpulse.agent.graph import RunRecord
 from patchpulse.agent.report import Draft, WithheldClaim
@@ -47,7 +46,7 @@ def texty_case(case: str, arm: str = "main") -> StoredCase:
     """A run whose every free text carries the sentinel."""
     shipped = (claim("c1", f"{SENTINEL} claim").model_copy(update={"review_ids": [101]}),)
     withheld = (WithheldClaim(claim=claim("c2", f"{SENTINEL} withheld"), rule="V7"),)
-    result = make_report(hypotheses(("H1",)), claims=shipped, withheld=withheld)
+    result = told("clear", claims=shipped, withheld=withheld)
     result = result.model_copy(update={"summary": f"{SENTINEL} summary"})
     trace = Trace(calls=[aspects_call(1.0, 2.0)], retrieved={101: f"{SENTINEL} review"})
     draft = Draft(findings=[], claims=[*shipped, withheld[0].claim])
@@ -82,9 +81,10 @@ def test_reports_carry_no_text() -> None:
 def test_the_report_states_the_interval_caveat_and_scoring_version() -> None:
     markdown = render_report(results())  # type: ignore[arg-type]
 
-    assert "17 points" in markdown
+    assert "With 2 incidents the intervals are wide" in markdown
     assert f"scoring {SCORING_VERSION}" in markdown
-    assert "5 of 5 by construction" in markdown
+    assert "| p0 | patch | clear | yes | no | 0 |" in markdown
+    assert "verdicts right 2 of 2, events listed 0 of 2, change alarms 0 of 0" in markdown
     assert "No indexed reviews in the scoped window: p0, p1" in markdown
     assert "reports/causal/benchmark.md" in markdown
     assert "| Cited reviews supporting their claim (judge) | 0.0% |" in markdown
@@ -121,7 +121,7 @@ def test_log_eval_run_logs_metrics_and_the_report(
     assert json.loads(document.read_text(encoding="utf-8"))["info"]["data_version"] == 60
     assert logged.data.params["data_version"] == "60"
     assert logged.data.params["scoring_version"] == SCORING_VERSION
-    assert logged.data.metrics["root_cause_accuracy"] == 1.0
+    assert logged.data.metrics["verdict_accuracy"] == 1.0
     artifacts = [a.path for a in mlflow.MlflowClient().list_artifacts(run_id)]
     assert artifacts == ["2026-11-15.md"]
 

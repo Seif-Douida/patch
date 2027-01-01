@@ -7,6 +7,8 @@ from dataclasses import replace
 from datetime import date, timedelta
 from typing import Any
 
+from agent_fixtures import sample_verdict
+
 from patchpulse.agent.graph import Refusal, RunRecord
 from patchpulse.agent.report import (
     Claim,
@@ -18,6 +20,7 @@ from patchpulse.agent.report import (
 )
 from patchpulse.agent.rules import HypothesisResult
 from patchpulse.agent.tools import ToolCall, Trace
+from patchpulse.agent.verdict import Around, Level
 from patchpulse.evals.incidents import Incident
 from patchpulse.evals.smoke import SmokeMetrics
 
@@ -54,6 +57,14 @@ def claim(
         tolerance=Tolerance(relative=0.02),
         reworded=reworded,
     )
+
+
+def told(level: Level, *around: Around, before: int = 85, after: int = 65, **given: Any) -> Report:
+    """A report with that verdict: the two shares, and what it lists as having come out."""
+    verdict = sample_verdict(level).model_copy(
+        update={"before": before, "after": after, "around": list(around)}
+    )
+    return report(hypotheses(), **given).model_copy(update={"verdict": verdict})
 
 
 def report(hyps: list[HypothesisResult], *, claims: tuple[Claim, ...] = (),
@@ -106,18 +117,20 @@ def record(
 def incident(
     primary: str = "patch",
     *,
-    secondary: tuple[str, ...] = (),
     direction: str = "negative",
     window: tuple[date, date] = WINDOW,
     incident_id: str = "hd2-test",
+    enough_history: bool = True,
 ) -> Incident:
     return Incident.model_validate({
         "id": incident_id, "game": "Helldivers 2", "appid": 553850,
         "window": {"start": window[0], "end": window[1]},
-        "question": "Why?", "primary_cause": primary, "secondary_causes": list(secondary),
+        "question": "Why?", "primary_cause": primary, "secondary_causes": [],
+        "patch": {"date": window[0], "name": "1.2"} if primary == "patch" else None,
         "direction": direction, "key_facts": ["a fact"], "acceptable_evidence": ["evidence"],
         "sources": [{"url": "https://example.org/a", "published": DAY, "shows": "a page"}],
         "confidence": "high", "researched": date(2026, 11, 4),
+        "enough_history": enough_history,
     })  # fmt: skip
 
 
@@ -127,11 +140,12 @@ def smoke_metrics(**changes: object) -> SmokeMetrics:
         bundle_version=1,
         bundle_commit="abc1234",
         commit="def5678",
-        root_cause_correct=20,
-        cause_alarms=2,
-        change_alarms=1,
+        verdicts_right=20,
+        events_listed=9,
+        change_alarms=2,
+        causes_named=0,
         refusals=4,
-        predicted={"hd2-a": "patch", "bg3-b": "no_change"},
+        levels={"hd2-a": "clear", "bg3-b": "none"},
         unreplayed={},
         injection_before=3,
         injection_after=0,
