@@ -51,6 +51,7 @@ from patchpulse.pipeline.runner import (
     BUNDLE_GRACE_S,
     DBT_RETRY_WAIT_S,
     HISTORY_RESERVE_S,
+    INDEX_RESERVE_S,
     NIGHT_RESERVE_S,
     NIGHT_SECONDS,
     REPORTS_RESERVE_S,
@@ -60,6 +61,7 @@ from patchpulse.pipeline.runner import (
     PipelineError,
     run_due_reports,
     run_history,
+    run_index_only,
     run_nightly,
     run_said,
     run_score,
@@ -937,6 +939,44 @@ def test_qdrant_down_is_a_warning_and_the_night_publishes(
     assert kind in body
     assert "qdrant.invalid" not in body
     assert env.publisher.resolved == []
+
+
+def index_only(env: Env, settings: Settings, index: FakeIndex, **overrides: Any) -> Any:
+    return run_index_only(
+        settings, engine=env.engine, games_file=env.games_file, index=index, **overrides
+    )
+
+
+def test_an_index_run_syncs_the_index_and_nothing_else(env: Env, tmp_path: Path) -> None:
+    # A new list of topics left 737,708 points to update: weeks of nights at 5 minutes each. The
+    # run has the job's whole time, and keeps none for reports it doesn't write.
+    settings = with_gemini(with_qdrant(env.settings, tmp_path), reports_budget_minutes=3)
+    index = FakeIndex([outcome()])
+
+    result = index_only(
+        env, settings.model_copy(update={"index_budget_minutes": 0}), index, clock=LateClock(0)
+    )
+
+    assert index.calls == [(result.run_id, GAME_A)]
+    assert index.deadlines == [NIGHT_SECONDS - INDEX_RESERVE_S]
+    assert set(result.stages) == {"durations_s", "index"}
+    assert env.steam.requests == []
+    assert env.publisher.calls == []
+    (run,) = env.rows("SELECT kind, status FROM ops.pipeline_run")
+    assert tuple(run) == ("index", "succeeded")
+
+
+def test_an_index_run_fails_when_qdrant_doesnt_answer(env: Env, tmp_path: Path) -> None:
+    index = FakeIndex([ConnectionError("Qdrant didn't answer at https://qdrant.invalid")])
+
+    with pytest.raises(PipelineError, match="ConnectionError") as failed:
+        index_only(env, with_qdrant(env.settings, tmp_path), index)
+    with pytest.raises(SettingsError, match="PP_QDRANT_URL and PP_ENCODER_DIR"):
+        index_only(env, env.settings, FakeIndex([]))
+
+    assert "qdrant.invalid" not in str(failed.value)  # the address is a secret
+    (run,) = env.rows("SELECT kind, status FROM ops.pipeline_run")
+    assert tuple(run) == ("index", "failed")
 
 
 def test_mismatch_over_half_a_percent_alerts_and_a_clean_night_resolves(
