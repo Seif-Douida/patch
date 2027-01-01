@@ -270,7 +270,15 @@ def test_rounding_never_turns_some_into_none_or_all(written: str, shown: str) ->
     [
         ("New players made up 19% of all reviewers in the window.",
          "New players made up 19% of all reviewers."),
-        ("During the window, crashes led.", "During the window, crashes led."),  # not a tail
+        ("During the window, crashes led.", "During the period, crashes led."),
+        ("Updates reached 16% of negative reviews in the window after the patch.",
+         "Updates reached 16% of negative reviews in the period after the patch."),
+        ("Positive reviews reached 94% across the total window.",
+         "Positive reviews reached 94% across the total period."),
+        ("Sale days occurred on 4 days of the window.",
+         "Sale days occurred on 4 days of the period."),
+        ("The size of the window can't be changed.", "The size of the window can't be changed."),
+        ("It crashes in the window mode.", "It crashes in the window mode."),
         ("Players crash when they resize in the windowed mode.",
          "Players crash when they resize in the windowed mode."),
     ],
@@ -290,6 +298,17 @@ def test_our_word_for_the_days_isnt_shown(written: str, shown: str) -> None:
         # Another change than the one between the two ends stays.
         ("Bugs rose by 5.20 points while crashes went from 3.10% to 9.40%.",
          "Bugs rose by 5 points while crashes went from 3% to 9%."),
+        ("Trust rose from 10.53% to 22.34% of negative reviews, changing by 11.81 points.",
+         "Trust rose from 11% to 22% of negative reviews."),
+        # Stored before this rule, so already rounded.
+        ("Trust rose from 11% to 22% of negative reviews, changing by 12 points.",
+         "Trust rose from 11% to 22% of negative reviews."),
+        ("Content rose from 19% to 41%, a change of 23 points, among negative reviews.",
+         "Content rose from 19% to 41%, among negative reviews."),
+        ("Bugs rose from 3% to 9%, a change of 5 points for lag.",
+         "Bugs rose from 3% to 9%, a change of 5 points for lag."),
+        ("Bugs rose from 3% to 9%, changing by 20 points.",
+         "Bugs rose from 3% to 9%, changing by 20 points."),
     ],
 )  # fmt: skip
 def test_a_change_isnt_shown_beside_its_two_ends(written: str, shown: str) -> None:
@@ -308,6 +327,47 @@ def test_a_change_isnt_shown_beside_its_two_ends(written: str, shown: str) -> No
 )  # fmt: skip
 def test_two_ends_that_differ_never_read_the_same(written: str, shown: str) -> None:
     assert plain_figures(written) == shown
+
+
+@pytest.mark.parametrize(
+    ("written", "shown"),
+    [
+        ("Bugs changed by -1.21 points among negative reviews.",
+         "Bugs fell by 1 point among negative reviews."),
+        ("New players changed by -0.6 points.", "New players fell by 0.6 points."),
+        ("Bugs changed by 2.10 points.", "Bugs changed by 2 points."),
+    ],
+)  # fmt: skip
+def test_a_change_below_zero_reads_as_a_fall(written: str, shown: str) -> None:
+    assert plain_figures(written) == shown
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Bugs rose in negative reviews, moving from 37% to 56%.",
+        "Bugs rose by 5 points while crashes went from 3% to 9%.",
+        "Graphics rose from 6.7% to 7.3% of positive reviews.",
+        "It went from 6.71 to 6.74 points.",
+        "99.7% were positive.",
+        "It moved by 0.4 points.",
+        "0.04% mention it.",
+    ],
+)
+def test_a_sentence_already_plain_stays_as_it_is(text: str) -> None:
+    """Stored sentences are made plain again when they are shown."""
+    assert plain_figures(text) == text
+
+
+def test_the_public_copy_makes_a_stored_sentence_plain() -> None:
+    stored = report(
+        [claim("c1", text="Bugs rose from 19% to 41% of reviews, changing by 23 points.")]
+    )
+
+    shown = public_copy(stored)["claims"][0]
+
+    assert shown["text"] == "Bugs rose from 19% to 41% of reviews."
+    assert shown["value"] == 19.0
 
 
 @pytest.mark.parametrize(
