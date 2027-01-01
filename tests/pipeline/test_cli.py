@@ -41,6 +41,7 @@ def test_help_lists_the_commands(capsys: pytest.CaptureFixture[str]) -> None:
         "nightly",
         "history",
         "score",
+        "index",
         "reports",
         "said",
         "create-local-db",
@@ -163,7 +164,7 @@ def test_missing_settings_exit_with_a_clear_message(
             monkeypatch.delenv(name)
     monkeypatch.chdir(tmp_path)  # no .env here
 
-    for command in ("nightly", "history", "score", "reports", "said"):
+    for command in ("nightly", "history", "score", "index", "reports", "said"):
         assert main([command]) == 2
         assert "PP_DB_HOST" in capsys.readouterr().err
 

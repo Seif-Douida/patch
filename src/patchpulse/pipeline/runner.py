@@ -72,9 +72,10 @@ Raw data is committed page by page, so what was fetched is kept even when a late
 `run_history` is the nightly's step 5 alone, for a new game's history: started by hand, back to
 back, between two nights. It spends the job's whole time on Steam and changes nothing on the site.
 `run_score` is step 6 alone, in the same way: a new model scores the whole history in a few runs
-instead of a week of nights. `run_due_reports` is steps 10 and 11 alone: a new kind of report makes
-every one due, and a night writes about 25. `run_said` is step 12 alone, for the first sections of
-the falls already on the site: a night has room for one or two.
+instead of a week of nights. `run_index_only` is step 9 alone, for what follows: each review scored
+again is a change to the search index. `run_due_reports` is steps 10 and 11 alone: a new kind of
+report makes every one due, and a night writes about 25. `run_said` is step 12 alone, for the first
+sections of the falls already on the site: a night has room for one or two.
 """
 
 from __future__ import annotations
@@ -169,6 +170,7 @@ HISTORY_RESERVE_S = 240
 REPORTS_RESERVE_S = 240  # the same, and the last report
 SCORE_RESERVE_S = 240  # the same, and the last page of scores
 SAID_RESERVE_S = 240
+INDEX_RESERVE_S = 360  # the same, and its last batch and reconciliation (up to ~110 s)
 # dbt meeting a transient Azure SQL error (one a failover or a resume can give) runs once more
 # after this pause; its adapter retries a failed connection only seconds apart, and not at all
 # when mssql-python calls 40613 a ProgrammingError, as it does.
@@ -564,6 +566,38 @@ def run_score(
     if error or unrecorded:
         raise PipelineError(f"score run {run_id} failed: {error or unrecorded}")
     log.info("score run %d succeeded: %d left", run_id, run.stages["score"]["remaining"])
+    return RunResult(run_id, "succeeded", run.stages)
+
+
+def run_index_only(
+    settings: Settings,
+    *,
+    engine: Engine,
+    games_file: Path = GAMES_FILE,
+    clock: Callable[[], float] = time.monotonic,
+    index: IndexStage | None = None,
+) -> RunResult:
+    """Bring the search index up to date with core.review_index until the job's time runs out or
+    nothing is left. Nothing else changes, and its alerts stay the nightly's to open and close.
+    Don't start one that a night would overlap: both would write the same points."""
+    if not settings.qdrant_url or settings.encoder_dir is None:
+        raise SettingsError("the index needs PP_QDRANT_URL and PP_ENCODER_DIR")
+    games = load_games(games_file)
+    health = next((game for game in games if game.tracked), games[0]).appid
+    with engine.begin() as connection:
+        run_id = start_run(connection, kind="index", image_version=os.environ.get("APP_VERSION"))
+    run = _Run(engine, run_id, "", night_end=clock() + NIGHT_SECONDS - INDEX_RESERVE_S)
+    log.info("index run %d started", run_id)
+    whole_run = settings.model_copy(
+        update={"index_budget_minutes": NIGHT_SECONDS // 60, "reports_budget_minutes": 0}
+    )
+    with run.stage("index"):
+        run.stages["index"] = _index(run, whole_run, NoPublisher(), index, health, clock)
+    error = run.stages["index"].get("skipped")
+    unrecorded = _finish(run, "failed" if error else "succeeded", error)
+    if error or unrecorded:
+        raise PipelineError(f"index run {run_id} failed: {error or unrecorded}")
+    log.info("index run %d succeeded: %d left", run_id, run.stages["index"]["remaining"])
     return RunResult(run_id, "succeeded", run.stages)
 
 
