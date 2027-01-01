@@ -8,6 +8,7 @@ question: "What happened to Baldur's Gate 3's Steam reviews in mid-December 2024
 primary_cause: off_topic
 secondary_causes: []
 direction: negative
+enough_history: false  # 8 past weeks, and a verdict needs 9
 key_facts:
   - "At The Game Awards on 12 December 2024, Astro Bot won Game of the Year over Black Myth: Wukong."
   - "Larian's Swen Vincke, whose Baldur's Gate 3 won the year before, presented the award with a speech some Wukong fans took as a dig."

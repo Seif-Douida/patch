@@ -7,7 +7,7 @@ from pathlib import Path
 import pytest
 
 from patchpulse.config import LabSettings, SettingsError
-from patchpulse.labeling.google_keys import decision_clients, google_keys
+from patchpulse.labeling.google_keys import decision_clients, google_keys, one_key
 from patchpulse.labeling.teachers import ModelConfig, load_model_config
 
 NAMES = ("PP_GEMINI_API_KEY", *(f"KEY_PROJECT{n}" for n in range(1, 5)))
@@ -42,6 +42,19 @@ def test_no_key_of_the_projects_own_is_an_error(
     monkeypatch.chdir(tmp_path)
     with pytest.raises(SettingsError, match="PP_GEMINI_API_KEY"):
         google_keys(LabSettings())
+
+
+def test_one_key_comes_with_its_own_day_count(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    found = settings(monkeypatch, tmp_path, "main", "one", "", "main")
+
+    assert one_key(found, 0) == ("gemini_usage.json", "main")
+    assert one_key(found, 1) == ("gemini_usage_project1.json", "one")
+    # The project's own key under a second name: the same Google project, so the same day.
+    assert one_key(found, 3) == ("gemini_usage.json", "main")
+    with pytest.raises(SettingsError, match="KEY_PROJECT2"):
+        one_key(found, 2)
 
 
 @pytest.mark.parametrize("keys", [1, 3, 5])

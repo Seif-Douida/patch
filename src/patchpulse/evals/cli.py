@@ -6,8 +6,11 @@
   default) answers what the cache holds and asks Gemini for the rest; `replay` asks nothing.
   The injection arm plants each payload in a host incident's run (the main arm's runs pick the
   hosts) and prints how many runs were exposed.
-- `judge --arms main,a2,a4`: judge the stored runs' citations and figures (design D5). Seif
-  runs it: Claude never sends review text to the self-hosted server (ADR-020).
+  `--key N` (also on `judge`) asks with one of Seif's extra Google keys, so that a long recording
+  doesn't use up the day of the key the nights share.
+- `judge --arms main,a2,a4`: judge the stored runs' citations and figures (design D5) with the
+  nightly judge, Gemini Decision 1 (ADR-025). Seif runs it: it sends claims and review excerpts
+  to Google's free tier.
 - `decision-judge [--check]`: ADR-025's judge test: Gemini Decision 1 answers the items Seif
   labelled, scored against Gemma's cached verdicts (reports/evals/decision-judge.md). Seif runs
   it: it sends claims and review excerpts to Google's free tier. `--check` asks nothing.
@@ -61,7 +64,7 @@ from patchpulse.agent.router import ModelRouter, make_agent_clients, next_pacifi
 from patchpulse.agent.search import ReviewSearch, open_pinned_search
 from patchpulse.api.bundle_source import http_fetch
 from patchpulse.api.settings import AGENT_DATA_URL
-from patchpulse.config import get_lab_settings
+from patchpulse.config import LabSettings, SettingsError, get_lab_settings
 from patchpulse.evals import said_cli
 from patchpulse.evals.arms import ARMS, Arm
 from patchpulse.evals.bundle import (
@@ -82,10 +85,12 @@ from patchpulse.evals.data import (
 )
 from patchpulse.evals.decision_judge import (
     GEMMA_JUDGE_CHAIN,
+    DecisionJudgeRun,
     decision_judge,
     decision_key,
     decision_rubric_version,
     judge_test,
+    recorded_verdicts,
     render_judge_test,
     why_no_verdict,
 )
@@ -109,21 +114,25 @@ from patchpulse.evals.injection import (
 )
 from patchpulse.evals.judge import (
     AGREEMENT_PATH,
-    RUBRIC_PATH,
     JudgeAgreement,
     JudgeItem,
+    JudgeLabel,
     JudgeRun,
     agreement_estimates,
     calibration_sample,
     judge,
     judge_agreement,
-    judge_chain,
     judge_items,
-    make_judge_router,
     render_judge_agreement,
-    rubric_version,
 )
-from patchpulse.evals.judge_audit import LABELS_PATH, export_audit, read_labels
+from patchpulse.evals.judge_audit import (
+    AUDIT_PATH,
+    LABELS_PATH,
+    export_audit,
+    labels_on,
+    read_audit,
+    read_labels,
+)
 from patchpulse.evals.records import CACHE_FILE, EVALS_DATA, StoredCase, load_arm, runs_dir
 from patchpulse.evals.report import RunInfo, build_results, log_eval_run, write_report
 from patchpulse.evals.runner import ArmOutcome, Case, make_router, run_arm
@@ -141,7 +150,8 @@ from patchpulse.ingest.games import GAMES_FILE, load_games
 from patchpulse.ingest.http import RateLimiter
 from patchpulse.labeling.decision_labeller import DECISION_MODEL
 from patchpulse.labeling.decisions import DecisionClient
-from patchpulse.labeling.limits import USAGE_FILE, RequestLimiter
+from patchpulse.labeling.google_keys import one_key
+from patchpulse.labeling.limits import RequestLimiter
 from patchpulse.labeling.teachers import load_model_config
 
 log = logging.getLogger("patchpulse.evals")
@@ -210,7 +220,18 @@ def exposure_line(cases: list[InjectionCase]) -> str:
     return line + "."
 
 
-def _run(arm: Arm, *, wanted: str | None, mode: CacheMode, encoder_dir: Path) -> int:
+def _chosen_key(settings: LabSettings, number: int) -> tuple[Path, str]:
+    """(day-count file, key) of the Google key a command was told to use."""
+    try:
+        file, key = one_key(settings, number)
+    except SettingsError as error:
+        raise ValueError(f"a live run needs a Google key: {error}") from None
+    return settings.data_dir / file, key
+
+
+def _run(
+    arm: Arm, *, wanted: str | None, mode: CacheMode, encoder_dir: Path, key_number: int
+) -> int:
     settings = get_lab_settings()
     if mode != "replay" and (settings.qdrant_url is None or not encoder_dir.is_dir()):
         raise ValueError(
@@ -231,15 +252,14 @@ def _run(arm: Arm, *, wanted: str | None, mode: CacheMode, encoder_dir: Path) ->
         search: ReviewSearch | None = None
         steam = None
         if mode != "replay":
-            if settings.gemini_api_key is None:
-                raise ValueError("a live run needs PP_GEMINI_API_KEY")
+            usage, key = _chosen_key(settings, key_number)
             http = stack.enter_context(httpx2.Client())
             clients = dict(
                 make_agent_clients(
                     load_model_config(),
-                    settings.gemini_api_key.get_secret_value(),
+                    key,
                     http,
-                    state_path=settings.data_dir / USAGE_FILE,
+                    state_path=usage,
                     clock=_now,
                     sleep=time.sleep,
                 )
@@ -272,7 +292,7 @@ def judge_line(run: JudgeRun) -> str:
     return line + "."
 
 
-def _judge(wanted: str) -> int:
+def _judge(wanted: str, *, key_number: int) -> int:
     names = [part.strip() for part in wanted.split(",") if part.strip()]
     unknown = [name for name in names if name not in ARMS]
     if unknown:
@@ -281,20 +301,30 @@ def _judge(wanted: str) -> int:
     items = [i for name in names for case in load_arm(name).values() for i in judge_items(case)]
     if not items:
         raise ValueError(f"no stored claims in {', '.join(names)}: run --arm main first")
-    with httpx2.Client() as http:
-        cache = ReplayCache(EVALS_DATA / CACHE_FILE, "fill")
-        router = make_judge_router(load_model_config(), get_lab_settings(), http, cache,
-                                   clock=_now)  # fmt: skip
-        run = judge(items, router)
-    print(judge_line(run))
+    _ask_decision(items, key_number=key_number)
     return 0
+
+
+def _ask_decision(items: Sequence[JudgeItem], *, key_number: int = 0) -> DecisionJudgeRun:
+    """Decision 1's verdicts through the eval cache, and a line on what it was asked."""
+    settings = get_lab_settings()
+    usage, key = _chosen_key(settings, key_number)
+    model = load_model_config().candidates[DECISION_MODEL]
+    with httpx2.Client() as http:
+        limiter = RequestLimiter(model, state_path=usage, clock=_now)
+        client = DecisionClient(key, http, limiter, model)
+        run = decision_judge(items, client, cache=ReplayCache(EVALS_DATA / CACHE_FILE, "fill"))
+    print(judge_line(run))
+    if run.refused:
+        codes = Counter(run.refused.values())
+        print(f"Refused by Google: {', '.join(f'{c} {n}' for c, n in sorted(codes.items()))}.")
+    return run
 
 
 def _replayed_verdicts(arms: dict[str, dict[str, StoredCase]]) -> dict[str, bool] | None:
     """The judge's cached verdicts on the stored runs; None when it hasn't answered any."""
     items = [i for stored in arms.values() for case in stored.values() for i in judge_items(case)]
-    cache = ReplayCache(EVALS_DATA / CACHE_FILE, "replay")
-    run = judge(items, ModelRouter(judge_chain(load_model_config()), {}, cache, clock=_now))
+    run = recorded_verdicts(items, ReplayCache(EVALS_DATA / CACHE_FILE, "replay"))
     return run.verdicts if run.cached else None
 
 
@@ -305,12 +335,22 @@ def _main_items() -> list[JudgeItem]:
     return items
 
 
+def _labels_on(items: Sequence[JudgeItem]) -> dict[str, JudgeLabel]:
+    """Seif's labels on the stored run's claims, for the ones he read."""
+    views = read_audit(AUDIT_PATH) if AUDIT_PATH.is_file() else []
+    return labels_on(items, read_labels(LABELS_PATH), views)
+
+
 def _decision_judge(*, check: bool) -> int:
     """ADR-025's judge test on the main arm's items Seif labelled."""
-    labels = read_labels(LABELS_PATH)
+    main = _main_items()
+    labels = _labels_on(main)
     if not labels:
-        raise ValueError(f"no labels in {LABELS_PATH}: label the sample in the app first")
-    items = [item for item in _main_items() if item.item_id in labels]
+        raise ValueError(
+            f"none of the stored main run's claims has a label in {LABELS_PATH}: label the "
+            "sample in the app first"
+        )
+    items = [item for item in main if item.item_id in labels]
     replay = ReplayCache(EVALS_DATA / CACHE_FILE, "replay")
     gemma = judge(items, ModelRouter(list(GEMMA_JUDGE_CHAIN), {}, replay, clock=_now)).verdicts
     if check:  # reads the stored runs and the eval cache; asks nothing
@@ -320,23 +360,12 @@ def _decision_judge(*, check: bool) -> int:
             replay.get(DECISION_MODEL, decision_key(i, version)) is not None for i in asked
         )
         print(f"rubric-decision version {version}")
-        print(f"labelled items in the main arm: {len(items)} of {len(labels)}")
+        print(f"labelled items in the main arm: {len(items)} of {len(read_labels(LABELS_PATH))}")
         print(f"Gemma's cached verdicts: {len(gemma)} of {len(items)}")
         todo = len(asked) - cached
         print(f"{DECISION_MODEL}: {cached} of {len(asked)} cached, {todo} requests to make")
         return 0
-    settings = get_lab_settings()
-    if settings.gemini_api_key is None:
-        raise ValueError("the Decision judge needs PP_GEMINI_API_KEY")
-    model = load_model_config().candidates[DECISION_MODEL]
-    with httpx2.Client() as http:
-        limiter = RequestLimiter(model, state_path=settings.data_dir / USAGE_FILE, clock=_now)
-        client = DecisionClient(settings.gemini_api_key.get_secret_value(), http, limiter, model)
-        run = decision_judge(items, client, cache=ReplayCache(EVALS_DATA / CACHE_FILE, "fill"))
-    print(judge_line(run))
-    if run.refused:
-        codes = Counter(run.refused.values())
-        print(f"Refused by Google: {', '.join(f'{c} {n}' for c, n in sorted(codes.items()))}.")
+    run = _ask_decision(items)
     reason = why_no_verdict(run)
     if reason is not None:
         print(
@@ -371,17 +400,22 @@ def _label_sample() -> int:
 
 
 def _agreement() -> JudgeAgreement | None:
-    """The judge's agreement with Seif's labels, on its cached verdicts; None before labels."""
-    labels = read_labels(LABELS_PATH)
+    """The judge's agreement with Seif's labels, on its recorded verdicts; None before labels, or
+    when none of the labelled claims is in the stored main run."""
+    main = load_arm("main")
+    labels = _labels_on([item for case in main.values() for item in judge_items(case)])
     if not labels:
         return None
-    return judge_agreement(labels, _replayed_verdicts({"main": load_arm("main")}) or {})
+    found = judge_agreement(labels, _replayed_verdicts({"main": main}) or {})
+    return found if found.rows["overall"].n else None
 
 
 def _kappa() -> int:
     agreement = _agreement()
     if agreement is None:
-        raise ValueError(f"no labels in {LABELS_PATH}: label the sample in the app first")
+        raise ValueError(
+            f"no judged claim with a label in {LABELS_PATH}: label the sample in the app first"
+        )
     AGREEMENT_PATH.parent.mkdir(parents=True, exist_ok=True)
     AGREEMENT_PATH.write_text(render_judge_agreement(agreement), encoding="utf-8", newline="\n")
     kappas = ", ".join(
@@ -485,8 +519,8 @@ def _smoke(bundle: Path, out: Path, *, qdrant_url: str, champion: Path) -> int:
     out.write_text(json.dumps(metrics.to_json(), indent=2, sort_keys=True) + "\n",
                    encoding="utf-8", newline="\n")  # fmt: skip
     print(
-        f"Smoke of bundle v{metrics.bundle_version}: {metrics.root_cause_correct} of "
-        f"{len(metrics.predicted)} incidents right, {len(metrics.unreplayed)} unreplayed; "
+        f"Smoke of bundle v{metrics.bundle_version}: {metrics.verdicts_right} verdicts right on "
+        f"{len(metrics.levels)} incidents, {len(metrics.unreplayed)} unreplayed; "
         f"wrote {out}."
     )
     return 0
@@ -564,9 +598,9 @@ def _report(*, date: str | None, to_mlflow: bool) -> int:
         data_version=pin.data_version,
         scoring_version=SCORING_VERSION,
         prompt_version=PROMPT_VERSION,
-        rubric_version=rubric_version() if RUBRIC_PATH.exists() else None,
+        rubric_version=decision_rubric_version(),
         chains={name: ARMS[name].chain for name in arms},
-        judge_chain=tuple(judge_chain(load_model_config())) if verdicts else None,
+        judge_chain=(DECISION_MODEL,) if verdicts else None,
         commit=_commit(),
     )
     agreement = _agreement()
@@ -616,6 +650,10 @@ def main(argv: Sequence[str] | None = None) -> int:
     judged = commands.add_parser("judge", help="judge the stored runs' citations and figures")
     judged.add_argument("--arms", default=JUDGED_ARMS,
                         help=f"comma-separated arms (default {JUDGED_ARMS})")  # fmt: skip
+    for asking in (run, judged):
+        asking.add_argument("--key", type=int, choices=range(5), default=0,
+                            help="the Google key: 0 the project's own, which the nights share "
+                                 "(default); 1 to 4 for KEY_PROJECT1 to 4")  # fmt: skip
     commands.add_parser("keygen", help="print a new eval bundle key (Seif runs it)")
     bundle = commands.add_parser("bundle", help="build, encrypt and pin the eval bundle")
     bundle.add_argument("--version", type=int, required=True, help="the bundle's version, N")
@@ -666,7 +704,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             print(f"Data version {pin.data_version} pinned in {DATA_PIN}.")
             return 0
         if args.command == "judge":
-            return _judge(args.arms)
+            return _judge(args.arms, key_number=args.key)
         if args.command == "keygen":
             print(keygen())
             return 0
@@ -694,7 +732,13 @@ def main(argv: Sequence[str] | None = None) -> int:
             digest = freeze()
             print(f"Frozen in {FROZEN_FILE} (sha256 {digest[:12]}).")
             return 0
-        return _run(ARMS[args.arm], wanted=args.cases, mode=args.mode, encoder_dir=args.encoder_dir)
+        return _run(
+            ARMS[args.arm],
+            wanted=args.cases,
+            mode=args.mode,
+            encoder_dir=args.encoder_dir,
+            key_number=args.key,
+        )
     except ValueError as error:
         print(f"patchpulse-evals: {error}", file=sys.stderr)
         return 2

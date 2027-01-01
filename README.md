@@ -39,7 +39,7 @@ Results are on held-out data, with 95% intervals, unless noted. The full reports
 | Drops we hid | On 1,000 ordinary days, a report calls a clear change for **76%** (72% to 80%) of hidden 10-point drops and **91%** of 20-point ones. A game that swings a lot hides more: 4 of 30 at 10 points in Helldivers 2. Same 15 games. | [hidden-drops](reports/evals/hidden-drops.md) |
 | Naming the cause (removed) | On 30 games it had never seen, the rule named only **9 of 389** updates, and too often credited a date up to 10 days before the real one. It failed 4 of its 5 marks. | [new-games](reports/evals/new-games.md) |
 | Patch effects (no longer in reports) | Interrupted time series' 90% intervals contained the true effect in **87%** of trials, with **7%** false alarms when there was no effect and an error (RMSE) of **2.4 points**. | [benchmark](reports/causal/benchmark.md) |
-| The agent, in November 2026 | It found the right root cause in **7 of 32** researched incidents (21.9%, 9.4% to 37.5%). **92.5%** of drafted claims passed the verifier, and **0 of 30** prompt injections succeeded. | [2026-11-16](reports/evals/2026-11-16.md) |
+| The agent, asked as a visitor would | It gave the right verdict on **23 of 30** researched cases (76.7%, 60.0% to 90.0%): all 15 quiet periods and 8 of 15 events. No report named a cause, and **0 of 30** prompt injections succeeded. | [2027-01-01](reports/evals/2027-01-01.md) |
 
 What these numbers don't say:
 
@@ -47,9 +47,9 @@ What these numbers don't say:
 - **The topic model trades accuracy for scale.** It scores the whole history in minutes and gives a versioned model to evaluate and monitor, at 0.2 mean F1 below its teacher. Its weakest topics are "Access and DRM" (0.46) and "Online and servers" (0.57), and it does better in English (0.72) than in French (0.65).
 - **Intervals are too narrow for very large drops.** When the share fell by 20 points or more and stayed down, they held the true effect in 70% to 80% of trials. The drop itself was always seen.
 - **A clear change after an update isn't always the update's doing.** Ordinary days have them too, so a report lists what else came out and names no cause.
-- **The agent's score is from when it still looked for causes.** It decided 27.5% of explanations, and blamed a cause on 3 of 12 incidents where nothing happened. It hasn't been measured again since reports stopped naming one.
+- **The agent misses events when a question is vague.** Asked about "October", it compares the whole month, and a bad week gets lost in it. Given each event's own days, the same rules are right on 28 of the 30 cases, so the days it picks cost it five. November's score ([2026-11-16](reports/evals/2026-11-16.md)) can't be compared with this one: it counted the root causes reports used to name, and found 7 of 32.
 
-**The eval gate:** every pull request replays all 32 incidents and the injection set from a cache, with no model call. A deliberately weakened verifier ([#40](https://github.com/Seif-Douida/patch/pull/40)) passed the unit tests and was blocked by the gate. It is paused since the move to 15 topics, until its recorded cases are rebuilt with them.
+**The eval gate:** a pull request that touches the agent replays 38 researched incidents and 30 planted attacks from a recording, with no model call, and is compared with `main`. A deliberately weakened verifier ([#40](https://github.com/Seif-Douida/patch/pull/40)) passed the unit tests and was blocked by the gate.
 
 **The verdict check:** a pull request that touches the rules also runs them on [8,998 dates](evals/dates/about.yaml), 8,817 of them without an update. It fails when they find more clear changes on those days than a fixed limit, or too few after real updates.
 

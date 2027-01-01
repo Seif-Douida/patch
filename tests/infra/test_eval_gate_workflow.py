@@ -13,7 +13,7 @@ import yaml
 from patchpulse.causal.config import CAUSAL_CONFIG_PATH
 from patchpulse.causal.seeds import CALENDAR_PATH, SEED_PATH
 from patchpulse.evals.bundle import THRESHOLDS_PATH
-from patchpulse.evals.frozen import DATES_DIR, FROZEN_FILE, INJECTION_FILE, RUBRIC_FILE
+from patchpulse.evals.frozen import DATES_DIR, FROZEN_FILE, INJECTION_FILE, RUBRIC_FILES
 from patchpulse.evals.incidents import INCIDENTS_DIR
 from patchpulse.evals.retrieval_suite import QUERIES_PATH
 from patchpulse.ingest.games import GAMES_FILE
@@ -165,7 +165,7 @@ def test_every_file_the_smoke_reads_counts_as_a_relevant_change() -> None:
         THRESHOLDS_PATH,
         FROZEN_FILE,
         INJECTION_FILE,
-        RUBRIC_FILE,
+        *RUBRIC_FILES,
         INCIDENTS_DIR / "a-case.yaml",
         MODELS_FILE,
         Path("src/patchpulse/evals/smoke.py"),

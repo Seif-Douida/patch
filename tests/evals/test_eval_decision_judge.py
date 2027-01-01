@@ -6,6 +6,7 @@ import logging
 import os
 import shutil
 from collections.abc import Mapping
+from dataclasses import replace
 from pathlib import Path
 
 import httpx2
@@ -22,11 +23,13 @@ from patchpulse.evals.decision_judge import (
     decision_judge,
     decision_rubric_version,
     judge_test,
+    recorded_verdicts,
     render_judge_test,
     rubric_sections,
     why_no_verdict,
 )
-from patchpulse.evals.judge import RUBRIC_PATH, JudgeItem, JudgeLabel
+from patchpulse.evals.judge import RUBRIC_PATH, CalibrationSample, JudgeItem, JudgeLabel
+from patchpulse.evals.judge_audit import export_audit
 from patchpulse.labeling.decisions import (
     DecisionAnswer,
     DecisionError,
@@ -99,6 +102,25 @@ def test_blank_evidence_is_unsupported_without_asking() -> None:
 def test_cutoff_half_is_supported() -> None:
     assert decision_judge([item(1)], FakeDecider(0.5)).verdicts == {item(1).item_id: True}
     assert decision_judge([item(1)], FakeDecider(0.49)).verdicts == {item(1).item_id: False}
+
+
+def test_recorded_verdicts_ask_nothing_and_pass_over_a_missing_one(tmp_path: Path) -> None:
+    """What the gate replays: one item without an answer never hides the ones after it."""
+    cache = ReplayCache(tmp_path / "answers.sqlite", "fill")
+    one, two, three, four = (item(n, claim=f"Claim {n}.") for n in range(1, 5))  # the key's text
+    blank = item(5, evidence="")
+    decision_judge([one, three], FakeDecider(0.9), cache=cache)
+    decision_judge([four], FakeDecider(0.1), cache=cache)
+
+    run = recorded_verdicts([one, two, three, four, blank], cache)
+
+    assert run.verdicts == {
+        one.item_id: True,
+        three.item_id: True,
+        four.item_id: False,
+        blank.item_id: False,
+    }
+    assert (run.asked, run.cached, run.blank, run.unanswered) == (0, 3, 1, 1)
 
 
 def test_outage_leaves_the_rest_unanswered() -> None:
@@ -221,6 +243,7 @@ def evals_lab(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> list[object]:
             "rubric_version": ["7ded697", "7ded697"],
         }
     ).to_csv(tmp_path / "evals" / "judge" / "labels_seif.csv", index=False)
+    export_audit(CalibrationSample(tuple(labelled), {}))  # the claims as Seif read them
     monkeypatch.setattr(cli, "_main_items", lambda: [*labelled, item(2)])
     requests: list[object] = []
     monkeypatch.setattr(httpx2.Client, "send", lambda *args, **kwargs: requests.append(args))
@@ -240,6 +263,18 @@ def test_decision_judge_check_asks_nothing(
     assert "Gemma's cached verdicts: 0 of 2" in out
     assert "gemini-decision-1: 0 of 2 cached, 2 requests to make" in out
     assert requests == []
+
+
+def test_a_claim_recorded_again_loses_its_label(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    evals_lab(tmp_path, monkeypatch)
+    again = [replace(item(1), claim_text="another claim"), item(3, "figure", evidence="{}")]
+    monkeypatch.setattr(cli, "_main_items", lambda: again)
+
+    assert cli.main(["decision-judge", "--check"]) == 0
+
+    assert "labelled items in the main arm: 1 of 2" in capsys.readouterr().out
 
 
 def test_decision_judge_needs_the_gemini_key(

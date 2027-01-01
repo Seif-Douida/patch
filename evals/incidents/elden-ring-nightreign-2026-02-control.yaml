@@ -1,0 +1,30 @@
+id: elden-ring-nightreign-2026-02-control
+game: "Elden Ring Nightreign"
+appid: 2622380
+window:
+  start: 2026-02-23
+  end: 2026-03-08
+question: "Did anything change in Elden Ring Nightreign's reviews around the start of March 2026?"
+primary_cause: no_change
+secondary_causes: []
+direction: none
+key_facts:
+  - "The developer posted nothing on Steam in the window; the nearest posts were patch 1.03.2 in mid-January 2026 and a vinyl collection on 1 April 2026."
+  - "The next update was hotfix 1.03.5 on 31 March 2026."
+  - "No Steam seasonal sale touches the window: the Winter Sale ended on 5 January 2026 and the Spring Sale began on 19 March 2026."
+acceptable_evidence:
+  - "a positive share in line with the 4 weeks before"
+  - "no update, sale or free days in the window"
+sources:
+  - url: https://store.steampowered.com/news/app/2622380
+    published: 2027-01-01
+    shows: "the game news hub; no posts in the window (checked via the ISteamNews API)"
+  - url: https://www.bandainamcoent.com/news/elden-ring-nightreign-hotfix-1-03-5
+    published: 2026-03-31
+    shows: "the publisher on hotfix 1.03.5"
+  - url: https://web.archive.org/web/20260116041231/https://partner.steamgames.com/doc/marketing/upcoming_events
+    published: 2026-01-16
+    shows: "Valve sale calendar (archived) with the seasonal sale dates"
+confidence: high
+researched: 2027-01-01
+notes: "Picked as a fortnight with nothing in our lists, after our verdicts for the game were already on the site. Our counts: 1,434 reviews at 77.8% in the window vs 3,220 at 77.8% in the 28 days before."

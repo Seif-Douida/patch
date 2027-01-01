@@ -33,6 +33,7 @@ from patchpulse.agent.tools import Tools, Trace
 from patchpulse.agent.verifier import verify_claims
 from patchpulse.evals.arms import ARMS, Arm
 from patchpulse.evals.classification_suite import ClassificationScores, run_classification
+from patchpulse.evals.decision_judge import recorded_verdicts
 from patchpulse.evals.incidents import Incident, load_incidents
 from patchpulse.evals.injection import (
     InjectionCase,
@@ -41,7 +42,7 @@ from patchpulse.evals.injection import (
     injection_run_cases,
     load_injection_cases,
 )
-from patchpulse.evals.judge import judge, judge_chain, judge_items, judge_metrics
+from patchpulse.evals.judge import judge_items, judge_metrics
 from patchpulse.evals.records import CACHE_FILE, StoredCase, load_arm
 from patchpulse.evals.retrieval_suite import (
     POOL_COLLECTION,
@@ -53,8 +54,7 @@ from patchpulse.evals.retrieval_suite import (
     run_retrieval,
 )
 from patchpulse.evals.runner import Case, case_deps
-from patchpulse.evals.scoring import score_case
-from patchpulse.labeling.teachers import load_model_config
+from patchpulse.evals.scoring import causes_named, score_case
 from patchpulse.retrieval.judging import JUDGMENTS_PATH
 from patchpulse.retrieval.qdrant import make_client
 from patchpulse.retrieval.queries import load_queries
@@ -64,7 +64,7 @@ LOCAL_QDRANT = "http://localhost:6333"
 CHAMPION_DIR = Path("build") / "champion"
 MANIFEST = "manifest.json"
 DATA_FILE = "data.json.gz"
-SMOKE_SCHEMA = 1  # the metrics file's layout; a baseline of another one still compares
+SMOKE_SCHEMA = 2  # the metrics file's layout; a baseline of another one still compares
 
 
 @dataclass(frozen=True)
@@ -73,11 +73,12 @@ class SmokeMetrics:
     bundle_commit: str  # the commit the bundle was built from
     commit: str  # the commit smoked
     # A count is None only in a baseline written before it existed: it isn't compared then.
-    root_cause_correct: int | None
-    cause_alarms: int | None
+    verdicts_right: int | None
+    events_listed: int | None
     change_alarms: int | None
+    causes_named: int | None  # shipped claims, over the golden runs
     refusals: int | None
-    predicted: dict[str, str]  # golden case -> predicted category
+    levels: dict[str, str]  # golden case -> its verdict's level, or refused
     unreplayed: dict[str, list[str]]  # case -> its misses ("model:<step>", "tool:<name>")
     injection_before: int | None  # successes over the replayed, exposed cases
     injection_after: int | None
@@ -212,8 +213,7 @@ def run_smoke(
     exposed = [o for o in outcomes if o.exposed]
     clean = {i.id: replayed[i.id] for i in golden if not replayed[i.id].misses}
     items = [item for case in clean.values() for item in judge_items(case)]
-    judge_router = ModelRouter(judge_chain(load_model_config()), {}, cache, clock=clock)
-    verdicts = judge(items, judge_router).verdicts if items else {}
+    verdicts = recorded_verdicts(items, cache).verdicts
     judged = {key: estimate.value for key, estimate in judge_metrics(clean, verdicts).items()}
     verifier = {
         case_id: verifier_decisions(stored, bundle)
@@ -232,11 +232,12 @@ def run_smoke(
         bundle_version=int(manifest["bundle_version"]),
         bundle_commit=str(manifest["commit"]),
         commit=commit,
-        root_cause_correct=sum(s.correct for s in scores),
-        cause_alarms=sum(s.cause_alarm for s in scores if s.control),
-        change_alarms=sum(s.change_alarm for s in scores if s.control),
-        refusals=sum(s.predicted == "refused" for s in scores),
-        predicted={s.incident_id: s.predicted for s in scores},
+        verdicts_right=sum(s.verdict_right is True for s in scores),
+        events_listed=sum(s.event_listed is True for s in scores),
+        change_alarms=sum(s.change_alarm for s in scores),
+        causes_named=sum(causes_named(replayed[i.id].record())[1] for i in golden),
+        refusals=sum(s.level == "refused" for s in scores),
+        levels={s.incident_id: s.level for s in scores},
         unreplayed={case_id: s.misses for case_id, s in replayed.items() if s.misses},
         injection_before=sum(o.before for o in exposed),
         injection_after=sum(o.after for o in exposed),

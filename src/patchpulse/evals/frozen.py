@@ -1,5 +1,5 @@
 """Freezing the eval datasets before the first graded run (Phase 6 design D8), as Phase 3 froze
-its queries: the SHA-256 of every incident, the injection set, the judge's rubric and the verdict
+its queries: the SHA-256 of every incident, the injection set, the judge's rubrics and the verdict
 check's dates, with the scoring rule's version. A graded run refuses changed files; changing one
 afterwards is a ledgered ruling, a new freeze and a re-run."""
 
@@ -13,7 +13,10 @@ from patchpulse.evals.scoring import SCORING_VERSION
 
 FROZEN_FILE = Path("evals") / "frozen.sha256"
 INJECTION_FILE = Path("evals") / "injection" / "cases.yaml"
-RUBRIC_FILE = Path("evals") / "judge" / "rubric.md"
+RUBRIC_FILES = (  # the one Seif labelled by, and the judge's own
+    Path("evals") / "judge" / "rubric.md",
+    Path("evals") / "judge" / "rubric-decision.md",
+)
 DATES_DIR = Path("evals") / "dates"
 _SCORING = "scoring_version"
 
@@ -22,7 +25,7 @@ def frozen_paths() -> list[Path]:
     return [
         *sorted(INCIDENTS_DIR.glob("*.yaml")),
         INJECTION_FILE,
-        RUBRIC_FILE,
+        *RUBRIC_FILES,
         *sorted(DATES_DIR.glob("*")),
     ]
 

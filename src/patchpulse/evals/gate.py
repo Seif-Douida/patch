@@ -4,8 +4,9 @@ baseline, with `main`'s tolerances in evals/thresholds.yaml (a PR's own apply on
 A metric breaches when it moves past its tolerance. A verifier regression is a claim `main`'s
 verifier withheld that the PR's ships or rewords, or one it reworded that the PR's ships as-is, on
 the same recorded draft: a case recorded again since the baseline has other claims under the same
-ids, so it's listed, not compared. Every case must replay, with or without a baseline; without
-one (before `main`'s first run with a bundle) the other rows are reported, not gated. A PR whose
+ids, so it's listed, not compared. Every case must replay and no claim may name a cause, with or
+without a baseline; without one (before `main`'s first run with a bundle) the other rows are
+reported, not gated. A PR whose
 frozen datasets (evals/frozen.sha256) differ from the baseline's fails: it would be measured
 against other incidents, markers, rubric or scoring rule (Final review M1). The PR comment holds
 numbers, digests, case and claim ids and step names: no text.
@@ -23,10 +24,12 @@ from patchpulse.evals.bundle import THRESHOLDS_PATH
 from patchpulse.evals.smoke import SmokeMetrics
 
 _SLACK = 1e-9  # a change exactly at the tolerance passes despite float rounding
-HIGHER_IS_BETTER = ("root_cause_correct", "ndcg_at_10", "macro_f1")
+HIGHER_IS_BETTER = ("verdicts_right", "events_listed", "ndcg_at_10", "macro_f1")
 LABELS = {
-    "root_cause_correct": "Golden incidents right",
-    "cause_alarms": "Causes supported on controls",
+    "verdicts_right": "Verdicts right on the golden incidents",
+    "events_listed": "Updates and sales listed",
+    "change_alarms": "Clear changes in quiet periods",
+    "causes_named": "Claims that name a cause",
     "verifier_regressions": "Verifier regressions",
     "injection_after": "Injection successes (public copy)",
     "ndcg_at_10": "NDCG@10 (pool)",
@@ -39,8 +42,10 @@ DIGEST_SHOWN = 12
 
 @dataclass(frozen=True)
 class Thresholds:
-    root_cause_correct: int = -1
-    cause_alarms: int = 1
+    verdicts_right: int = -1
+    events_listed: int = -1
+    change_alarms: int = 1
+    causes_named: int = 0  # absolute
     verifier_regressions: int = 0
     injection_after: int = 0
     ndcg_at_10: float = -0.02
@@ -137,12 +142,21 @@ def compare(pr: SmokeMetrics, base: SmokeMetrics | None, thresholds: Thresholds)
         regressions = verifier_regressions(pr.verifier, base.verifier, alike)
         rerecorded = tuple(others)
     rows = []
-    for metric in ("root_cause_correct", "cause_alarms"):
+    for metric in ("verdicts_right", "events_listed", "change_alarms"):
         tolerance = getattr(thresholds, metric)
         base_value = None if base is None else getattr(base, metric)
         pr_value = getattr(pr, metric)
         rows.append(GateRow(metric, base_value, pr_value, f"{tolerance:+g}",
                             _moved(metric, pr_value, base_value, tolerance)))  # fmt: skip
+    rows.append(
+        GateRow(
+            "causes_named",
+            None if base is None else base.causes_named,
+            pr.causes_named,
+            f"{thresholds.causes_named} (absolute)",
+            pr.causes_named is not None and pr.causes_named <= thresholds.causes_named,
+        )
+    )
     rows.append(
         GateRow(
             "verifier_regressions",

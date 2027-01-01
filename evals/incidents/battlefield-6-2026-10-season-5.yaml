@@ -1,0 +1,41 @@
+id: battlefield-6-2026-10-season-5
+game: "Battlefield 6"
+appid: 2807960
+window:
+  start: 2026-10-13
+  end: 2026-10-19
+question: "Why did Battlefield 6's Steam reviews drop in October 2026?"
+primary_cause: patch
+secondary_causes: [pricing_sale]
+direction: negative
+patch:
+  date: 2026-10-13
+  name: "BATTLEFIELD 6 GAME UPDATE 2.1.1.0"
+key_facts:
+  - "Game Update 2.1.1.0 opened Season 5, Siege of Vegas, on 13 October 2026, with two new maps and a new battle pass."
+  - "Players found that weapons earned XP only up to a limit the update's notes didn't mention; the studio called it unintended and reverted it within days."
+  - "Players also objected to battle pass items that looked AI-generated, after the studio had said the game would have none. The new maps were praised."
+  - "A free trial on Steam, with up to 60% off the game, ran from 15 to 20 October, after the reviews had already fallen."
+acceptable_evidence:
+  - "the notes of Game Update 2.1.1.0"
+  - "negative reviews about the XP limit or the battle pass items from 14 October"
+  - "the positive share falling from the mid 50s to about 37%, lowest on 14 October"
+sources:
+  - url: https://steamcommunity.com/games/2807960/announcements/detail/703281660030881056
+    published: 2026-10-12
+    shows: "the notes of Game Update 2.1.1.0, its release on 13 October and the free trial's dates"
+  - url: https://steamcommunity.com/games/2807960/announcements/detail/669505296465396230
+    published: 2026-10-15
+    shows: "the free trial on Steam and the discount that came with it"
+  - url: https://gameriv.com/battlefield-6-update-2-1-1-0-reportedly-caps-weapon-xp-at-300-per-minute/
+    published: 2026-10-14
+    shows: "players reporting the XP limit, and that the update's notes don't mention it"
+  - url: https://mp1st.com/news/battlefield-6-weapon-xp-cap-removed-devs-after-players-found-silently-added
+    published: 2026-10-16
+    shows: "the studio reverting the limit as unintended, and players calling for negative Steam reviews"
+  - url: https://kotaku.com/battlefield-6-gets-slammed-for-more-slop-slipping-through-charging-players-for-ai-generated-content-is-peak-disrespect-2000746452
+    published: 2026-10-15
+    shows: "the complaints about battle pass items that looked AI-generated, and the praise for the Area 51 map"
+confidence: high
+researched: 2027-01-01
+notes: "Replaces the Winter Offensive update of December 2025, which was frozen and taken out the same day, 1 January 2027: the verdict needs 9 past weeks and the game had 6, so no report could have answered it. Picked among the updates from 9 January 2026 on, the first day with 9, as the largest move in the counts that the press also reported. Our site already called this one a clear fall when it was picked. Our counts: 3,402 reviews at 37.2% in the window vs 5,022 at 54.1% in the 28 days before; 24.2% on 14 October, the day before the free trial opened."

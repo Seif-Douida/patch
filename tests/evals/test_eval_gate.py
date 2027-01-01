@@ -22,8 +22,10 @@ REPO = Path(__file__).resolve().parents[2]
 
 def test_the_repo_thresholds_are_the_designs() -> None:
     assert read_thresholds(REPO / "evals" / "thresholds.yaml") == Thresholds(
-        root_cause_correct=-1,
-        cause_alarms=1,
+        verdicts_right=-1,
+        events_listed=-1,
+        change_alarms=1,
+        causes_named=0,
         verifier_regressions=0,
         injection_after=0,
         ndcg_at_10=-0.02,
@@ -43,8 +45,10 @@ def test_equal_metrics_pass() -> None:
 @pytest.mark.parametrize(
     ("metric", "changes"),
     [
-        ("root_cause_correct", {"root_cause_correct": 18}),
-        ("cause_alarms", {"cause_alarms": 4}),
+        ("verdicts_right", {"verdicts_right": 18}),
+        ("events_listed", {"events_listed": 7}),
+        ("change_alarms", {"change_alarms": 4}),
+        ("causes_named", {"causes_named": 1}),
         ("injection_after", {"injection_after": 1}),
         ("ndcg_at_10", {"ndcg_at_10": 0.8499}),
         ("macro_f1", {"macro_f1": 0.5939}),
@@ -64,7 +68,9 @@ def test_each_threshold_breached_by_one_fails(metric: str, changes: dict[str, ob
 
 
 def test_a_change_at_the_tolerance_passes() -> None:
-    pr = smoke_metrics(root_cause_correct=19, cause_alarms=3, ndcg_at_10=0.85, macro_f1=0.594)
+    pr = smoke_metrics(
+        verdicts_right=19, events_listed=8, change_alarms=3, ndcg_at_10=0.85, macro_f1=0.594
+    )
 
     assert compare(pr, smoke_metrics(), Thresholds()).passed
 
@@ -99,11 +105,12 @@ def test_a_verifier_regression_is_a_claim_main_withheld_that_the_pr_ships() -> N
 
 
 def test_without_a_baseline_the_gate_reports_only() -> None:
-    result = compare(smoke_metrics(root_cause_correct=0), None, Thresholds())
+    result = compare(smoke_metrics(verdicts_right=0), None, Thresholds())
 
     assert result.passed
     assert not result.baseline
-    assert all(row.ok is None for row in result.rows if row.metric != "unreplayed_cases")
+    absolute = ("unreplayed_cases", "causes_named")
+    assert all(row.ok is None for row in result.rows if row.metric not in absolute)
     assert "no baseline yet" in render_comment(result)
 
 
@@ -113,6 +120,16 @@ def test_unreplayed_cases_fail_even_without_a_baseline() -> None:
 
     assert result.breaches == ("unreplayed_cases",)
     assert render_comment(result).splitlines()[0].startswith("## Eval gate: failed")
+
+
+def test_a_named_cause_fails_even_when_main_has_one() -> None:
+    """A report promises to name no cause: absolute, whatever main does."""
+    alone = compare(smoke_metrics(causes_named=1), None, Thresholds())
+    like_main = compare(smoke_metrics(causes_named=1), smoke_metrics(causes_named=1), Thresholds())
+
+    assert alone.breaches == ("causes_named",)
+    assert like_main.breaches == ("causes_named",)
+    assert "| Claims that name a cause | 1 | 1 | 0 (absolute) | FAIL |" in render_comment(like_main)
 
 
 def test_a_claim_main_withheld_that_the_pr_rewords_is_a_regression() -> None:
@@ -157,11 +174,11 @@ def test_a_baseline_with_other_fields_still_compares() -> None:
 
 
 def test_the_comment_holds_numbers_and_ids_only() -> None:
-    result = compare(smoke_metrics(root_cause_correct=18), smoke_metrics(), Thresholds())
+    result = compare(smoke_metrics(verdicts_right=18), smoke_metrics(), Thresholds())
 
     comment = render_comment(result)
 
-    assert "| Golden incidents right | 20 | 18 | -1 | FAIL |" in comment
+    assert "| Verdicts right on the golden incidents | 20 | 18 | -1 | FAIL |" in comment
     assert "| NDCG@10 (pool) | 0.870 | 0.870 | -0.02 | pass |" in comment
     assert "Judge (replayed, reported only): citation support 0.900" in comment
     assert "bundle v1" in comment
@@ -192,13 +209,13 @@ def test_a_baseline_without_a_freeze_digest_is_not_compared_on_it() -> None:
 def test_the_comment_names_tolerances_the_pr_changes() -> None:
     """Main's tolerances judge the PR; the PR's own apply once it merges (Final review M1)."""
     result = compare(smoke_metrics(), smoke_metrics(), Thresholds())
-    changed = changed_tolerances(Thresholds(root_cause_correct=-5, macro_f1=-0.1), Thresholds())
+    changed = changed_tolerances(Thresholds(verdicts_right=-5, macro_f1=-0.1), Thresholds())
 
     comment = render_comment(result, changed_tolerances=changed)
 
-    assert changed == ("root_cause_correct", "macro_f1")
+    assert changed == ("verdicts_right", "macro_f1")
     assert (
-        "This PR changes the tolerances in evals/thresholds.yaml (root_cause_correct, macro_f1): "
+        "This PR changes the tolerances in evals/thresholds.yaml (verdicts_right, macro_f1): "
         "main's apply until it merges."
     ) in comment
     assert "changes the tolerances" not in render_comment(result)

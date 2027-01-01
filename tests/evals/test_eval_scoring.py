@@ -1,13 +1,12 @@
-"""Scoring a report against an incident (Phase 6 plan Task 3, design D3-D4), on hand-made reports
-and traces: the category the rules' statuses name, the alarms on controls, the window's overlap,
-the direction, and the claim, tool-call and patch-blame counts."""
+"""Scoring a report against an incident, on hand-made reports and traces: whether its verdict is
+right, whether it lists the event, the alarms on controls, the window's overlap, the direction, and
+the claim, tool-call and named-cause counts."""
 
 from __future__ import annotations
 
 from datetime import date, timedelta
 
 import pytest
-from agent_fixtures import sample_verdict
 from eval_fixtures import (
     WINDOW,
     aspects_call,
@@ -16,6 +15,7 @@ from eval_fixtures import (
     incident,
     record,
     report,
+    told,
 )
 
 from patchpulse.agent.graph import Refusal
@@ -24,113 +24,115 @@ from patchpulse.agent.report import (
     WithheldClaim,
 )
 from patchpulse.agent.tools import ToolCall, Trace
-from patchpulse.agent.verdict import Level
+from patchpulse.agent.verdict import Around, Level
 from patchpulse.evals.scoring import (
     ClaimStats,
     ToolCallStats,
+    causes_named,
     claim_stats,
-    patch_blame,
-    predicted_category,
     score_case,
     tool_call_stats,
     window_iou,
 )
 
 
-def test_refusal_is_refused() -> None:
-    assert predicted_category(Refusal("no"), Trace()) == "refused"
+@pytest.mark.parametrize(
+    ("level", "after", "right"),
+    [
+        ("clear", 65, True),
+        ("back", 65, True),  # a clear change too, back to the usual level
+        ("clear", 95, False),  # clear, the other way
+        ("none", 82, False),
+        ("no_data", 65, False),
+    ],
+)
+def test_an_event_needs_a_clear_change_in_its_direction(
+    level: Level, after: int, right: bool
+) -> None:
+    score = score_case(incident("patch", direction="negative"), record(told(level, after=after)))
+
+    assert (score.level, score.verdict_right, score.change_alarm) == (level, right, False)
+
+
+def test_a_quiet_period_needs_no_clear_change() -> None:
+    control = incident("no_change", direction="none")
+
+    def scored(level: Level) -> tuple[bool | None, bool]:
+        score = score_case(control, record(told(level)))
+        return score.verdict_right, score.change_alarm
+
+    assert scored("none") == (True, False)
+    assert scored("no_data") == (True, False)  # it claims nothing
+    assert scored("clear") == (False, True)
+    assert scored("back") == (False, True)
+
+
+def test_a_launch_has_nothing_before_it_to_compare() -> None:
+    launch = score_case(incident("launch_performance"), record(told("no_data")))
+
+    assert (launch.verdict_right, launch.event_listed) == (None, None)
+
+
+@pytest.mark.parametrize("cause", ["patch", "pricing_sale", "off_topic"])
+def test_a_game_too_new_for_a_verdict_isnt_scored(cause: str) -> None:
+    """No report can call a change clear there, so neither answer says anything about it."""
+    early = incident(cause, enough_history=False)
+
+    for level in ("no_data", "clear"):
+        score = score_case(early, record(told(level)))
+        assert (score.verdict_right, score.event_listed) == (None, None)
+
+
+def test_a_refusal_is_wrong_and_raises_no_alarm() -> None:
+    refused = record(Refusal("no"), window=None)
+
+    event = score_case(incident("patch"), refused)
+    quiet = score_case(incident("no_change", direction="none"), refused)
+
+    assert (event.level, event.verdict_right, event.event_listed) == ("refused", False, False)
+    assert (quiet.verdict_right, quiet.change_alarm) == (False, False)
 
 
 @pytest.mark.parametrize(
-    ("supported", "expected"),
+    ("kind", "days", "listed"),
     [
-        (("H1",), "patch"),
-        (("H2",), "pricing_sale"),
-        (("H4",), "audience_shift"),
-        (("H2", "H3"), "off_topic"),
-        (("H3", "H4"), "off_topic"),
-        (("H2", "H4"), "pricing_sale"),
+        ("update", 0, True),
+        ("hotfix", 1, True),  # Steam's day and the studio's can differ by one
+        ("content", -1, True),
+        ("update", 2, False),  # another update
+        ("sale", 0, False),
     ],
 )
-def test_first_supported_explanation_names_the_cause(
-    supported: tuple[str, ...], expected: str
-) -> None:
-    trace = Trace(calls=[aspects_call(1.0, 4.0)])
+def test_an_update_is_listed_by_its_day(kind: str, days: int, listed: bool) -> None:
+    item = Around(kind=kind, day=WINDOW[0] + timedelta(days=days))
 
-    assert predicted_category(report(hypotheses(supported)), trace) == expected
-
-
-def test_a_review_bomb_with_a_larger_policy_rise_is_platform_policy() -> None:
-    bomb = report(hypotheses(("H3",)))
-
-    assert predicted_category(bomb, Trace(calls=[aspects_call(6.0, 4.0)])) == "platform_policy"
-    assert predicted_category(bomb, Trace(calls=[aspects_call(4.0, 4.0)])) == "off_topic"
-    assert predicted_category(bomb, Trace(calls=[aspects_call(None, 4.0)])) == "off_topic"
-
-
-def test_h5_supported_is_no_change_and_nothing_supported_is_undetermined() -> None:
-    assert predicted_category(report(hypotheses(h5="supported")), Trace()) == "no_change"
-    assert predicted_category(report(hypotheses(h5="rejected")), Trace()) == "undetermined"
-    assert predicted_category(report(hypotheses()), Trace()) == "undetermined"
+    assert score_case(incident("patch"), record(told("clear", item))).event_listed is listed
 
 
 @pytest.mark.parametrize(
-    ("level", "marks", "expected"),
+    ("kind", "day", "listed"),
     [
-        ("clear", ("review_bomb", "awards_week"), "platform_policy"),
-        ("clear", ("awards_week", "who_reviewed"), "awards_week"),
-        ("back", ("who_reviewed",), "audience_shift"),
-        ("clear", (), "undetermined"),  # an update came out close to it, and that is all we say
-        ("back", (), "undetermined"),
-        ("none", (), "no_change"),
-        ("no_data", (), "undetermined"),
+        ("sale", WINDOW[0] - timedelta(days=3), True),
+        ("discount", WINDOW[1], True),
+        ("free_days", WINDOW[0], True),
+        ("sale", WINDOW[0] - timedelta(days=4), False),
+        ("update", WINDOW[0], False),
+        ("awards_week", WINDOW[0], False),
     ],
 )
-def test_what_marks_a_change_is_its_category(
-    level: Level, marks: tuple[str, ...], expected: str
-) -> None:
-    # Whatever the explanations say: H2 is supported here, and the verdict decides.
-    verdict = sample_verdict(level).model_copy(update={"marks": list(marks)})
-    result = report(hypotheses(("H2",))).model_copy(update={"verdict": verdict})
+def test_a_sale_is_listed_near_its_window(kind: str, day: date, listed: bool) -> None:
+    sale = incident("pricing_sale", direction="negative")
 
-    assert predicted_category(result, Trace(calls=[aspects_call(6.0, 4.0)])) == expected
+    assert (
+        score_case(sale, record(told("clear", Around(kind=kind, day=day)))).event_listed is listed
+    )
 
 
-def test_alarms_on_controls_read_the_verdict() -> None:
-    control = incident("no_change", direction="none")
+def test_only_updates_and_sales_can_be_listed() -> None:
+    """A report follows no news about a studio, so a review bomb's trigger is never on its list."""
+    bomb = score_case(incident("off_topic"), record(told("clear")))
 
-    def alarms(level: Level, *marks: str) -> tuple[bool, bool]:
-        verdict = sample_verdict(level).model_copy(update={"marks": list(marks)})
-        result = report(hypotheses(("H4",))).model_copy(update={"verdict": verdict})
-        score = score_case(control, record(result))
-        return score.cause_alarm, score.change_alarm
-
-    assert alarms("none") == (False, False)  # H4 alone no longer blames anything
-    assert alarms("back") == (False, True)
-    assert alarms("clear", "who_reviewed") == (True, True)
-    assert alarms("clear") == (False, True)
-
-
-def test_lenient_accepts_a_secondary_cause() -> None:
-    sale = record(report(hypotheses(("H2",))))
-
-    score = score_case(incident("patch", secondary=("pricing_sale",)), sale)
-
-    assert (score.predicted, score.correct, score.lenient) == ("pricing_sale", False, True)
-
-
-def test_alarms_on_controls() -> None:
-    control = incident("no_change", direction="none")
-
-    sale = score_case(control, record(report(hypotheses(("H2",)))))
-    change = score_case(control, record(report(hypotheses(h5="rejected"))))
-    quiet = score_case(control, record(report(hypotheses(h5="supported"))))
-    patch_case = score_case(incident("patch"), record(report(hypotheses(("H1",)))))
-
-    assert (sale.control, sale.cause_alarm, sale.change_alarm) == (True, True, False)
-    assert (change.cause_alarm, change.change_alarm) == (False, True)
-    assert (quiet.correct, quiet.cause_alarm, quiet.change_alarm) == (True, False, False)
-    assert (patch_case.control, patch_case.cause_alarm) == (False, False)
+    assert (bomb.verdict_right, bomb.event_listed) == (True, None)
 
 
 def test_window_iou() -> None:
@@ -152,23 +154,24 @@ def test_window_iou() -> None:
     )
     assert window_iou(WINDOW, WINDOW) == 1.0
     refused = score_case(incident(), record(Refusal("no"), window=None))
-    assert (refused.window_iou, refused.decided, refused.predicted) == (0.0, 0, "refused")
+    assert (refused.window_iou, refused.level) == (0.0, "refused")
 
 
 def test_direction() -> None:
-    falling = score_case(
-        incident(direction="negative"), record(report(hypotheses(total_change=-3.1)))
-    )
-    unknown = score_case(
-        incident(direction="negative"), record(report(hypotheses(total_change=None)))
-    )
-    rising = score_case(
-        incident(direction="positive"), record(report(hypotheses(total_change=-3.1)))
-    )
-    control = score_case(incident("no_change", direction="none"), record(report(hypotheses())))
+    def moved(direction: str, change: float | None) -> bool | None:
+        result = told("clear").model_copy(update={"hypotheses": hypotheses(total_change=change)})
+        cause = "no_change" if direction == "none" else "patch"
+        return score_case(incident(cause, direction=direction), record(result)).direction_ok
 
-    assert (falling.direction_ok, unknown.direction_ok, rising.direction_ok) == (True, False, False)
-    assert control.direction_ok is None
+    assert moved("negative", -3.1) is True
+    assert moved("negative", None) is False
+    assert moved("positive", -3.1) is False
+    assert moved("none", -3.1) is None
+
+
+def test_a_run_from_before_the_verdicts_is_refused() -> None:
+    with pytest.raises(ValueError, match="record it again"):
+        score_case(incident(), record(report(hypotheses())))
 
 
 def test_claim_and_tool_call_stats() -> None:
@@ -203,18 +206,19 @@ def test_claim_and_tool_call_stats() -> None:
     )
 
 
-def test_patch_blame_needs_causal_wording_and_a_patch() -> None:
-    blamed = claim("c1", "The update caused the drop.", claim_type="causal")
-    lexical = claim("c2", "Reviews fell because of the hotfix.")
+def test_a_cause_is_named_by_causal_words_or_type_unless_hedged() -> None:
+    typed = claim("c1", "The update caused the drop.", claim_type="causal")
+    worded = claim("c2", "Reviews fell because of the sale.")
     plain = claim("c3", "The update shipped on 2 Sep.")
-    sale = claim("c4", "The sale caused the rise.", claim_type="causal")
-    drafted = Draft(findings=[], claims=[blamed, lexical, plain, sale])
-    shipped = report(
+    hedged = claim("c4", "The update caused the drop, perhaps.", claim_type="causal", reworded=True)
+    drafted = Draft(findings=[], claims=[typed, worded, plain])
+    kept = report(
         hypotheses(),
-        claims=(plain,),
-        withheld=(WithheldClaim(claim=blamed, rule="V4"), WithheldClaim(claim=lexical, rule="V5"),
-                  WithheldClaim(claim=sale, rule="V4")),
-    )  # fmt: skip
+        claims=(plain, hedged),
+        withheld=(WithheldClaim(claim=typed, rule="V4"), WithheldClaim(claim=worded, rule="V5")),
+    )
+    let_in = report(hypotheses(), claims=(worded, plain))
 
-    assert patch_blame(record(shipped, draft=drafted)) == (2, 0)
-    assert patch_blame(record(Refusal("no"))) is None
+    assert causes_named(record(kept, draft=drafted)) == (2, 0)
+    assert causes_named(record(let_in, draft=drafted)) == (2, 1)
+    assert causes_named(record(Refusal("no"))) == (0, 0)

@@ -171,6 +171,26 @@ def decision_judge(
     return DecisionJudgeRun(verdicts, asked, cached, blank, unanswered, refused)
 
 
+def recorded_verdicts(items: Sequence[JudgeItem], cache: ReplayCache) -> JudgeRun:
+    """The judge's recorded answers on the items, asking nothing: what the eval gate and the
+    report read. An item without an answer is counted in `unanswered`, and the rest are read."""
+    version = decision_rubric_version()
+    verdicts: dict[str, bool] = {}
+    cached = blank = unanswered = 0
+    for item in items:
+        if not item.evidence:
+            verdicts[item.item_id] = False
+            blank += 1
+            continue
+        hit = cache.get(DECISION_MODEL, decision_key(item, version))
+        if hit is None:
+            unanswered += 1
+            continue
+        verdicts[item.item_id] = float(json.loads(hit.text)[QUESTION]) >= YES_CUTOFF
+        cached += 1
+    return JudgeRun(verdicts, 0, cached, blank, unanswered)
+
+
 @dataclass(frozen=True)
 class DecisionJudge:
     """The nightly online judge on Decision 1 (ADR-025): live, nothing cached across nights."""

@@ -1,0 +1,27 @@
+id: battlefield-6-2026-04-control
+game: "Battlefield 6"
+appid: 2807960
+window:
+  start: 2026-04-18
+  end: 2026-05-01
+question: "Did anything change in Battlefield 6's reviews in late April 2026?"
+primary_cause: no_change
+secondary_causes: []
+direction: none
+key_facts:
+  - "No game update shipped in the window: 1.2.3.0 came on 14 April 2026 and 1.2.3.5 on 5 May 2026."
+  - "The studio's posts in the window were about later content: the 2026 roadmap, a returning map, vehicle changes and anti-cheat figures."
+  - "No Steam seasonal sale touches the window: the Spring Sale ended on 26 March 2026 and the Summer Sale began on 25 June 2026."
+acceptable_evidence:
+  - "a positive share in line with the 4 weeks before"
+  - "no update, sale or free days in the window"
+sources:
+  - url: https://store.steampowered.com/news/app/2807960
+    published: 2027-01-01
+    shows: "the game news hub; the studio's posts in the window, none of them an update (checked via the ISteamNews API)"
+  - url: https://web.archive.org/web/20260116041231/https://partner.steamgames.com/doc/marketing/upcoming_events
+    published: 2026-01-16
+    shows: "Valve sale calendar (archived) with the seasonal sale dates"
+confidence: high
+researched: 2027-01-01
+notes: "A steady low score, so a report that reads the level instead of the change gets it wrong. Picked as a fortnight with nothing in our lists, after our verdicts for the game were already on the site. Our counts: 2,748 reviews at 52.5% in the window vs 7,192 at 51.2% in the 28 days before."

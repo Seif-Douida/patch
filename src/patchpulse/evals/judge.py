@@ -1,4 +1,8 @@
-"""The judge (Phase 6 design D5, spec §11.4): Gemma 4 31B checks the claims of the stored runs.
+"""The judge (Phase 6 design D5, spec §11.4): a model checks the claims of the stored runs.
+
+Since 7 December 2026 that model is Gemini Decision 1 (decision_judge.py, ADR-025), in the nightly
+checks and since January 2027 in the eval gate. `judge` here is Gemma 4 31B's, kept for the nightly
+fallback and for the test that compared the two.
 
 Two questions, written in evals/judge/rubric.md (the first 12 hex digits of its SHA-256 are its
 version):
@@ -13,8 +17,7 @@ reworded claim on the text it shipped with. A cited review the run never retriev
 run doesn't hold, gives an item with no evidence: unsupported, and nothing is asked.
 
 Answers go through the eval cache: a rerun asks only what's new, and a changed rubric asks again.
-The cache keeps the judge's reasons, which can quote reviews; nothing else does. The live run is
-Seif's command: Claude never sends review text to the self-hosted server (ADR-020).
+The cache keeps the judge's reasons, which can quote reviews; nothing else does.
 
 Calibration (spec §11.4): Seif labels a blind sample of the main arm's items, 40 citation pairs
 and 20 figure claims, and Cohen's kappa against the judge's verdicts must reach 0.6 on each
@@ -26,33 +29,22 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
-import time
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
-from datetime import datetime
 from pathlib import Path
 from typing import Any, Literal, Protocol
 
-import httpx2
 import numpy as np
 
-from patchpulse.agent.llm_cache import ReplayCache
 from patchpulse.agent.report import Claim, EvidenceRef
 from patchpulse.agent.router import (
-    AGENT_ATTEMPTS,
-    AGENT_TIMEOUT_S,
     AllModelsDownError,
-    ModelClient,
     ModelRouter,
 )
 from patchpulse.agent.untrusted import DATA_NOT_INSTRUCTIONS, review_snippet
 from patchpulse.agent.verifier import extract
-from patchpulse.config import LabSettings
 from patchpulse.evals.metrics import EVAL_SEED, SAMPLES, Estimate, ratio
 from patchpulse.evals.records import StoredCall, StoredCase
-from patchpulse.labeling.gemini import GeminiClient
-from patchpulse.labeling.limits import USAGE_FILE, RequestLimiter
-from patchpulse.labeling.openai_compat import OpenAICompatClient
 from patchpulse.labeling.teachers import TeacherModels
 from patchpulse.models.metrics import cohen_kappa
 
@@ -315,54 +307,6 @@ class RouterJudge:
         self, items: Sequence[JudgeItem], *, stop: Callable[[], bool] | None = None
     ) -> JudgeRun:
         return judge(items, self.router, stop=stop)
-
-
-def make_judge_router(
-    models: TeacherModels,
-    settings: LabSettings,
-    http: httpx2.Client,
-    cache: ReplayCache,
-    *,
-    clock: Callable[[], datetime],
-    sleep: Callable[[float], None] = time.sleep,
-) -> ModelRouter:
-    """The judge's chain: the self-hosted server (PP_LLM_SERVER_URL, PP_LLM_SERVER_KEY), then
-    Google's free Gemma 4 31B with its limiter. A model whose settings are missing is skipped
-    with a warning; with none left, ValueError names what's missing."""
-    clients: dict[str, ModelClient] = {}
-    missing: list[str] = []
-    for name in judge_chain(models):
-        config = models.candidates[name]
-        if config.provider == "openai_compat":
-            if settings.llm_server_url is None or settings.llm_server_key is None:
-                missing.append("PP_LLM_SERVER_URL and PP_LLM_SERVER_KEY")
-                log.warning("judge: skipping %s (no PP_LLM_SERVER_URL or PP_LLM_SERVER_KEY)", name)
-                continue
-            key = settings.llm_server_key.get_secret_value()
-            clients[name] = OpenAICompatClient(key, settings.llm_server_url, http, config,
-                                               sleep=sleep)  # fmt: skip
-            continue
-        if settings.gemini_api_key is None:
-            missing.append("PP_GEMINI_API_KEY")
-            log.warning("judge: skipping %s (no PP_GEMINI_API_KEY)", name)
-            continue
-        limiter = RequestLimiter(
-            config, state_path=settings.data_dir / USAGE_FILE, clock=clock, sleep=sleep
-        )
-        clients[name] = GeminiClient(
-            settings.gemini_api_key.get_secret_value(),
-            http,
-            limiter,
-            config,
-            sleep=sleep,
-            max_attempts=AGENT_ATTEMPTS,
-            retry_errors=False,
-            timeout_s=AGENT_TIMEOUT_S,
-        )
-    if not clients:
-        raise ValueError(f"the judge needs {' or '.join(missing)}")
-    chain = [name for name in judge_chain(models) if name in clients]
-    return ModelRouter(chain, clients, cache, clock=clock)
 
 
 @dataclass(frozen=True)

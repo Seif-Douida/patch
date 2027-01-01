@@ -1,0 +1,32 @@
+id: elden-ring-nightreign-2025-12-forsaken-hollows
+game: "Elden Ring Nightreign"
+appid: 2622380
+window:
+  start: 2025-12-04
+  end: 2025-12-10
+question: "Why did Elden Ring Nightreign's reviews fall in early December 2025?"
+primary_cause: patch
+secondary_causes: []
+direction: negative
+patch:
+  date: 2025-12-04
+  name: "The Forsaken Hollows"
+key_facts:
+  - "The Forsaken Hollows, a paid add-on with two characters, two bosses and a new map event, launched on 4 December 2025; patch 1.03 prepared the game for it the day before."
+  - "On its first day 46% of the add-on's Steam reviews were positive, and players complained about how little new content it had."
+acceptable_evidence:
+  - "the notes of patch 1.03 or the add-on's release post, 3 December 2025"
+  - "the positive share falling from the 90s to the 70s from the add-on's first day"
+sources:
+  - url: https://steamcommunity.com/games/2622380/announcements/detail/493836377652199787
+    published: 2025-12-03
+    shows: "the add-on's content and its launch on 4 December"
+  - url: https://steamcommunity.com/games/2622380/announcements/detail/493836377652199735
+    published: 2025-12-03
+    shows: "the notes of patch 1.03, which adds support for the add-on"
+  - url: https://gamingbolt.com/elden-ring-nightreigns-the-forsaken-hollows-gets-mixed-steam-rating-fans-bemoan-lack-of-content
+    published: 2025-12-04
+    shows: "the add-on rated Mixed on Steam, 46% of 1,171 reviews positive, over its lack of content"
+confidence: medium
+researched: 2027-01-01
+notes: "Medium because the press counts the add-on's own Steam reviews and we count the game's. The 28 days before include Steam's awards week and Black Friday sale, when the share is unusually high, so part of the drop is the end of that week. Picked as the game's most reported event, after our verdicts for the game were already on the site. Our counts: 2,064 reviews at 76.6% in the window vs 13,270 at 93.8% in the 28 days before; no sale in the window."

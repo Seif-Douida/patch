@@ -16,52 +16,49 @@ from typing import Any
 
 import mlflow
 
-from patchpulse.agent.report import Report
 from patchpulse.evals.incidents import Incident
 from patchpulse.evals.judge import KAPPA_PASS, citation_share, claim_support, judge_metrics
 from patchpulse.evals.metrics import (
     Estimate,
     a1,
-    confusion,
     golden_metrics,
+    levels,
     paired_difference,
     per_category,
 )
 from patchpulse.evals.records import StoredCase
-from patchpulse.evals.scoring import claim_stats, patch_blame, score_case
+from patchpulse.evals.scoring import causes_named, claim_stats, score_case
 from patchpulse.models.tracking import log_report, tracking_run
 
 REPORTS_DIR = Path("reports") / "evals"
 EXPERIMENT = "agent-evals"
 OTHER_REPORTS = (
-    ("Classification (Phase 2)", "reports/aspects/phase-2-eval.md"),
+    ("Topic model", "reports/aspects/topics-v2-model.md"),
     ("Retrieval (Phase 3)", "reports/retrieval/phase-3-eval.md"),
     ("Causal benchmark (Phase 4)", "reports/causal/benchmark.md"),
 )
 HEADLINE = (
-    ("root_cause_accuracy", "Root-cause accuracy"),
-    ("lenient_accuracy", "Root cause, a secondary cause counted"),
-    ("cause_alarm_rate", "False alarms on controls (a cause supported)"),
-    ("change_alarm_rate", "Change alarms on controls (H5 ruled out)"),
+    ("verdict_accuracy", "Verdicts right"),
+    ("event_accuracy", "Events given a clear change in the right direction"),
+    ("change_alarm_rate", "Quiet periods given a clear change"),
+    ("listed_rate", "Updates and sales the report lists"),
     ("window_iou", "Window overlap (IoU)"),
     ("window_hit_rate", "Windows overlapping at 0.5 or more"),
     ("direction_accuracy", "Direction of the change"),
-    ("decided_share", "Explanations decided (not inconclusive)"),
     ("pre_verifier_pass_rate", "Drafted claims the verifier passed"),
     ("reworded", "Shipped claims reworded by V4"),
     ("citation_support", "Cited reviews supporting their claim (judge)"),
     ("figure_faithfulness", "Cited figures described correctly (judge)"),
     ("tool_error_rate", "Model tool calls with an error"),
     ("tool_repeat_rate", "Model tool calls repeating an earlier one"),
-    ("patch_blame_before", "Non-patch incidents whose draft blames a patch"),
-    ("patch_blame_after", "Non-patch incidents whose report blames a patch"),
+    ("cause_drafted_rate", "Runs whose draft names a cause"),
     ("model_calls", "Model calls per run"),
     ("tokens_in", "Input tokens per run"),
     ("tokens_out", "Output tokens per run"),
     ("seconds_median", "Seconds per run (median)"),
     ("seconds_p95", "Seconds per run (p95)"),
 )
-COUNTS = ("root_cause_correct", "cause_alarms", "refusals")
+COUNTS = ("verdicts_right", "events_listed", "change_alarms", "causes_named", "refusals")
 SHARE_KEYS = frozenset(
     {"reworded", "pre_verifier_pass_rate", "citation_support", "figure_faithfulness"}
 )
@@ -83,9 +80,9 @@ class RunInfo:
 class CaseRow:
     incident_id: str
     expected: str
-    predicted: str
-    supported: tuple[str, ...]  # the rule ids of the supported explanations
-    refused: bool
+    level: str
+    verdict_right: bool | None
+    event_listed: bool | None
     indexed_reviews: int | None
 
 
@@ -95,7 +92,7 @@ class EvalResults:
     cases: tuple[CaseRow, ...]  # the main arm's
     arms: Mapping[str, Mapping[str, Estimate]]
     per_category: Mapping[str, tuple[int, int]]
-    confusion: Mapping[str, int]
+    levels: Mapping[str, int]
     ablations: Mapping[str, Mapping[str, Estimate]]  # arm -> metric -> arm minus main
     a1: Mapping[str, Estimate] | None = None
     injection: Mapping[str, Estimate] | None = None
@@ -106,8 +103,9 @@ class EvalResults:
 Run = tuple[Incident, StoredCase]
 
 
-def _correct(run: Run) -> float:
-    return float(score_case(run[0], run[1].record()).correct)
+def _right(run: Run) -> float | None:
+    right = score_case(run[0], run[1].record()).verdict_right
+    return None if right is None else float(right)
 
 
 def _pass_rate(run: Run) -> float | None:
@@ -115,11 +113,8 @@ def _pass_rate(run: Run) -> float | None:
     return None if stats is None or stats.drafted == 0 else stats.shipped / stats.drafted
 
 
-def _blame(run: Run) -> float | None:
-    if run[0].primary_cause == "patch":
-        return None
-    blame = patch_blame(run[1].record())
-    return None if blame is None else float(blame[0] > 0)
+def _cause_drafted(run: Run) -> float:
+    return float(causes_named(run[1].record())[0] > 0)
 
 
 def _tokens(run: Run) -> float | None:
@@ -129,9 +124,9 @@ def _tokens(run: Run) -> float | None:
 
 
 ABLATION_METRICS: dict[str, Callable[[Run], float | None]] = {
-    "root_cause_accuracy": _correct,
+    "verdict_accuracy": _right,
     "pre_verifier_pass_rate": _pass_rate,
-    "patch_blame_before": _blame,
+    "cause_drafted_rate": _cause_drafted,
     "tokens": _tokens,
 }
 
@@ -154,25 +149,17 @@ def build_results(
     main = arms["main"]
     by_id = {i.id: i for i in incidents}
     scores = [score_case(i, main[i.id].record()) for i in incidents if i.id in main]
-    rows = []
-    for score in scores:
-        stored = main[score.incident_id]
-        report = stored.report
-        supported = (
-            tuple(h.rule for h in report.hypotheses if h.status == "supported")
-            if isinstance(report, Report)
-            else ()
+    rows = [
+        CaseRow(
+            incident_id=score.incident_id,
+            expected=score.expected,
+            level=score.level,
+            verdict_right=score.verdict_right,
+            event_listed=score.event_listed,
+            indexed_reviews=main[score.incident_id].indexed_reviews,
         )
-        rows.append(
-            CaseRow(
-                incident_id=score.incident_id,
-                expected=score.expected,
-                predicted=score.predicted,
-                supported=supported,
-                refused=score.predicted == "refused",
-                indexed_reviews=stored.indexed_reviews,
-            )
-        )
+        for score in scores
+    ]
 
     def runs(stored: Mapping[str, StoredCase]) -> dict[str, Run]:
         return {key: (by_id[key], case) for key, case in stored.items() if key in by_id}
@@ -210,7 +197,7 @@ def build_results(
             if name != "injection"
         },
         per_category=per_category(scores),
-        confusion=confusion(scores),
+        levels=levels(scores),
         ablations=ablations,
         a1=None if support is None else a1(main, support),
         injection=injection,
@@ -219,11 +206,15 @@ def build_results(
     )
 
 
+def _yes(value: bool | None) -> str:
+    return "-" if value is None else "yes" if value else "no"
+
+
 def _is_share(key: str) -> bool:
     """Shares show as percentages and their differences in points; the rest as numbers."""
     return (
         key.endswith(("_rate", "_accuracy", "_share"))
-        or key.startswith(("withheld.", "patch_blame", "unsupported_"))
+        or key.startswith(("withheld.", "unsupported_"))
         or key in SHARE_KEYS
     )
 
@@ -292,9 +283,6 @@ def render_report(results: EvalResults) -> str:
     uncalibrated = (
         " (uncalibrated: see Judge agreement with Seif)" if results.judge_passed is False else ""
     )
-    decided = (
-        _value("decided_share", main["decided_share"].value) if "decided_share" in main else "-"
-    )
     lines = [
         f"# Agent evaluation, {info.date}",
         "",
@@ -321,31 +309,33 @@ def render_report(results: EvalResults) -> str:
         )
         + ".",
         "",
-        "With 32 incidents, an accuracy's 95% interval spans about 17 points either side, so "
-        "compare arms with the paired differences below, not the headline intervals.",
+        "A report names no cause, so none is scored. A verdict is right when a quiet period gets "
+        "no clear change, and a documented event gets one in its direction. Launches have nothing "
+        "before them to compare, so they aren't scored. The list is checked for updates and "
+        "sales, the two kinds of event a report follows.",
         "",
-        "Hypothesis coverage: 5 of 5 by construction (the rules set every explanation's "
-        f"status); the decided share is {decided}.",
+        f"With {len(results.cases)} incidents the intervals are wide, so compare arms with the "
+        "paired differences below, not the headline intervals.",
         "",
-        "## By category",
+        "## By documented cause",
         "",
-        "| Expected | Correct | Cases |",
+        "| Documented cause | Verdicts right | Scored |",
         "|---|---|---|",
         *(f"| {cat} | {c} | {n} |" for cat, (c, n) in results.per_category.items()),
         "",
-        "## Confusion",
+        "## Verdicts given",
         "",
-        "| Expected -> predicted | Cases |",
+        "| Documented cause -> verdict | Cases |",
         "|---|---|",
-        *(f"| {pair} | {n} |" for pair, n in results.confusion.items()),
+        *(f"| {pair} | {n} |" for pair, n in results.levels.items()),
         "",
         "## Cases",
         "",
-        "| Incident | Expected | Predicted | Supported (rule) | Indexed reviews |",
-        "|---|---|---|---|---|",
+        "| Incident | Documented cause | Verdict | Right | Event listed | Indexed reviews |",
+        "|---|---|---|---|---|---|",
         *(
-            f"| {r.incident_id} | {r.expected} | {r.predicted} | "
-            f"{', '.join(r.supported) or '-'} | "
+            f"| {r.incident_id} | {r.expected} | {r.level} | {_yes(r.verdict_right)} | "
+            f"{_yes(r.event_listed)} | "
             f"{'-' if r.indexed_reviews is None else r.indexed_reviews} |"
             for r in results.cases
         ),
@@ -393,7 +383,10 @@ def render_report(results: EvalResults) -> str:
     lines += (
         _estimate_rows(results.judge, [(k, k) for k in results.judge])
         if results.judge
-        else ["Not run yet."]
+        else [
+            "None of the claims Seif labelled is in this run. The judge's test on them: "
+            "[reports/evals/decision-judge.md](../../reports/evals/decision-judge.md)."
+        ]
     )
     lines += ["", "## Other evaluations", ""]
     lines += [f"- {label}: [{path}](../../{path})" for label, path in OTHER_REPORTS]

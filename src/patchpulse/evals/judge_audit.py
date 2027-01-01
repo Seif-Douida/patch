@@ -12,13 +12,13 @@ a new row; the latest counts.
 from __future__ import annotations
 
 import json
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
 import pandas as pd
 
-from patchpulse.evals.judge import CalibrationSample, ItemKind, JudgeLabel
+from patchpulse.evals.judge import CalibrationSample, ItemKind, JudgeItem, JudgeLabel
 from patchpulse.evals.records import EVALS_DATA, require_local
 from patchpulse.labeling.audit import append_synced
 
@@ -87,6 +87,19 @@ def read_labels(path: Path = LABELS_PATH) -> dict[str, JudgeLabel]:
             latest["rubric_version"],
             strict=True,
         )
+    }
+
+
+def labels_on(
+    items: Sequence[JudgeItem], labels: Mapping[str, JudgeLabel], views: Sequence[AuditView]
+) -> dict[str, JudgeLabel]:
+    """The labels of `items` whose claim and evidence are still the ones Seif read (`views`). An
+    id is a place in a draft, and a new recording puts another claim there."""
+    read = {view.item_id: (view.claim_text, view.evidence) for view in views}
+    return {
+        item.item_id: labels[item.item_id]
+        for item in items
+        if item.item_id in labels and read.get(item.item_id) == (item.claim_text, item.evidence)
     }
 
 

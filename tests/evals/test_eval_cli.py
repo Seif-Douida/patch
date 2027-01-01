@@ -12,9 +12,13 @@ from agent_fixtures import DATA_VERSION, make_bundle
 from eval_fixtures import smoke_metrics
 
 from patchpulse.agent.bundle import BUNDLE_FILE, REPORTS_FILE, dump_bundle
+from patchpulse.evals import cli
 from patchpulse.evals.cli import main
 from patchpulse.evals.data import fetch_data, load_pinned_bundle, read_data_pin
 from patchpulse.evals.frozen import FROZEN_FILE, freeze, require_frozen
+from patchpulse.labeling.teachers import load_model_config
+
+MODELS = Path(__file__).resolve().parents[2] / "config" / "models.yaml"
 
 
 def published(reports_version: int) -> dict[str, bytes]:
@@ -64,7 +68,8 @@ def frozen_files(base: Path) -> None:
     (base / "evals" / "judge").mkdir()
     (base / "evals" / "incidents" / "a.yaml").write_text("id: a\n", encoding="utf-8")
     (base / "evals" / "injection" / "cases.yaml").write_text("cases: []\n", encoding="utf-8")
-    (base / "evals" / "judge" / "rubric.md").write_text("# Rubric\n", encoding="utf-8")
+    for name in ("rubric.md", "rubric-decision.md"):  # the labels' rubric and the judge's own
+        (base / "evals" / "judge" / name).write_text("# Rubric\n", encoding="utf-8")
 
 
 def test_freeze_records_and_require_frozen_names_changes(
@@ -155,7 +160,7 @@ def test_the_gate_command_fails_on_a_breach_after_writing_the_comment(
 ) -> None:
     base, worse, comment = tmp_path / "base.json", tmp_path / "pr.json", tmp_path / "comment.md"
     base.write_text(json.dumps(smoke_metrics().to_json()), encoding="utf-8")
-    worse.write_text(json.dumps(smoke_metrics(root_cause_correct=10).to_json()), encoding="utf-8")
+    worse.write_text(json.dumps(smoke_metrics(verdicts_right=10).to_json()), encoding="utf-8")
 
     failed = main(["gate", "--pr", str(worse), "--base", str(base), "--comment", str(comment)])
     failed_comment = comment.read_text(encoding="utf-8")
@@ -180,6 +185,74 @@ def test_a_live_run_needs_review_search(
 
     assert code == 2
     assert "review search" in capsys.readouterr().err
+
+
+def chosen_key(
+    command: list[str], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> tuple[int, list[tuple[str, str]]]:
+    """Run a command with two keys set, up to its first Gemini client; the (key, day count) used."""
+    used: list[tuple[str, str]] = []
+
+    def clients(_: object, key: str, *args: object, state_path: Path, **kwargs: object) -> None:
+        used.append((key, state_path.name))
+        raise ValueError("far enough")
+
+    def limiter(_: object, *, state_path: Path, clock: object) -> str:
+        return state_path.name
+
+    def decision(key: str, _: object, file: str, model: object) -> None:
+        clients(None, key, state_path=Path(file))
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("PP_GEMINI_API_KEY", "hunter2-own")
+    monkeypatch.setenv("KEY_PROJECT3", "hunter2-three")
+    monkeypatch.setenv("KEY_PROJECT4", "")
+    monkeypatch.setenv("PP_QDRANT_URL", "http://localhost:1")  # a search is configured
+    monkeypatch.setattr(cli, "_cases", lambda _: [])
+    monkeypatch.setattr(cli, "read_data_pin", lambda: None)
+    monkeypatch.setattr(cli, "load_pinned_bundle", lambda _: None)
+    monkeypatch.setattr(cli, "load_model_config", lambda: load_model_config(MODELS))
+    monkeypatch.setattr(cli, "make_agent_clients", clients)
+    monkeypatch.setattr(cli, "RequestLimiter", limiter)
+    monkeypatch.setattr(cli, "DecisionClient", decision)
+    monkeypatch.setattr(cli, "require_frozen", lambda: "")
+    monkeypatch.setattr(cli, "load_arm", lambda _: {"a": None})
+    monkeypatch.setattr(cli, "judge_items", lambda _: ["an item"])
+    return main(command), used
+
+
+@pytest.mark.parametrize("command", ["run --arm a2 --encoder-dir .", "judge --arms main"])
+@pytest.mark.parametrize(
+    ("option", "expected"),
+    [
+        ("", ("hunter2-own", "gemini_usage.json")),
+        ("--key 3", ("hunter2-three", "gemini_usage_project3.json")),
+    ],
+)
+def test_a_command_can_use_another_google_key(
+    command: str,
+    option: str,
+    expected: tuple[str, str],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The nights share the project's own key: a long recording must not use up its day."""
+    _, used = chosen_key([*command.split(), *option.split()], tmp_path, monkeypatch)
+
+    assert used == [expected]
+
+
+@pytest.mark.parametrize("command", ["run --arm a2 --encoder-dir .", "judge --arms main"])
+def test_a_key_that_isnt_set_is_named(
+    command: str,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    code, used = chosen_key([*command.split(), "--key", "4"], tmp_path, monkeypatch)
+
+    assert (code, used) == (2, [])
+    assert "KEY_PROJECT4" in capsys.readouterr().err
 
 
 def test_the_injection_arm_needs_the_main_runs(
@@ -303,14 +376,14 @@ def test_the_gate_judges_by_mains_tolerances(
     monkeypatch.chdir(tmp_path)
     (tmp_path / "evals").mkdir()
     (tmp_path / "evals" / "thresholds.yaml").write_text(
-        "bundle: null\ntolerances:\n  root_cause_correct: -5\n", encoding="utf-8"
+        "bundle: null\ntolerances:\n  verdicts_right: -5\n", encoding="utf-8"
     )
     (tmp_path / "main.yaml").write_text(
-        "bundle: null\ntolerances:\n  root_cause_correct: -1\n", encoding="utf-8"
+        "bundle: null\ntolerances:\n  verdicts_right: -1\n", encoding="utf-8"
     )
     base, worse = tmp_path / "base.json", tmp_path / "pr.json"
     base.write_text(json.dumps(smoke_metrics().to_json()), encoding="utf-8")
-    worse.write_text(json.dumps(smoke_metrics(root_cause_correct=17).to_json()), encoding="utf-8")
+    worse.write_text(json.dumps(smoke_metrics(verdicts_right=17).to_json()), encoding="utf-8")
     gate = ["gate", "--pr", str(worse), "--base", str(base), "--comment", "comment.md"]
 
     by_main = main([*gate, "--thresholds", "main.yaml"])
@@ -318,7 +391,7 @@ def test_the_gate_judges_by_mains_tolerances(
     by_the_pr = main(gate)
 
     assert by_main == 1
-    assert "| Golden incidents right | 20 | 17 | -1 | FAIL |" in comment
-    assert "This PR changes the tolerances in evals/thresholds.yaml (root_cause_correct)" in comment
+    assert "| Verdicts right on the golden incidents | 20 | 17 | -1 | FAIL |" in comment
+    assert "This PR changes the tolerances in evals/thresholds.yaml (verdicts_right)" in comment
     assert by_the_pr == 0  # the checkout's own tolerances, as before
     capsys.readouterr()

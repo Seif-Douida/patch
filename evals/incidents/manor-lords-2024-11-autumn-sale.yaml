@@ -8,6 +8,7 @@ question: "Why did Manor Lords' reviews jump in late November 2024?"
 primary_cause: pricing_sale
 secondary_causes: []
 direction: positive
+enough_history: false  # 5 past weeks, and a verdict needs 9
 key_facts:
   - "Steam's Autumn Sale ran from 27 November to 4 December 2024, with Steam Awards nominations open at the same time."
   - "Manor Lords was 30% off in Hooded Horse's publisher sale until 4 December, at what PCGamesN called its lowest price yet."

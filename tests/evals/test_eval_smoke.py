@@ -115,10 +115,11 @@ def test_smoke_replays_a_recorded_bundle(tmp_path: Path) -> None:
 
     assert result.frozen == "d" * 64  # the datasets it scored with (Final review M1)
     assert result.unreplayed == {}
-    assert result.predicted == {i.id: score_case(i, main[i.id].record()).predicted
-                                for i in INCIDENTS}  # fmt: skip
-    assert result.root_cause_correct == sum(score_case(i, main[i.id].record()).correct
-                                            for i in INCIDENTS)  # fmt: skip
+    scores = {i.id: score_case(i, main[i.id].record()) for i in INCIDENTS}
+    assert result.levels == {case_id: score.level for case_id, score in scores.items()}
+    assert result.verdicts_right == sum(s.verdict_right is True for s in scores.values())
+    assert result.events_listed == sum(s.event_listed is True for s in scores.values())
+    assert (result.change_alarms, result.causes_named) == (0, 0)
     assert result.verifier["hd2-a"] == recorded_decisions(main["hd2-a"])
     assert result.verifier["inj-01"] == recorded_decisions(
         load_arm("injection", root=where)["inj-01"]
