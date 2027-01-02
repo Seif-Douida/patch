@@ -212,6 +212,9 @@ export type PublicReport = {
   question: string | null;
   window: { start: string; end: string };
   data_ends?: string; // Ask only: the window was cut at the game's last day of data
+  // Ask only: the days the question named, which changed nothing clearly (shares in whole percent),
+  // when the window is those of an update inside them.
+  asked?: { start: string; end: string; before: number; after: number };
   data_version: number;
   model_ids: Record<string, string>; // step -> model; empty for a basic report
   prompt_version: string;

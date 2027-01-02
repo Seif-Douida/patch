@@ -216,6 +216,16 @@ class ModelUse(_Model):
     cached: bool
 
 
+class AskedDays(_Model):
+    """The days a question named, and the share before and in them, in whole percent, when the
+    report is about one update's days inside them (agent/focus.py)."""
+
+    start: date
+    end: date
+    before: int
+    after: int
+
+
 class Report(_Model):
     report_id: str
     appid: int
@@ -225,6 +235,7 @@ class Report(_Model):
     question: str | None
     window: DateWindow
     data_ends: date | None = None  # a question's window cut at the game's last day of data
+    asked: AskedDays | None = None  # a question's days, when they were wider than the window
     data_version: int
     model_ids: dict[str, str]  # step -> the model that answered it
     prompt_version: str
@@ -273,8 +284,9 @@ def public_copy(report: Report) -> dict[str, Any]:
         "horizon": report.horizon,
         "question": report.question,
         "window": report.window.model_dump(mode="json"),
-        # Only on a cut window: nightly reports and the site's export stay as they were.
+        # Only when they say something: nightly reports and the site's export stay as they were.
         **({"data_ends": report.data_ends.isoformat()} if report.data_ends else {}),
+        **({"asked": report.asked.model_dump(mode="json")} if report.asked else {}),
         "data_version": report.data_version,
         "model_ids": dict(report.model_ids),
         "prompt_version": report.prompt_version,

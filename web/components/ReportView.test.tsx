@@ -322,6 +322,24 @@ describe("ReportView", () => {
     expect(screen.queryByText(/The data runs only to/)).toBeNull();
   });
 
+  it("an_answer_about_other_days_than_asked_says_so_first", () => {
+    // Ask, about a month: the month shows no clear change, one update inside it does.
+    const found = report({
+      scope: "question",
+      window: { start: "2026-10-13", end: "2026-10-26" },
+      asked: { start: "2026-10-01", end: "2026-10-31", before: 53, after: 46 },
+    });
+    const { container } = render(<ReportView report={found} />);
+    const note = container.querySelector(".answer .report-asked");
+    expect(note?.textContent).toBe(
+      "From 1 to 31 October 2026 as a whole, nothing clearly changed (53% to 46%). The days from " +
+        "the update of 13 October did, so this answer is about them.",
+    );
+
+    cleanup();
+    expect(render(<ReportView report={report()} />).container.querySelector(".report-asked")).toBeNull();
+  });
+
   it("basic_report_says_so", () => {
     render(<ReportView report={report({ basic: true, model_ids: {} })} />);
     const text = detailsOf("What the numbers and reviews say").textContent;

@@ -325,11 +325,18 @@ class Replay:
         if bundle is None:
             raise ValueError("no update starts on this date")
         # The game's other updates count too: one within 14 days leaves this one its first 7.
-        ids = {patch_id: b.bundle_id for b in bundles for patch_id in b.patch_ids}
+        return self._holding(case.appid, updates), bundle.bundle_id
+
+    def game(self, appid: int, pretend: Iterable[date] = ()) -> Bundle:
+        """A game's data had updates come out on the `pretend` days too."""
+        more = [Patch(f"{PRETEND}-{day}", appid, day) for day in pretend]
+        return self._holding(appid, [*self._updates.get(appid, ()), *more])
+
+    def _holding(self, appid: int, updates: Sequence[Patch]) -> Bundle:
+        ids = {patch_id: b.bundle_id for b in bundle_patches(updates) for patch_id in b.patch_ids}
         posts = tuple(_post(p, ids[p.patch_id]) for p in updates)
-        game = replace(self._games[case.appid], patches=posts)
-        tonight = Bundle(0, self._last + timedelta(days=1), self._config, (game,))
-        return tonight, bundle.bundle_id
+        game = replace(self._games[appid], patches=posts)
+        return Bundle(0, self._last + timedelta(days=1), self._config, (game,))
 
 
 def _post(patch: Patch, bundle_id: str) -> PatchRow:
