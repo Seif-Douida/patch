@@ -54,7 +54,7 @@ NIGHTS_VCPU_SECONDS = 60_000
 ASK_DAILY_CAP_MAX = (GRANT_VCPU_SECONDS * 8 // 10 - NIGHTS_VCPU_SECONDS - 6_000 - 1_000) // 30 // 49
 # Every job but the nightly stops here (ADR-009).
 OTHER_JOBS_SECONDS = 2_700
-# "What players say" once it's turned on: a big fall takes about 13 minutes to count.
+# "What players say": a big fall takes about 13 minutes to count.
 SAID_MINUTES = 15
 # A fixed minute and hour, every day or every other day (ADR-017 amendment, 4 Nov 2026): at most
 # one run a day, whatever the timeout math assumes.
@@ -370,7 +370,7 @@ def test_stage_budgets_leave_time_for_the_rest(resources: list[dict[str, Any]]) 
         )
     )
     timeout_minutes = literal_number(nightly["properties"]["configuration"]["replicaTimeout"]) / 60
-    # "What players say" is off (0) until its first real sections are read; its time is kept.
+    # If "What players say" is turned off (0), its time is kept for the day it comes back.
     said = max(int(env["PP_SAID_BUDGET_MINUTES"]), SAID_MINUTES)
     assert budgets + said <= timeout_minutes - 8
 
