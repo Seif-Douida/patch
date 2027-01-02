@@ -18,12 +18,18 @@ function claims(n: number): string {
   return `${n} ${n === 1 ? "claim" : "claims"}`;
 }
 
-/** "2 claims with a number that didn't match the data", in rule order. */
-export function withheldLines(withheld: Record<string, number>): string[] {
-  return Object.entries(withheld)
+/**
+ * "2 claims with a number that didn't match the data", in rule order, then those the page itself
+ * leaves out (`countedClaims`).
+ */
+export function withheldLines({ withheld, claims: verified }: PublicReport): string[] {
+  const lines = Object.entries(withheld)
     .filter(([, n]) => n > 0)
     .sort(([a], [b]) => a.localeCompare(b))
     .map(([rule, n]) => `${claims(n)} ${WITHHELD_KINDS[rule] ?? "the verifier stopped"}`);
+  const uncounted = verified.length - countedClaims(verified).length;
+  if (uncounted === 0) return lines;
+  return [...lines, `${claims(uncounted)} that rested on a few reviews, not on a count`];
 }
 
 /** "from 2,310 reviews": the reviews a claim's figure was computed from. */
@@ -32,24 +38,14 @@ export function basisLine(n: number | null | undefined): string | null {
   return `from ${formatCount(n)} ${n === 1 ? "review" : "reviews"}`;
 }
 
-/** "supported by 1 review" for a claim resting on reviews alone; nothing otherwise. */
-export function supportLine(n: number | null): string | null {
-  if (n == null || n <= 0) return null;
-  return `supported by ${n} ${n === 1 ? "review" : "reviews"}`;
-}
-
-export type ClaimGroup = { title: string; claims: ReportClaim[] };
-
 /**
- * The verified claims by what they rest on: a figure, or reviews (only those have a `supported_by`
- * count). The model files its claims under headings of its own (`findings`), which don't show: a
- * claim is checked against the data, and a heading can't be.
+ * The claims a page shows: those resting on a figure. The others (only they have a `supported_by`)
+ * rest on reviews the model picked from a search, usually 1 or 2. Their quotes are checked, but
+ * they don't show how common a complaint is. The model's own headings (`findings`) don't show
+ * either: a claim is checked against the data, and a heading can't be.
  */
-export function groupClaims({ claims }: PublicReport): ClaimGroup[] {
-  return [
-    { title: "The numbers", claims: claims.filter((claim) => claim.supported_by === null) },
-    { title: "The reviews", claims: claims.filter((claim) => claim.supported_by !== null) },
-  ].filter((group) => group.claims.length > 0);
+export function countedClaims(verified: readonly ReportClaim[]): ReportClaim[] {
+  return verified.filter((claim) => claim.supported_by === null);
 }
 
 /** "2 Jul to 15 Jul 2026", or with both years when they differ. */

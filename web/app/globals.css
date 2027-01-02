@@ -1489,19 +1489,8 @@ table {
 
 .report-claims {
   max-width: 44rem;
-  margin: 1.5rem 0 0;
-}
-
-.report-claims h3 {
-  margin: 0;
-  font-size: var(--step-0);
-  padding: 0 0 0.4rem;
-  border-bottom: 1px solid var(--hairline);
-}
-
-.report-claims ul {
   list-style: none;
-  margin: 0;
+  margin: 1.5rem 0 0;
   padding: 0;
 }
 

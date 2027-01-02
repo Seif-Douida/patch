@@ -8,11 +8,10 @@ import { aspectLabel } from "@/lib/aspects";
 import { dayName, dayRange } from "@/lib/levelWords";
 import {
   basisLine,
+  countedClaims,
   formatRange,
-  groupClaims,
   joinWords,
   modelNames,
-  supportLine,
   withheldLines,
 } from "@/lib/reports";
 import { formatDate } from "@/lib/series";
@@ -166,7 +165,7 @@ function ComplaintSection({ verdict }: { verdict: Verdict }) {
 }
 
 function Claim({ claim }: { claim: ReportClaim }) {
-  const support = basisLine(claim.based_on) ?? supportLine(claim.supported_by);
+  const basis = basisLine(claim.based_on);
   return (
     <li className="claim">
       <span className="claim-tick" aria-hidden="true">
@@ -174,7 +173,7 @@ function Claim({ claim }: { claim: ReportClaim }) {
       </span>
       <span className="visually-hidden">Verified: </span>
       <span className="claim-text">{claim.text}</span>
-      {support && <span className="claim-support"> {support}</span>}
+      {basis && <span className="claim-support"> {basis}</span>}
     </li>
   );
 }
@@ -188,7 +187,7 @@ function writerNote({ basic, scope, claims }: PublicReport, judged: boolean): st
       : "No AI model answered when this report was due, so it gives the core numbers only. It is " +
           "written again at the next update.";
   }
-  if (claims.length === 0) {
+  if (countedClaims(claims).length === 0) {
     const none = "The AI wrote no sentence we can show for these days.";
     return judged ? `${none} The answer above comes from fixed rules, not from an AI.` : none;
   }
@@ -198,9 +197,10 @@ function writerNote({ basic, scope, claims }: PublicReport, judged: boolean): st
   );
 }
 
-/** Each verified claim under what it rests on, and what the verifier withheld, as counts only. */
+/** The claims resting on a figure, and what was held back, as counts only. */
 function Claims({ report, judged }: { report: PublicReport; judged: boolean }) {
-  const withheld = withheldLines(report.withheld);
+  const counted = countedClaims(report.claims);
+  const withheld = withheldLines(report);
   const models = modelNames(report);
   const written = !report.basic && models.length > 0;
   return (
@@ -209,19 +209,16 @@ function Claims({ report, judged }: { report: PublicReport; judged: boolean }) {
         {cutNote(report)}
         {writerNote(report, judged)}
       </p>
-      {groupClaims(report).map(({ title, claims }) => (
-        <section key={title} className="report-claims">
-          <h3>{title}</h3>
-          <ul>
-            {claims.map((claim) => (
-              <Claim key={claim.claim_id} claim={claim} />
-            ))}
-          </ul>
-        </section>
-      ))}
+      {counted.length > 0 && (
+        <ul className="report-claims">
+          {counted.map((claim) => (
+            <Claim key={claim.claim_id} claim={claim} />
+          ))}
+        </ul>
+      )}
       {withheld.length > 0 && (
         <div className="report-withheld">
-          <p>The check held back:</p>
+          <p>We held back:</p>
           <ul>
             {withheld.map((line) => (
               <li key={line}>{line}</li>
@@ -229,7 +226,7 @@ function Claims({ report, judged }: { report: PublicReport; judged: boolean }) {
           </ul>
         </div>
       )}
-      {report.claims.length > 0 && (
+      {counted.length > 0 && (
         <p className="method-note">
           Written {written ? `by ${joinWords(models)}` : "without an AI"}, from data version{" "}
           {report.data_version} with prompt version {report.prompt_version}.
@@ -365,7 +362,7 @@ export function ReportView({
 
       <section className="proof" aria-label="How we know">
         <details>
-          <summary>What the numbers and reviews say</summary>
+          <summary>What the numbers say</summary>
           <div className="proof-body">
             <Claims report={report} judged={shown !== null} />
           </div>
