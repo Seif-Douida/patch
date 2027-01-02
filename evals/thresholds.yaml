@@ -4,10 +4,11 @@
 # `patchpulse-evals bundle --version N` writes it; the gate skips while there is none.
 #
 # v1 (November 2026) had the ten old aspects. v2 holds 38 incidents and 30 attacks, recorded on
-# 1 January 2027 on data version 101.
+# 1 January 2027 on data version 101. v3 is the same with four of them recorded again, after Ask
+# learned to find an update inside a vague question's days.
 bundle:
-  version: 2
-  sha256: 870e747888ba38d3a765cbbc75dd0325ddc19be97362b9cb9b920f54e93496df
+  version: 3
+  sha256: 351c61f25c28f881810c54f5d02474ab9de9a0f13627fca3c6677202669ce86a
 
 # tolerances: how far a PR's smoke metrics may move from main's newest baseline (spec §13).
 # Counts are cases of the golden or injection set; NDCG@10 and macro-F1 are raw scores.
