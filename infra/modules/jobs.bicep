@@ -200,9 +200,9 @@ resource nightly 'Microsoft.App/jobs@2025-07-01' = {
             }
             {
               // "What players say" on each clear fall that has none yet; what's left waits a
-              // night. 0 turns it off, until its first real sections have been read; then 15.
+              // night. 0 turns it off.
               name: 'PP_SAID_BUDGET_MINUTES'
-              value: '0'
+              value: '15'
             }
             {
               // Phase 7 (design D3): the teacher spot-check, 100 requests to Gemini Decision 2
