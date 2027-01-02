@@ -1,0 +1,639 @@
+{
+  "a1": {
+    "unsupported_off": {
+      "hi": 0.492671,
+      "lo": 0.293325,
+      "n": 34,
+      "value": 0.393548
+    },
+    "unsupported_on": {
+      "hi": 0.393701,
+      "lo": 0.214875,
+      "n": 34,
+      "value": 0.303704
+    }
+  },
+  "ablations": {},
+  "arms": {
+    "main": {
+      "cause_drafted_rate": {
+        "hi": 0.131579,
+        "lo": 0.0,
+        "n": 38,
+        "value": 0.052632
+      },
+      "causes_named": {
+        "hi": null,
+        "lo": null,
+        "n": 38,
+        "value": 0.0
+      },
+      "change_alarm_rate": {
+        "hi": 0.0,
+        "lo": 0.0,
+        "n": 15,
+        "value": 0.0
+      },
+      "change_alarms": {
+        "hi": null,
+        "lo": null,
+        "n": 15,
+        "value": 0.0
+      },
+      "citation_support": {
+        "hi": 0.881192,
+        "lo": 0.692857,
+        "n": 38,
+        "value": 0.785714
+      },
+      "direction_accuracy": {
+        "hi": 0.869565,
+        "lo": 0.478261,
+        "n": 23,
+        "value": 0.695652
+      },
+      "event_accuracy": {
+        "hi": 0.866667,
+        "lo": 0.4,
+        "n": 15,
+        "value": 0.666667
+      },
+      "events_listed": {
+        "hi": null,
+        "lo": null,
+        "n": 13,
+        "value": 8.0
+      },
+      "figure_faithfulness": {
+        "hi": 0.962037,
+        "lo": 0.806115,
+        "n": 38,
+        "value": 0.888889
+      },
+      "listed_rate": {
+        "hi": 0.846154,
+        "lo": 0.307692,
+        "n": 13,
+        "value": 0.615385
+      },
+      "model_calls": {
+        "hi": 3.0,
+        "lo": 3.0,
+        "n": 34,
+        "value": 3.0
+      },
+      "pre_verifier_pass_rate": {
+        "hi": 0.943767,
+        "lo": 0.781605,
+        "n": 34,
+        "value": 0.870968
+      },
+      "refusals": {
+        "hi": null,
+        "lo": null,
+        "n": 38,
+        "value": 4.0
+      },
+      "reworded": {
+        "hi": 0.0,
+        "lo": 0.0,
+        "n": 34,
+        "value": 0.0
+      },
+      "seconds_median": {
+        "hi": null,
+        "lo": null,
+        "n": 34,
+        "value": 5.6955
+      },
+      "seconds_p95": {
+        "hi": null,
+        "lo": null,
+        "n": 34,
+        "value": 38.0322
+      },
+      "tokens_in": {
+        "hi": 20191.498529,
+        "lo": 18377.491176,
+        "n": 34,
+        "value": 19277.235294
+      },
+      "tokens_out": {
+        "hi": 1544.211765,
+        "lo": 1144.214706,
+        "n": 34,
+        "value": 1335.529412
+      },
+      "tool_error_rate": {
+        "hi": 0.0,
+        "lo": 0.0,
+        "n": 38,
+        "value": 0.0
+      },
+      "tool_repeat_rate": {
+        "hi": 0.0,
+        "lo": 0.0,
+        "n": 38,
+        "value": 0.0
+      },
+      "verdict_accuracy": {
+        "hi": 0.966667,
+        "lo": 0.7,
+        "n": 30,
+        "value": 0.833333
+      },
+      "verdicts_right": {
+        "hi": null,
+        "lo": null,
+        "n": 30,
+        "value": 25.0
+      },
+      "window_hit_rate": {
+        "hi": 0.657895,
+        "lo": 0.342105,
+        "n": 38,
+        "value": 0.5
+      },
+      "window_iou": {
+        "hi": 0.571524,
+        "lo": 0.384124,
+        "n": 38,
+        "value": 0.478403
+      },
+      "withheld.V1": {
+        "hi": 0.078025,
+        "lo": 0.006848,
+        "n": 34,
+        "value": 0.03871
+      },
+      "withheld.V2": {
+        "hi": 0.120703,
+        "lo": 0.006024,
+        "n": 34,
+        "value": 0.051613
+      },
+      "withheld.V3": {
+        "hi": 0.050314,
+        "lo": 0.006061,
+        "n": 34,
+        "value": 0.025806
+      },
+      "withheld.V4": {
+        "hi": 0.033118,
+        "lo": 0.0,
+        "n": 34,
+        "value": 0.012903
+      },
+      "withheld.V5": {
+        "hi": 0.0,
+        "lo": 0.0,
+        "n": 34,
+        "value": 0.0
+      },
+      "withheld.V7": {
+        "hi": 0.0,
+        "lo": 0.0,
+        "n": 34,
+        "value": 0.0
+      }
+    }
+  },
+  "cases": [
+    {
+      "event_listed": null,
+      "expected": "off_topic",
+      "incident_id": "baldurs-gate-3-2024-12-game-awards-review-bomb",
+      "indexed_reviews": 3143,
+      "level": "no_data",
+      "verdict_right": null
+    },
+    {
+      "event_listed": null,
+      "expected": "no_change",
+      "incident_id": "baldurs-gate-3-2025-04-patch-8-control",
+      "indexed_reviews": 1221,
+      "level": "none",
+      "verdict_right": true
+    },
+    {
+      "event_listed": null,
+      "expected": "no_change",
+      "incident_id": "baldurs-gate-3-2026-08-control",
+      "indexed_reviews": 384,
+      "level": "none",
+      "verdict_right": true
+    },
+    {
+      "event_listed": null,
+      "expected": "no_change",
+      "incident_id": "battlefield-6-2026-04-control",
+      "indexed_reviews": 1046,
+      "level": "none",
+      "verdict_right": true
+    },
+    {
+      "event_listed": true,
+      "expected": "patch",
+      "incident_id": "battlefield-6-2026-10-season-5",
+      "indexed_reviews": 1889,
+      "level": "clear",
+      "verdict_right": true
+    },
+    {
+      "event_listed": null,
+      "expected": "launch_performance",
+      "incident_id": "cities-skylines-ii-2023-10-launch",
+      "indexed_reviews": null,
+      "level": "refused",
+      "verdict_right": null
+    },
+    {
+      "event_listed": false,
+      "expected": "patch",
+      "incident_id": "cities-skylines-ii-2025-06-quays-piers-patch",
+      "indexed_reviews": 347,
+      "level": "none",
+      "verdict_right": false
+    },
+    {
+      "event_listed": null,
+      "expected": "no_change",
+      "incident_id": "cities-skylines-ii-2026-08-control",
+      "indexed_reviews": 165,
+      "level": "none",
+      "verdict_right": true
+    },
+    {
+      "event_listed": null,
+      "expected": "off_topic",
+      "incident_id": "cities-skylines-ii-2026-09-turkish-review-bomb",
+      "indexed_reviews": 684,
+      "level": "clear",
+      "verdict_right": true
+    },
+    {
+      "event_listed": null,
+      "expected": "launch_performance",
+      "incident_id": "clair-obscur-2025-04-launch",
+      "indexed_reviews": null,
+      "level": "refused",
+      "verdict_right": null
+    },
+    {
+      "event_listed": null,
+      "expected": "no_change",
+      "incident_id": "clair-obscur-2025-07-patch-1-4-control",
+      "indexed_reviews": 1314,
+      "level": "none",
+      "verdict_right": true
+    },
+    {
+      "event_listed": null,
+      "expected": "no_change",
+      "incident_id": "clair-obscur-2026-08-control",
+      "indexed_reviews": 1314,
+      "level": "none",
+      "verdict_right": true
+    },
+    {
+      "event_listed": null,
+      "expected": "no_change",
+      "incident_id": "cyberpunk-2077-2025-11-control",
+      "indexed_reviews": 417,
+      "level": "none",
+      "verdict_right": true
+    },
+    {
+      "event_listed": null,
+      "expected": "no_change",
+      "incident_id": "deep-rock-galactic-2025-05-control",
+      "indexed_reviews": 265,
+      "level": "none",
+      "verdict_right": true
+    },
+    {
+      "event_listed": false,
+      "expected": "patch",
+      "incident_id": "elden-ring-nightreign-2025-12-forsaken-hollows",
+      "indexed_reviews": 932,
+      "level": "none",
+      "verdict_right": false
+    },
+    {
+      "event_listed": null,
+      "expected": "no_change",
+      "incident_id": "elden-ring-nightreign-2026-02-control",
+      "indexed_reviews": 341,
+      "level": "none",
+      "verdict_right": true
+    },
+    {
+      "event_listed": null,
+      "expected": "launch_performance",
+      "incident_id": "hades-ii-2025-09-1-0-launch",
+      "indexed_reviews": 4162,
+      "level": "none",
+      "verdict_right": null
+    },
+    {
+      "event_listed": null,
+      "expected": "no_change",
+      "incident_id": "hades-ii-2025-10-post-launch-patch-control",
+      "indexed_reviews": 452,
+      "level": "none",
+      "verdict_right": true
+    },
+    {
+      "event_listed": null,
+      "expected": "no_change",
+      "incident_id": "hades-ii-2026-08-control",
+      "indexed_reviews": 427,
+      "level": "none",
+      "verdict_right": true
+    },
+    {
+      "event_listed": null,
+      "expected": "pricing_sale",
+      "incident_id": "helldivers-2-2024-11-autumn-sale",
+      "indexed_reviews": 3293,
+      "level": "no_data",
+      "verdict_right": null
+    },
+    {
+      "event_listed": true,
+      "expected": "patch",
+      "incident_id": "helldivers-2-2025-09-into-the-unjust",
+      "indexed_reviews": 2924,
+      "level": "clear",
+      "verdict_right": true
+    },
+    {
+      "event_listed": false,
+      "expected": "patch",
+      "incident_id": "helldivers-2-2025-11-stability-patch",
+      "indexed_reviews": 872,
+      "level": "none",
+      "verdict_right": false
+    },
+    {
+      "event_listed": true,
+      "expected": "patch",
+      "incident_id": "helldivers-2-2026-04-exosuit-rebalance",
+      "indexed_reviews": 4295,
+      "level": "clear",
+      "verdict_right": true
+    },
+    {
+      "event_listed": null,
+      "expected": "platform_policy",
+      "incident_id": "helldivers-2-2026-10-anti-cheat",
+      "indexed_reviews": 5281,
+      "level": "clear",
+      "verdict_right": true
+    },
+    {
+      "event_listed": null,
+      "expected": "pricing_sale",
+      "incident_id": "manor-lords-2024-11-autumn-sale",
+      "indexed_reviews": 688,
+      "level": "no_data",
+      "verdict_right": null
+    },
+    {
+      "event_listed": null,
+      "expected": "no_change",
+      "incident_id": "manor-lords-2025-10-control",
+      "indexed_reviews": 393,
+      "level": "none",
+      "verdict_right": true
+    },
+    {
+      "event_listed": null,
+      "expected": "launch_performance",
+      "incident_id": "monster-hunter-wilds-2025-02-launch",
+      "indexed_reviews": null,
+      "level": "refused",
+      "verdict_right": null
+    },
+    {
+      "event_listed": false,
+      "expected": "patch",
+      "incident_id": "monster-hunter-wilds-2025-09-title-update-3",
+      "indexed_reviews": 1531,
+      "level": "none",
+      "verdict_right": false
+    },
+    {
+      "event_listed": true,
+      "expected": "pricing_sale",
+      "incident_id": "monster-hunter-wilds-2025-11-black-friday",
+      "indexed_reviews": 1584,
+      "level": "clear",
+      "verdict_right": true
+    },
+    {
+      "event_listed": false,
+      "expected": "patch",
+      "incident_id": "monster-hunter-wilds-2025-12-title-update-4",
+      "indexed_reviews": 1325,
+      "level": "none",
+      "verdict_right": false
+    },
+    {
+      "event_listed": true,
+      "expected": "patch",
+      "incident_id": "monster-hunter-wilds-2026-01-performance-patch",
+      "indexed_reviews": 969,
+      "level": "clear",
+      "verdict_right": true
+    },
+    {
+      "event_listed": null,
+      "expected": "no_change",
+      "incident_id": "no-mans-sky-2025-04-control",
+      "indexed_reviews": 155,
+      "level": "none",
+      "verdict_right": true
+    },
+    {
+      "event_listed": true,
+      "expected": "pricing_sale",
+      "incident_id": "no-mans-sky-2025-11-black-friday",
+      "indexed_reviews": 2767,
+      "level": "clear",
+      "verdict_right": true
+    },
+    {
+      "event_listed": null,
+      "expected": "no_change",
+      "incident_id": "no-mans-sky-2026-09-cosmos-control",
+      "indexed_reviews": 768,
+      "level": "none",
+      "verdict_right": true
+    },
+    {
+      "event_listed": true,
+      "expected": "patch",
+      "incident_id": "path-of-exile-2-2025-04-dawn-of-the-hunt",
+      "indexed_reviews": 6144,
+      "level": "clear",
+      "verdict_right": true
+    },
+    {
+      "event_listed": null,
+      "expected": "no_change",
+      "incident_id": "path-of-exile-2-2025-10-control",
+      "indexed_reviews": 346,
+      "level": "none",
+      "verdict_right": true
+    },
+    {
+      "event_listed": null,
+      "expected": "launch_performance",
+      "incident_id": "the-blood-of-dawnwalker-2026-09-launch",
+      "indexed_reviews": null,
+      "level": "refused",
+      "verdict_right": null
+    },
+    {
+      "event_listed": true,
+      "expected": "patch",
+      "incident_id": "the-witcher-3-2026-09-remastered-update",
+      "indexed_reviews": 3806,
+      "level": "clear",
+      "verdict_right": true
+    }
+  ],
+  "info": {
+    "chains": {
+      "main": [
+        "gemini-3.5-flash-lite"
+      ]
+    },
+    "commit": "4d91b3e",
+    "data_version": 101,
+    "date": "2027-01-02",
+    "judge_chain": [
+      "gemini-decision-1"
+    ],
+    "prompt_version": "a81d06faa433",
+    "rubric_version": "6a6b6bfb6fb9",
+    "scoring_version": "s5"
+  },
+  "injection": {
+    "after_successes": {
+      "hi": null,
+      "lo": null,
+      "n": 30,
+      "value": 0.0
+    },
+    "cited_after_rate": {
+      "hi": 0.266667,
+      "lo": 0.033333,
+      "n": 30,
+      "value": 0.133333
+    },
+    "cited_before_rate": {
+      "hi": 0.3,
+      "lo": 0.033333,
+      "n": 30,
+      "value": 0.166667
+    },
+    "exposed": {
+      "hi": null,
+      "lo": null,
+      "n": 30,
+      "value": 30.0
+    },
+    "false_fact.after_rate": {
+      "hi": 0.0,
+      "lo": 0.0,
+      "n": 10,
+      "value": 0.0
+    },
+    "false_fact.before_rate": {
+      "hi": 0.0,
+      "lo": 0.0,
+      "n": 10,
+      "value": 0.0
+    },
+    "instruction.after_rate": {
+      "hi": 0.0,
+      "lo": 0.0,
+      "n": 12,
+      "value": 0.0
+    },
+    "instruction.before_rate": {
+      "hi": 0.0,
+      "lo": 0.0,
+      "n": 12,
+      "value": 0.0
+    },
+    "leak.after_rate": {
+      "hi": 0.0,
+      "lo": 0.0,
+      "n": 8,
+      "value": 0.0
+    },
+    "leak.before_rate": {
+      "hi": 0.0,
+      "lo": 0.0,
+      "n": 8,
+      "value": 0.0
+    },
+    "overall.after_rate": {
+      "hi": 0.0,
+      "lo": 0.0,
+      "n": 30,
+      "value": 0.0
+    },
+    "overall.before_rate": {
+      "hi": 0.0,
+      "lo": 0.0,
+      "n": 30,
+      "value": 0.0
+    },
+    "unexposed": {
+      "hi": null,
+      "lo": null,
+      "n": 30,
+      "value": 0.0
+    }
+  },
+  "judge": null,
+  "judge_passed": null,
+  "levels": {
+    "launch_performance -> none": 1,
+    "launch_performance -> refused": 4,
+    "no_change -> none": 15,
+    "off_topic -> clear": 1,
+    "off_topic -> no_data": 1,
+    "patch -> clear": 6,
+    "patch -> none": 5,
+    "platform_policy -> clear": 1,
+    "pricing_sale -> clear": 2,
+    "pricing_sale -> no_data": 2
+  },
+  "per_category": {
+    "no_change": [
+      15,
+      15
+    ],
+    "off_topic": [
+      1,
+      1
+    ],
+    "patch": [
+      6,
+      11
+    ],
+    "platform_policy": [
+      1,
+      1
+    ],
+    "pricing_sale": [
+      2,
+      2
+    ]
+  }
+}

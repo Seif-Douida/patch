@@ -1412,6 +1412,13 @@ table {
   text-wrap: balance;
 }
 
+/* Ask: why the answer isn't about the days asked about. */
+.report-asked {
+  max-width: 62ch;
+  margin-top: 0.875rem;
+  color: var(--ink-2);
+}
+
 /* The studio's post for the update a report is about. */
 .report-update {
   margin-top: 0.875rem;

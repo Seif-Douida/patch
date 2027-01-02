@@ -23,7 +23,7 @@ from typing import Any
 from sqlalchemy import Connection, func, insert, select
 
 from patchpulse.agent.bundle import Bundle, GameData
-from patchpulse.agent.evidence import HORIZONS, bundle_scope, core_evidence
+from patchpulse.agent.evidence import HORIZONS, Scope, bundle_scope, core_evidence
 from patchpulse.agent.gate import CLEAR_PTS, PLACEBO_P
 from patchpulse.agent.prompts import PROMPT_VERSION
 from patchpulse.agent.report import Report, public_copy
@@ -150,21 +150,34 @@ def report_fingerprint(inputs: ReportInputs) -> str:
     )
 
 
+def shown_scopes(bundle: Bundle) -> dict[str, Scope]:
+    """The days of each update's report the site shows (`shown_reports`): its longest complete
+    horizon."""
+    longest = {bundle_id: horizon for bundle_id, horizon, _ in sorted(complete_horizons(bundle))}
+    return {
+        bundle_id: bundle_scope(bundle, bundle_id, horizon)
+        for bundle_id, horizon in longest.items()
+    }
+
+
+def scope_verdict(tools: Tools, scope: Scope) -> Verdict:
+    """What a report on those days opens with. The tools' trace is left empty."""
+    evidence = core_evidence(tools, scope)
+    verdict = decide_verdict(evidence, decide(evidence, tools.bundle.causal), scope)
+    tools.trace.calls.clear()
+    return verdict
+
+
 def bundle_verdicts(bundle: Bundle, *, only: str | None = None) -> dict[str, Verdict]:
     """Every update's verdict from tonight's data, at the horizon of the report the site shows
     (`shown_reports`), whether that report is written, older or missing. With `only`, that bundle's
     alone."""
     tools = Tools(bundle, Trace(run="verdicts"))  # one for all: it sums a game's days once
-    verdicts: dict[str, Verdict] = {}
-    longest = {bundle_id: horizon for bundle_id, horizon, _ in sorted(complete_horizons(bundle))}
-    for bundle_id, horizon in longest.items():
-        if only is not None and bundle_id != only:
-            continue
-        scope = bundle_scope(bundle, bundle_id, horizon)
-        evidence = core_evidence(tools, scope)
-        verdicts[bundle_id] = decide_verdict(evidence, decide(evidence, bundle.causal), scope)
-        tools.trace.calls.clear()
-    return verdicts
+    return {
+        bundle_id: scope_verdict(tools, scope)
+        for bundle_id, scope in shown_scopes(bundle).items()
+        if only is None or bundle_id == only
+    }
 
 
 def horizons_of(start: date, others: Collection[date], last_day: date) -> list[int]:

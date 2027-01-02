@@ -26,6 +26,17 @@ DAILY_UP_TO_DAYS = 14  # a window up to two weeks is shown by day, a longer one 
 
 
 @dataclass(frozen=True)
+class Asked:
+    """The days a question named, and the positive share before and in them, in whole percent, when
+    the report is about one update's days inside them (agent/focus.py)."""
+
+    first: date
+    last: date
+    before: int
+    after: int
+
+
+@dataclass(frozen=True)
 class Scope:
     appid: int
     window: tuple[date, date]
@@ -35,6 +46,7 @@ class Scope:
     horizon: int | None
     patch: PatchRow | None
     data_ends: date | None = None  # set when a question's window was cut at the last day of data
+    asked: Asked | None = None  # set when a question's days were wider than the window
 
 
 def days_in(window: tuple[date, date]) -> int:

@@ -4,6 +4,8 @@
 
 - scope: a nightly request names its bundle and horizon (no model call); a visitor's question is
   placed by one model call, then checked: a tracked game, a window inside its data, a known patch.
+  When those days show no clear change and an update inside them does, its days are the report's
+  (agent/focus.py).
   What can't be placed is a Refusal in plain words, at most the scope call spent.
 - core_evidence and rules: the same tool calls for every report, then H1-H5 and the verdict the
   report opens with, from fixed rules (agent/verdict.py). No model writes or changes the verdict.
@@ -41,8 +43,10 @@ from patchpulse.agent.evidence import (
     days_in,
     first_post,
 )
+from patchpulse.agent.focus import focused
 from patchpulse.agent.prompts import PROMPT_VERSION, SCHEMAS, load_prompt
 from patchpulse.agent.report import (
+    AskedDays,
     DateWindow,
     Draft,
     Finding,
@@ -339,6 +343,12 @@ class _Nodes:
         question = state["request"].question
         if question:
             lines += ["Question:", wrap_question(question)]
+        if scope.asked is not None:
+            lines.append(
+                f"The question is about {scope.asked.first} to {scope.asked.last}. Over all those "
+                "days nothing clearly changed. The window is the days of the update inside them "
+                "that did change something: write about the window."
+            )
         verdict = state["verdict"]
         lines += [
             "",
@@ -373,7 +383,7 @@ class _Nodes:
         placed = self._question_scope(state, request.question)
         if isinstance(placed, Refusal):
             return {"refusal": placed}
-        return {"scope": placed}
+        return {"scope": focused(self.deps.bundle, placed)}
 
     def core_evidence(self, state: _State) -> dict[str, Any]:
         evidence = core_evidence(state["tools"], state["scope"], causal_tool=self.deps.causal_tool)
@@ -453,6 +463,14 @@ class _Nodes:
             question=request.question,
             window=DateWindow(start=scope.window[0], end=scope.window[1]),
             data_ends=scope.data_ends,
+            asked=None
+            if scope.asked is None
+            else AskedDays(
+                start=scope.asked.first,
+                end=scope.asked.last,
+                before=scope.asked.before,
+                after=scope.asked.after,
+            ),
             data_version=self.deps.bundle.data_version,
             model_ids=dict(state["model_ids"]),
             prompt_version=PROMPT_VERSION,

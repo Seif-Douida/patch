@@ -474,6 +474,70 @@ def test_a_window_inside_the_data_doesnt_say_where_it_ends(tmp_path: Path) -> No
     assert "data_ends" not in public_copy(report)
 
 
+def a_bad_week_in_september(world: World) -> World:
+    """The fixture's game at 80% for a year, but for 7 days at 65% from its update p1."""
+    data = game_data(date(2025, 9, 1))
+    bad = range(PATCH_DAY.toordinal(), PATCH_DAY.toordinal() + 7)
+    days = tuple(
+        replace(d, positives=65 if d.date.toordinal() in bad else 80, totals=100, discount=0)
+        for d in data.days
+    )
+    buckets = tuple(
+        replace(b, positives=p if d.date.toordinal() in bad else q, totals=n)
+        for d, rows in zip(days, zip(*[iter(data.buckets)] * 3, strict=True), strict=True)
+        for b, (p, q, n) in zip(rows, ((16, 20, 25), (48, 59, 74), (1, 1, 1)), strict=True)
+    )
+    bundle = make_bundle(replace(data, days=days, buckets=buckets), other_game())
+    causal = replace(bundle.causal, names_causes=False)
+    world.deps = replace(world.deps, bundle=replace(bundle, causal=causal))
+    return world
+
+
+def test_a_question_about_a_month_is_answered_for_the_update_that_moved_it(tmp_path: Path) -> None:
+    """ "Why did reviews drop in September?": the month shows no clear change, its update does."""
+    asked: list[str] = []
+
+    def noted(step: str) -> Any:
+        def answer(user: str) -> dict[str, Any]:
+            asked.append(user)
+            return ANSWERS[step](user)
+
+        return answer
+
+    month = {"appid": GAME, "start": "2026-09-01", "end": "2026-09-30"}
+    model = Scripted({"scope": lambda _: month, "gather": noted("gather"), "draft": noted("draft")})
+    world = a_bad_week_in_september(World(tmp_path, model))
+
+    record = run_recorded(ReportRequest.for_question(QUESTION, appid=GAME), world.deps)
+    report = report_of(record.result)
+
+    assert (report.window.start, report.bundle_id, report.horizon) == (PATCH_DAY, "p1", 14)
+    assert record.window == (report.window.start, report.window.end)
+    assert report.verdict is not None
+    assert report.verdict.level == "clear"
+    assert public_copy(report)["asked"] == {
+        "start": "2026-09-01",
+        "end": "2026-09-30",
+        "before": 80,
+        "after": 77,
+    }
+    # The model hears why its days aren't the question's, and only the report's own results.
+    line = "The question is about 2026-09-01 to 2026-09-30"
+    assert [line in user for user in asked] == [True, True]
+    assert [c.args["window"] for c in record.trace.calls if c.tool == "decompose_change"] == [
+        [report.window.start.isoformat(), report.window.end.isoformat()]
+    ]
+
+
+def test_an_answer_for_the_days_asked_about_says_nothing_of_others(tmp_path: Path) -> None:
+    world = World(tmp_path, Scripted())
+
+    report = report_of(world.run(ReportRequest.for_question(QUESTION, appid=GAME)))
+
+    assert report.asked is None
+    assert "asked" not in public_copy(report)
+
+
 def test_a_window_with_under_3_days_of_data_is_refused(tmp_path: Path) -> None:
     two_days = {"appid": GAME, "start": "2026-10-09", "end": "2026-10-15"}
     model = Scripted({**ANSWERS, "scope": lambda _: two_days})

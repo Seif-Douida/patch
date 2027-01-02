@@ -5,7 +5,7 @@ import { WatchedTitle } from "@/components/HeaderTitle";
 import { LevelBar } from "@/components/LevelBar";
 import { MethodNote } from "@/components/MethodNote";
 import { aspectLabel } from "@/lib/aspects";
-import { dayName } from "@/lib/levelWords";
+import { dayName, dayRange } from "@/lib/levelWords";
 import {
   basisLine,
   formatRange,
@@ -30,6 +30,17 @@ function cutNote(report: PublicReport): string {
   if (!report.data_ends) return "";
   const days = (Date.parse(report.window.end) - Date.parse(report.window.start)) / DAY_MS + 1;
   return `The data runs only to ${formatDate(report.data_ends)}, so this covers ${days} days. `;
+}
+
+/** Why an answer isn't about the days asked about: one update inside them changed something. */
+function askedNote({ asked, window }: PublicReport): string | null {
+  if (!asked) return null;
+  const { start, end, before, after } = asked;
+  return (
+    `From ${dayRange({ from: start, to: end }, true)} as a whole, nothing clearly changed ` +
+    `(${before}% to ${after}%). The days from the update of ${dayName(window.start)} did, so ` +
+    "this answer is about them."
+  );
 }
 
 /** What came out close to the change, and what being close is worth. */
@@ -297,6 +308,7 @@ export function ReportView({
 }: Props) {
   const shown = verdict ?? report.verdict ?? null;
   const clear = shown !== null && isClear(shown.level);
+  const asked = askedNote(report);
   const players = clear && said && said.points.length > 0 ? said : null;
   const title = <Heading className="report-title">{shown ? shown.title : fallbackTitle}</Heading>;
   return (
@@ -315,6 +327,7 @@ export function ReportView({
         </p>
         {game ? <WatchedTitle name={game.name}>{title}</WatchedTitle> : title}
         <p className="answer-line">{shown ? answerLine(shown) : report.summary}</p>
+        {asked && <p className="report-asked">{asked}</p>}
         {update && (
           <p className="report-update">
             The update:{" "}
