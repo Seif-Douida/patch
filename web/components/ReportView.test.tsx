@@ -143,7 +143,9 @@ describe("ReportView", () => {
     expect(section.textContent).toContain(
       "Counted by an AI on 500 of the 4,772 negative reviews long enough to read, picked at random.",
     );
-    expect(section.textContent).toContain("not a cause we found");
+    expect(section.textContent).toMatch(
+      /^What players sayIt's what players say, not a cause we found\./,
+    );
     const titles = screen.getAllByRole("heading", { level: 2 }).map((h) => h.textContent);
     expect(titles[1]).toBe("What players say"); // right after the report's own title
     expect(detailsOf("How we measured this").textContent).toContain("at least 10 in every 100");
