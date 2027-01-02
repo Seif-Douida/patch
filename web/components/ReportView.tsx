@@ -98,6 +98,7 @@ function PlayersSection({ said }: { said: Said }) {
   return (
     <section className="players-say" aria-labelledby="players-title">
       <h2 id="players-title">What players say</h2>
+      <p>It&apos;s what players say, not a cause we found.</p>
       {!said.grew && (
         <p>
           These are the most common complaints. Counted in all reviews, good and bad, none of them
@@ -121,9 +122,7 @@ function PlayersSection({ said }: { said: Said }) {
           </li>
         ))}
       </ul>
-      <p className="bar-key">
-        Counted by an AI {countedOn(said)}. It&apos;s what players say, not a cause we found.
-      </p>
+      <p className="bar-key">Counted by an AI {countedOn(said)}.</p>
     </section>
   );
 }
