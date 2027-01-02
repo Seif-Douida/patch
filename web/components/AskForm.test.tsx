@@ -43,7 +43,7 @@ const REPORT: PublicReport = {
       value: 47,
       unit: "reviews",
       reworded: false,
-      supported_by: 2,
+      supported_by: null,
     },
   ],
   withheld: {},

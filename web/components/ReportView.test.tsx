@@ -262,24 +262,40 @@ describe("ReportView", () => {
     expect(screen.queryByText("The sale")).toBeNull();
   });
 
-  it("a_report_with_numbers_only_has_one_heading", () => {
-    const [numbers] = report().claims;
-    render(<ReportView report={report({ claims: numbers ? [numbers] : [] })} />);
-    const titles = screen.getAllByRole("heading", { level: 3, hidden: true });
-    expect(titles.map((h) => h.textContent)).toEqual(["The numbers"]);
+  it("a_sentence_resting_on_a_few_reviews_is_left_out_and_counted", () => {
+    const one = claim("c3", "Some players miss the old menu.", { supported_by: 1 });
+    const { container } = render(
+      <ReportView report={report({ claims: [...report().claims, one], withheld: { V4: 1 } })} />,
+    );
+    const text = container.textContent ?? "";
+    expect(text).not.toContain("Several players");
+    expect(text).not.toContain("Some players");
+    expect(text).not.toContain("supported by");
+    const held = screen.getByText("We held back:").parentElement;
+    const lines = [...(held?.querySelectorAll("li") ?? [])].map((li) => li.textContent);
+    expect(lines).toEqual([
+      "1 claim that named a cause",
+      "2 claims that rested on a few reviews, not on a count",
+    ]);
+  });
+
+  it("a_report_with_only_such_sentences_announces_none", () => {
+    const [, several] = report().claims;
+    render(<ReportView report={report({ claims: several ? [several] : [] })} />);
+    const text = detailsOf("What the numbers say").textContent;
+    expect(text).toContain("The AI wrote no sentence we can show for these days.");
+    expect(text).toContain("1 claim that rested on a few reviews, not on a count");
+    expect(text).not.toContain("An AI wrote these sentences");
+    expect(text).not.toContain("Written by");
   });
 
   it("claims_wait_behind_a_click_with_what_they_rest_on", () => {
-    const more = claim("c3", "The game sold 40% more copies.");
     const day = claim("c4", "A day's share.", { based_on: 1, supported_by: null });
-    render(<ReportView report={report({ claims: [...report().claims, more, day] })} />);
+    render(<ReportView report={report({ claims: [...report().claims, day] })} />);
 
-    const details = detailsOf("What the numbers and reviews say");
+    const details = detailsOf("What the numbers say");
     expect(details.hasAttribute("open")).toBe(false);
-    const titles = within(details).getAllByRole("heading", { level: 3, hidden: true });
-    expect(titles.map((h) => h.textContent)).toEqual(["The numbers", "The reviews"]);
     const text = details.textContent ?? "";
-    expect(text).toContain("Several players report crashes on load. supported by 3 reviews");
     expect(text).toContain("from 45 to 92. from 1,288 reviews");
     expect(text).toContain("A day's share. from 1 review");
     expect(text).toContain("Written by model-a and model-b, from data version 42");
@@ -294,8 +310,10 @@ describe("ReportView", () => {
   });
 
   it("withheld_shows_kinds_and_counts_only", () => {
-    render(<ReportView report={report({ withheld: { V2: 2, V4: 1, V7: 1 } })} />);
-    const withheld = screen.getByText("The check held back:").parentElement;
+    const [numbers] = report().claims;
+    const claims = numbers ? [numbers] : [];
+    render(<ReportView report={report({ claims, withheld: { V2: 2, V4: 1, V7: 1 } })} />);
+    const withheld = screen.getByText("We held back:").parentElement;
     const lines = [...(withheld?.querySelectorAll("li") ?? [])].map((li) => li.textContent);
     expect(lines).toEqual([
       "2 claims with a number that didn't match the data",
@@ -304,8 +322,8 @@ describe("ReportView", () => {
     ]);
 
     cleanup();
-    render(<ReportView report={report()} />);
-    expect(screen.queryByText("The check held back:")).toBeNull();
+    render(<ReportView report={report({ claims })} />);
+    expect(screen.queryByText("We held back:")).toBeNull();
   });
 
   it("a_window_cut_at_the_data_says_so", () => {
@@ -344,7 +362,7 @@ describe("ReportView", () => {
 
   it("basic_report_says_so", () => {
     render(<ReportView report={report({ basic: true, model_ids: {} })} />);
-    const text = detailsOf("What the numbers and reviews say").textContent;
+    const text = detailsOf("What the numbers say").textContent;
     expect(text).toContain("No AI model answered when this report was due");
     expect(text).toContain("Written without an AI, from data version 42");
     expect(text).not.toContain("An AI wrote these sentences");
@@ -352,7 +370,7 @@ describe("ReportView", () => {
 
   it("a_report_without_a_sentence_doesnt_announce_one", () => {
     render(<ReportView report={report({ claims: [], withheld: { V2: 2 } })} />);
-    const text = detailsOf("What the numbers and reviews say").textContent;
+    const text = detailsOf("What the numbers say").textContent;
     expect(text).toContain("The AI wrote no sentence we can show for these days.");
     expect(text).toContain("2 claims with a number that didn't match the data");
     expect(text).not.toContain("An AI wrote these sentences");
@@ -362,7 +380,7 @@ describe("ReportView", () => {
   it("a_basic_answer_says_to_ask_again", () => {
     const basic = report({ basic: true, model_ids: {}, scope: "question" });
     render(<ReportView report={basic} />);
-    const text = detailsOf("What the numbers and reviews say").textContent;
+    const text = detailsOf("What the numbers say").textContent;
     expect(text).toContain("No AI model answered this question");
     expect(text).toContain("Ask it again in a while");
     expect(text).not.toContain("next update");

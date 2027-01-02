@@ -116,7 +116,7 @@ export default function HowWeKnowPage() {
           </li>
           <li>
             <h3>Write and check</h3>
-            <p>An AI drafts the details. Claims that don&apos;t match the data are held back.</p>
+            <p>An AI drafts the details. Only claims that match our counts are shown.</p>
           </li>
         </ol>
       </section>
